@@ -204,16 +204,21 @@ public final class CartesianProductLoopSpecDetector {
             String setName, Element implMachineEl, BxmlTranslateContext ctx, Path bxmlDirectory) {
         if (setName == null || setName.isBlank() || implMachineEl == null) return null;
         String[] local = intervalFromOwnValues(setName, implMachineEl, ctx);
-        if (local != null || bxmlDirectory == null) {
+        if (local != null) {
             return local;
         }
-        for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(implMachineEl)) {
-            Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
-            if (seenEl == null) continue;
-            String[] found = intervalFromOwnValues(setName, seenEl, ctx);
-            if (found != null) return found;
+        if (bxmlDirectory != null) {
+            for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(implMachineEl)) {
+                Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
+                if (seenEl == null) continue;
+                String[] found = intervalFromOwnValues(setName, seenEl, ctx);
+                if (found != null) return found;
+            }
         }
-        return null;
+        // Conjunto ENUMERADO (P04 fechado := MES * {FALSE}, P16 falha_v := FALHA * {FALSE}): o
+        // enum C vai de 0 a n-1. Antes o laço ficava sem loop invariant/assigns/variant.
+        Integer n = BxmlMachineVariables.enumeratedSetSize(setName, implMachineEl, bxmlDirectory);
+        return n == null ? null : new String[] {"0", String.valueOf(n - 1)};
     }
 
     private static String[] intervalFromOwnValues(

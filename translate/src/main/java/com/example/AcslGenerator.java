@@ -23,6 +23,7 @@ import com.example.bxml.InitialisationAcsl;
 import com.example.bxml.BxmlConnectionAcsl;
 import com.example.bxml.GhostContractPredicates;
 import com.example.bxml.GhostOperationsCiGenerator;
+import com.example.bxml.RecordVariableFields;
 import com.example.bxml.BxmlComprehensionRegistry;
 import com.example.bxml.BxmlConstantsAndProperties;
 import com.example.bxml.BxmlInvariantTranslator;
@@ -561,7 +562,8 @@ public final class AcslGenerator {
                         initEnsuresForContract,
                         initBare.assignsTargets(),
                         initGhostAssert,
-                        dummyGhostVarsForInit,
+                        // registo abstrato: um ensures dummy_ghost_<v>__<campo> por campo
+                        RecordVariableFields.expand(machineEl, dummyGhostVarsForInit),
                         initBare.loopSpecs(),
                         initBare.explicitLoops(),
                         // Sempre um contrato, mesmo sem nada a atribuir: a INITIALISATION de uma
@@ -890,8 +892,11 @@ public final class AcslGenerator {
         // de novo nem a renomeia (_r). Só as variáveis novas ganham return_valid_v(...).
         boolean withConnection = !state.connectionLinks.isEmpty();
         boolean refinement = "refinement".equalsIgnoreCase(mel.getAttribute("type").trim());
+        // Também sem colagem (P10_Pilha: Pilha_r1 redeclara pilha, sem variável abstrata nova):
+        // antes a redeclarada virava "pilha_r", uma constante lógica solta, e os invariantes do
+        // refinamento falavam de uma variável desconectada da abstrata.
         Set<String> redeclared = new LinkedHashSet<>();
-        if (withConnection && refinement) {
+        if (refinement) {
             for (String name : ownNames) {
                 if (declaredVariableNames.contains(name)) redeclared.add(name);
             }
@@ -905,6 +910,10 @@ public final class AcslGenerator {
             varsMerged = MachineAxiomaticBlockFormatter.formatRefinementAxiomaticBlock(
                     mel, mctx, state.baseName, refinementChainParent, state.gluing, state.bxmlDirectory,
                     redeclared, links);
+        } else if (refinement && !redeclared.isEmpty()) {
+            varsMerged = MachineAxiomaticBlockFormatter.formatRefinementAxiomaticBlock(
+                    mel, mctx, state.baseName, refinementChainParent, state.gluing, state.bxmlDirectory,
+                    redeclared, null);
         } else {
             varsMerged = MachineAxiomaticBlockFormatter.formatAxiomaticBlock(
                     mel, mctx, state.baseName, refinementChainParent, state.gluing, state.bxmlDirectory);
@@ -1002,6 +1011,13 @@ public final class AcslGenerator {
         // Semeia para a próxima camada de refinamento antes de processar (cadeias r -> i podem
         // reusar o mesmo nome mais de uma vez).
         declaredConstantNames.addAll(BxmlConstantsAndProperties.concreteConstantNames(mel));
+        // ABSTRACT_CONSTANTS introduzidas num refinamento (P20_MDC: gcd_f em MDC_r1, definida nas
+        // PROPERTIES do próprio refinamento): antes só as PROPERTIES saíam, sem a declaração.
+        if ("refinement".equalsIgnoreCase(mel.getAttribute("type").trim())) {
+            appendBlockWithSpacing(sb,
+                    BxmlConstantsAndProperties.formatAbstractConstantsBlock(mel, mctx, declaredConstantNames));
+            declaredConstantNames.addAll(BxmlConstantsAndProperties.abstractConstantNames(mel));
+        }
         return BxmlConstantsAndProperties.formatPropertiesBlock(mel, mctx);
     }
 

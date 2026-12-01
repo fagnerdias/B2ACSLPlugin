@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -147,10 +148,19 @@ public final class GhostOperationsCiGenerator {
         Set<String> logicOnlyVars = new LinkedHashSet<>(collapsedVariableNames);
         logicOnlyVars.addAll(BxmlMachineVariables.declaredVariableNames(abstractMachineEl));
         logicOnlyVars.removeAll(abstractSet);
+        // Variável abstrata de registo (P16 pos : struct(px, py)): um gêmeo ghost por campo
+        // (ghost_pos__px, dummy_pos__px), ver RecordVariableFields. Os campos entram no conjunto
+        // usado para prefixar o texto ghost (pos__px -> dummy_pos__px); a deteção de "a operação
+        // escreve pos" continua pelo nome do registo.
+        Map<String, String> recordFieldTypes =
+                RecordVariableFields.fieldLogicTypes(abstractMachineEl, abstractVarNames);
+        List<String> ghostTwinNames = RecordVariableFields.expand(abstractMachineEl, abstractVarNames);
+        abstractSet.addAll(recordFieldTypes.keySet());
         Set<String> ghostLogicVars = new LinkedHashSet<>(abstractSet);
         ghostLogicVars.addAll(logicOnlyVars);
         Map<String, String> varTypes =
-                BxmlMachineVariables.inferVariableLogicTypes(abstractMachineEl, ctx);
+                new LinkedHashMap<>(BxmlMachineVariables.inferVariableLogicTypes(abstractMachineEl, ctx));
+        varTypes.putAll(recordFieldTypes);
         Set<String> concreteConstants = new LinkedHashSet<>(concreteConstantNames(abstractMachineEl));
         concreteConstants.addAll(
                 BxmlSetsTranslator.listSeenMachineConcreteConstantNames(
@@ -209,11 +219,11 @@ public final class GhostOperationsCiGenerator {
                 .append(machineName)
                 .append(" */\n\n");
 
-        for (String v : abstractVarNames) {
+        for (String v : ghostTwinNames) {
             String cType = GhostParamTypeResolver.ghostCTypeFromLogicType(varTypes.get(v));
             sb.append("//@ ghost ").append(cType).append(" ghost_").append(v).append(";\n");
         }
-        if (!abstractVarNames.isEmpty()) sb.append("\n");
+        if (!ghostTwinNames.isEmpty()) sb.append("\n");
 
         List<String> allGhostEnsureLines = new ArrayList<>();
         for (GhostOp go : ghostOps) {
@@ -262,7 +272,7 @@ public final class GhostOperationsCiGenerator {
                 Math.max(
                         ctx.comprehensions().maxComprehensionIndex(),
                         maxSetComprehensionIndexInGhostText(allGhostEnsureLines));
-        List<String> dummyVarNames = new ArrayList<>(abstractVarNames);
+        List<String> dummyVarNames = new ArrayList<>(ghostTwinNames);
         for (String v : logicOnlyVars) {
             if (mentionsDummyName(allGhostEnsureLines, v) || mentionsDummyName(ghostOps, v)) {
                 dummyVarNames.add(v);
@@ -296,7 +306,9 @@ public final class GhostOperationsCiGenerator {
         }
 
         for (GhostOp go : ghostOps) {
-            sb.append(go.format());
+            Set<String> assigns =
+                    new LinkedHashSet<>(RecordVariableFields.expand(abstractMachineEl, go.assignsAbstract()));
+            sb.append(new GhostOp(go.cName(), go.params(), assigns, go.ghostEnsures()).format());
         }
 
         Files.createDirectories(cDir);
@@ -723,6 +735,9 @@ public final class GhostOperationsCiGenerator {
                             GhostNamespacePrefixer.rewriteAnySubEnsureForGhost(
                                     existsForm, ghostLogicVars, concreteConstants, op, anySub, ctx,
                                     abstractConstParams);
+                    // Conjunto enumerado (P04: \exists mm; belongs(mm, Enumerados_MES) && ...) também
+                    // vira dummy_<M>__<S>, como no caminho comum: o .ci é lido isolado.
+                    existsForm = GhostNamespacePrefixer.prefixEnumeratedSetsForGhost(existsForm, enumeratedSetsForGhost);
                     existsForm = rewriteBoolOutputPredicateTernary(existsForm);
                     String opSlug = GhostParamTypeResolver.sanitizeGhostFunctionName(opName);
                     if (Unsupported.in(existsForm)) {
@@ -1392,6 +1407,14 @@ public final class GhostOperationsCiGenerator {
         if ("EmptySeq".equals(rhsExp.getLocalName()) && isListLikeVariable(v, ctx)) {
             return "dummy_" + v + " == \\Nil";
         }
+        // registro (P16 pos := rec(px : 0, py : 0)): campo a campo, dummy_pos__px == 0 && ...;
+        // traduzir rec(...) sozinho dava o marcador de não suportado e a INITIALISATION ghost
+        // perdia todos os ensures
+        if ("Record".equals(rhsExp.getLocalName())
+                || !BxmlExpressionToAcsl.recordFieldLabels(lhsExp, ctx).isEmpty()) {
+            return GhostNamespacePrefixer.prefixAbstractVarsForGhost(
+                    BxmlExpressionToAcsl.formatEquality(lhsExp, rhsExp, ctx), abstractSet);
+        }
         String rhs = BxmlExpressionToAcsl.translate(rhsExp, ctx);
         String rhsGhost = rewriteAbstractIdsWithOld(rhs, abstractSet);
         // igualdade pelo tipo, como o contrato real (BxmlExpressionToAcsl.formatEquality) e o rules:
@@ -1433,8 +1456,16 @@ public final class GhostOperationsCiGenerator {
                         if (abstractSet.contains(overridden)) out.add(overridden);
                         continue;
                     }
-                    if (!"Id".equals(id.getLocalName())) continue;
-                    String v = id.getAttribute("value");
+                    // r'f := E escreve o registo r (P16 espelhar: pos_c'px := pos_c'py; antes o
+                    // frame saía assigns \nothing)
+                    Element target = id;
+                    while ("Record_Field_Access".equals(target.getLocalName())) {
+                        Element base = BxmlDomUtils.firstNonAttrElementChild(target);
+                        if (base == null) break;
+                        target = base;
+                    }
+                    if (!"Id".equals(target.getLocalName())) continue;
+                    String v = target.getAttribute("value");
                     if (abstractSet.contains(v)) out.add(v);
                 }
             }
@@ -1559,6 +1590,16 @@ public final class GhostOperationsCiGenerator {
      * {@code dummy_} das variáveis/funções.
      */
     public static String stripDummyPrefixForMergedGhostSpecs(String ghostText) {
+        return stripDummyPrefixForMergedGhostSpecs(ghostText, null);
+    }
+
+    /**
+     * Como acima, mas {@code dummy_M__S} vira o nome de conjunto DECLARADO em {@code mergedCode}
+     * ({@code logic ... X;}), testando {@code M_S}, {@code M__S} e {@code S} nessa ordem (P04: o
+     * conjunto enumerado é declarado {@code Enumerados_MES}; o {@code S} cru dava
+     * {@code empty(MES)}, unbound). Sem {@code mergedCode} ou sem candidato declarado, {@code S}.
+     */
+    public static String stripDummyPrefixForMergedGhostSpecs(String ghostText, String mergedCode) {
         if (ghostText == null || ghostText.isEmpty()) {
             return ghostText;
         }
@@ -1581,7 +1622,18 @@ public final class GhostOperationsCiGenerator {
             }
             String stripped = rest.substring(sep + 2);
             // set comprehension globals keep the machine__ prefix in ACSL (e.g. iter_services__set_comprehension_1)
-            out = out.replace(dummySet, stripped.contains("set_comprehension") ? rest : stripped);
+            String target = stripped.contains("set_comprehension") ? rest : stripped;
+            if (mergedCode != null && !stripped.contains("set_comprehension")) {
+                String machinePart = rest.substring(0, sep);
+                for (String candidate : List.of(machinePart + "_" + stripped, rest, stripped)) {
+                    if (Pattern.compile("\\blogic\\b[^;=]*\\b" + Pattern.quote(candidate) + "\\s*;")
+                            .matcher(mergedCode).find()) {
+                        target = candidate;
+                        break;
+                    }
+                }
+            }
+            out = out.replace(dummySet, target);
         }
         out = out.replace("dummy_", "");
         // DSet<A>/DTuple<A,B>/DRelation<A,B> → Set<A>/Tuple<A,B>/Relation<A,B> no contexto do

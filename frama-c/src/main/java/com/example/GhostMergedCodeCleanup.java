@@ -326,7 +326,7 @@ final class GhostMergedCodeCleanup {
         String ghostText =
                 GhostOperationsCiGenerator.normalizeIntegerBoolComparisonsInMergedGhostSpecs(
                         GhostOperationsCiGenerator.stripDummyPrefixForMergedGhostSpecs(
-                                Files.readString(ghostCi, StandardCharsets.UTF_8)));
+                                Files.readString(ghostCi, StandardCharsets.UTF_8), merged));
 
         Matcher bm = GHOST_OP_BLOCK_IN_CI.matcher(ghostText);
         List<String> opNames = new ArrayList<>();

@@ -231,6 +231,14 @@ public final class BxmlMachineVariables {
             if (!declaredVariableNames(mel).isEmpty()) {
                 continue;
             }
+            // Sem variáveis próprias porque HERDA as CONCRETE_VARIABLES de um refinamento
+            // intermediário (P01_Contador: Contador_r1 representa a abstrata "valor" pela concreta
+            // "contagem", com a colagem contagem = valor; Contador_i não declara nada): a variável
+            // abstrata não tem global C Raiz__valor, então fica ghost e a do refinamento é ligada
+            // ao C. Antes saía "logic valor = Contador__valor" (unbound no -acsl-import).
+            if (inheritsRefinementRepresentation(abstractMachineEl, mergedMachineElements, ownNames)) {
+                continue;
+            }
             // Sem Concrete_Variables próprias: a implementação manipula a variável abstrata
             // diretamente OU herda o estado de uma máquina importada via invariante de colagem
             // (ex. "loopnn == nn" em Mult_i, ligando o "nn" de Mult ao "loopnn" de Body). Sem
@@ -258,6 +266,74 @@ public final class BxmlMachineVariables {
             }
         }
         return false;
+    }
+
+    /**
+     * Algum refinamento da cadeia declara CONCRETE_VARIABLES e alguma variável da abstrata não é
+     * concreta (com o mesmo nome) em nenhum componente da cadeia: a implementação usa a
+     * representação do refinamento, não o estado da abstrata.
+     */
+    private static boolean inheritsRefinementRepresentation(
+            Element abstractMachineEl, List<Element> mergedMachineElements, Set<String> ownNames) {
+        Set<String> concrete =
+                new LinkedHashSet<>(GhostOperationsCiGenerator.listConcreteVariableNames(abstractMachineEl));
+        boolean refinementDeclaresConcrete = false;
+        for (Element m : mergedMachineElements) {
+            List<String> cv = GhostOperationsCiGenerator.listConcreteVariableNames(m);
+            concrete.addAll(cv);
+            if (!isImplementationMachine(m) && !cv.isEmpty()) {
+                refinementDeclaresConcrete = true;
+            }
+        }
+        if (!refinementDeclaresConcrete) {
+            return false;
+        }
+        for (String v : ownNames) {
+            if (!concrete.contains(v)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Refinamento acima de {@code implementationEl} (pela cadeia {@code <Abstraction>}, na pasta
+     * {@code bxmlDirectory} ou na do próprio .bxml) que declara {@code varName} em
+     * CONCRETE_VARIABLES; {@code null} se nenhum.
+     */
+    static Element refinementDeclaringConcreteVariable(
+            Element implementationEl, String varName, java.nio.file.Path bxmlDirectory) {
+        if (implementationEl == null || varName == null) return null;
+        java.nio.file.Path dir = bxmlDirectory;
+        if (dir == null) {
+            String uri = implementationEl.getOwnerDocument() == null
+                    ? null : implementationEl.getOwnerDocument().getDocumentURI();
+            if (uri == null || uri.isBlank()) return null;
+            try {
+                dir = java.nio.file.Path.of(java.net.URI.create(uri)).getParent();
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        Element current = implementationEl;
+        Set<String> seen = new LinkedHashSet<>();
+        for (int guard = 0; guard < 16 && current != null; guard++) {
+            Element abs = BxmlDomUtils.firstChildElement(current, "Abstraction");
+            String parent = abs == null ? null : abs.getTextContent().trim();
+            if (parent == null || parent.isEmpty() || !seen.add(parent)) return null;
+            java.nio.file.Path p = dir.resolve(parent + ".bxml");
+            if (!java.nio.file.Files.exists(p)) return null;
+            try {
+                current = BxmlDocumentLoader.parseMachineElement(p);
+            } catch (Exception e) {
+                return null;
+            }
+            if (isRefinementMachine(current)
+                    && GhostOperationsCiGenerator.listConcreteVariableNames(current).contains(varName)) {
+                return current;
+            }
+        }
+        return null;
     }
 
     /** Alguma máquina importada por {@code mel} (mesma pasta de .bxml) declara uma variável de {@code names}? */
@@ -944,6 +1020,58 @@ public final class BxmlMachineVariables {
             String setName = domain.getAttribute("value");
             String card = lookupSetCardinalityFromValues(setName, implMachineEl, ctx, bxmlDirectory);
             if (card != null) return card;
+            card = enumeratedSetCardinalityAcsl(setName, implMachineEl, bxmlDirectory);
+            if (card != null) return card;
+        }
+        return null;
+    }
+
+    /**
+     * Cardinalidade de um conjunto ENUMERADO declarado na máquina, numa abstração dela (cadeia
+     * {@code <Abstraction>}) ou numa máquina vista: o número de valores, na forma do intervalo
+     * {@code 0 .. n-1} do enum C. P16: {@code falha_v : FALHA --> BOOL} declarado em
+     * {@code EstadoComposto_r1}, FALHA da abstração com 4 valores; antes caía no tamanho 1.
+     */
+    private static String enumeratedSetCardinalityAcsl(String setName, Element machineEl, Path bxmlDirectory) {
+        Integer n = enumeratedSetSize(setName, machineEl, bxmlDirectory);
+        return n == null ? null : "(" + (n - 1) + " - (0) + 1)";
+    }
+
+    /**
+     * Número de valores do conjunto ENUMERADO {@code setName} visível de {@code machineEl} (nela,
+     * numa abstração dela pela cadeia {@code <Abstraction>}, ou numa máquina vista), ou {@code
+     * null}. No C o enum vai de 0 a n-1: base do tamanho e do intervalo de um array indexado por
+     * ele (P04 {@code fechado : MES --> BOOL}, P16 {@code falha_v : FALHA --> BOOL}).
+     */
+    static Integer enumeratedSetSize(String setName, Element machineEl, Path bxmlDirectory) {
+        if (setName == null || setName.isBlank() || machineEl == null) return null;
+        Path dir = bxmlDirectory;
+        if (dir == null && machineEl.getOwnerDocument() != null) {
+            String uri = machineEl.getOwnerDocument().getDocumentURI();
+            try {
+                dir = uri == null || uri.isBlank() ? null : Path.of(java.net.URI.create(uri)).getParent();
+            } catch (Exception e) {
+                dir = null;
+            }
+        }
+        Element cur = machineEl;
+        Set<String> seen = new LinkedHashSet<>();
+        for (int guard = 0; guard < 16 && cur != null; guard++) {
+            for (BxmlSetsTranslator.EnumeratedSetInfo info : BxmlSetsTranslator.listEnumeratedSetsWithSees(cur, dir)) {
+                if (setName.trim().equals(info.setName()) && !info.valueNames().isEmpty()) {
+                    return info.valueNames().size();
+                }
+            }
+            Element abs = BxmlDomUtils.firstChildElement(cur, "Abstraction");
+            String parent = abs == null ? null : abs.getTextContent().trim();
+            if (dir == null || parent == null || parent.isEmpty() || !seen.add(parent)) break;
+            Path p = dir.resolve(parent + ".bxml");
+            if (!Files.exists(p)) break;
+            try {
+                cur = BxmlDocumentLoader.parseMachineElement(p);
+            } catch (Exception e) {
+                break;
+            }
         }
         return null;
     }

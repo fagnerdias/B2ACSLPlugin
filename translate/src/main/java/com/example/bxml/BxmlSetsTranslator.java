@@ -974,6 +974,46 @@ public final class BxmlSetsTranslator {
     }
 
     /**
+     * A cadeia de {@code abstractMachineName} abaixo da abstrata: os refinamentos intermediários,
+     * de cima para baixo, e por último a implementação ({@link #findImplementationMachineElement}).
+     * Vazia se não houver implementação. Uma máquina importada cuja implementação não declara
+     * variáveis próprias herda as CONCRETE_VARIABLES de um refinamento (P06: {@code Hash_r1}
+     * declara {@code tam, ult, resumo_c}; {@code Hash_i} só as usa): quem a importa precisa dos
+     * refinamentos para achar os globais C e os invariantes dela.
+     */
+    static List<Element> findRefinementChainElements(String abstractMachineName, Path bxmlDirectory) {
+        Element implEl = findImplementationMachineElement(abstractMachineName, bxmlDirectory);
+        if (implEl == null) {
+            return List.of();
+        }
+        ArrayDeque<Element> chain = new ArrayDeque<>();
+        chain.addFirst(implEl);
+        Set<String> seen = new HashSet<>();
+        Element cur = implEl;
+        while (true) {
+            Element abs = BxmlDomUtils.firstChildElement(cur, "Abstraction");
+            String parent = abs == null ? null : abs.getTextContent().trim();
+            if (parent == null || parent.isEmpty() || parent.equals(abstractMachineName) || !seen.add(parent)) {
+                break;
+            }
+            Path p = bxmlDirectory.resolve(parent + ".bxml");
+            if (!Files.exists(p)) {
+                break;
+            }
+            try {
+                cur = BxmlDocumentLoader.parseMachineElement(p);
+            } catch (Exception e) {
+                break;
+            }
+            if (!"refinement".equalsIgnoreCase(cur.getAttribute("type"))) {
+                break;
+            }
+            chain.addFirst(cur);
+        }
+        return List.copyOf(chain);
+    }
+
+    /**
      * Encontra o ficheiro {@code .bxml} ABSTRATO ({@code type='abstraction'}, {@code name=machineName})
      * em {@code bxmlDirectory} — irmão de {@link #findImplementationMachineElement}, para quando o
      * tipo {@code logic} de uma variável só está disponível no invariante da camada ABSTRATA (ex.:

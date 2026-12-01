@@ -119,11 +119,12 @@ public final class BxmlInvariantTranslator {
             } catch (Exception ignored) {}
         }
 
-        Element implEl = BxmlSetsTranslator.findImplementationMachineElement(machineName, bxmlDirectory);
-        if (implEl != null) {
+        // Refinamentos intermediários e implementação, de cima para baixo (P06: Hash_r1_invariant_N,
+        // a colagem tam = size(mensagem), também é hipótese de quem chama Hash).
+        for (Element mel : BxmlSetsTranslator.findRefinementChainElements(machineName, bxmlDirectory)) {
             try {
-                BxmlTranslateContext ctx = BxmlTranslateContext.forMachine(implEl, Map.of());
-                result.addAll(listInvariantPredicateNames(implEl, ctx));
+                BxmlTranslateContext ctx = BxmlTranslateContext.forMachine(mel, Map.of());
+                result.addAll(listInvariantPredicateNames(mel, ctx));
             } catch (Exception ignored) {}
         }
 

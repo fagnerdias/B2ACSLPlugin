@@ -125,25 +125,77 @@ final class GhostParamTypeResolver {
             if ("BOOL".equals(rawTrim)) {
                 return "_Bool *";
             }
-            // Conjunto ENUMERADO declarado nesta máquina (ex.: "REPORT" em RobustFifo.bxml, com
-            // Enumerated_Values ok/failed): o C real gerado tipa o parâmetro como
-            // "<Machine>__<Set> *" (ex. "RobustFifo__REPORT *"), um enum de verdade — não "int *".
-            // Sem isto, "predicate ghost__op(..., int *rr)" não casa com o protótipo C real usado
-            // no local de chamada ("at return: assert ghost__op(..., rr);"), e o Frama-C rejeita com
-            // "invalid implicit conversion from '<Machine>__<Set> *' to 'int *'". Conjuntos DIFERIDOS
-            // (sem Enumerated_Values, ex. Fifo_ctx__ELEM) não entram aqui — mapeiam para {@code int}
+            // Conjunto ENUMERADO (ex.: "REPORT" em RobustFifo.bxml, com Enumerated_Values
+            // ok/failed): o C real gerado tipa o parâmetro como "<Machine>__<Set> *" (ex.
+            // "RobustFifo__REPORT *"), um enum de verdade — não "int *". Sem isto, "predicate
+            // ghost__op(..., int *rr)" não casa com o protótipo C real usado no local de chamada
+            // ("at return: assert ghost__op(..., rr);"), e o Frama-C rejeita com "invalid implicit
+            // conversion from '<Machine>__<Set> *' to 'int *'". Conjuntos DIFERIDOS (sem
+            // Enumerated_Values, ex. Fifo_ctx__ELEM) não entram aqui — mapeiam para {@code int}
             // simples no C gerado, compatível com o "int *" por omissão.
-            if (BxmlSetsTranslator.buildEnumeratedSetNames(machine).contains(rawTrim)) {
-                String machineName = machine.getAttribute("name");
-                if (machineName != null && !machineName.isBlank()) {
-                    return machineName.trim() + "__" + rawTrim + " *";
-                }
+            String enumType = cEnumTypeName(machine, rawTrim);
+            if (enumType != null) {
+                return enumType + " *";
             }
         } catch (NumberFormatException ignored) {}
         return "int *";
     }
 
+    /**
+     * Nome do typedef C de um conjunto ENUMERADO ({@code <Máquina>__<Conjunto>}, a máquina que o
+     * declara: esta ou uma vista), ou {@code null} se {@code setName} não for um conjunto
+     * enumerado visível de {@code machine}.
+     */
+    private static String cEnumTypeName(Element machine, String setName) {
+        if (machine == null || setName == null || setName.isBlank()) return null;
+        if (BxmlSetsTranslator.buildEnumeratedSetNames(machine).contains(setName)) {
+            String machineName = machine.getAttribute("name");
+            return machineName == null || machineName.isBlank() ? null : machineName.trim() + "__" + setName;
+        }
+        java.nio.file.Path dir = null;
+        String uri = machine.getOwnerDocument() == null ? null : machine.getOwnerDocument().getDocumentURI();
+        try {
+            dir = uri == null || uri.isBlank() ? null : java.nio.file.Path.of(java.net.URI.create(uri)).getParent();
+        } catch (Exception ignored) {
+            dir = null;
+        }
+        if (dir == null) return null;
+        for (BxmlSetsTranslator.EnumeratedSetInfo info : BxmlSetsTranslator.listEnumeratedSetsWithSees(machine, dir)) {
+            if (setName.equals(info.setName()) && info.machineName() != null && !info.machineName().isBlank()) {
+                return info.machineName().trim() + "__" + setName;
+            }
+        }
+        return null;
+    }
+
+    /** Tipo enum C de um parâmetro de entrada de conjunto ENUMERADO, ou {@code null}. */
+    private static String cEnumTypeFromTypref(Element machine, Element paramId) {
+        if (machine == null) return null;
+        String tr = paramId.getAttribute("typref");
+        if (tr == null || tr.isBlank()) return null;
+        try {
+            String raw = BxmlTypeRegistry.fromMachine(machine).getRawType(Integer.parseInt(tr.trim()));
+            return raw == null ? null : cEnumTypeName(machine, raw.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     static List<GhostOperationsCiGenerator.Param> listInputParameters(Element operation) {
+        return listInputParameters(operation, false);
+    }
+
+    /**
+     * Parâmetros de entrada da operação. Com {@code useConcreteEnumTypes}, um parâmetro de
+     * conjunto ENUMERADO sai com o tipo enum do C ({@code LogicaBooleana__SENSOR ss}), como as
+     * saídas em {@link #appendOutputParametersAsPointers(List, Element, boolean)}: o {@code
+     * predicate ghost__op} do {@code .acsl} é importado depois dos {@code .c}, e com {@code int} o
+     * Frama-C rejeita {@code assert ghost__op(ss)} ("invalid implicit conversion from enum to
+     * int", P03 ativar_sensor, P16 mudar_modo). O {@code void op(int ss)} do {@code .ci}, lido
+     * isolado, continua com {@code int} (lá o typedef não existe; a chamada C converte).
+     */
+    static List<GhostOperationsCiGenerator.Param> listInputParameters(
+            Element operation, boolean useConcreteEnumTypes) {
         List<GhostOperationsCiGenerator.Param> out = new ArrayList<>();
         Element in = BxmlDomUtils.firstChildElement(operation, "Input_Parameters");
         if (in == null) return out;
@@ -156,7 +208,12 @@ final class GhostParamTypeResolver {
             if ("Id".equals(e.getLocalName())) {
                 String name = e.getAttribute("value");
                 if (name == null || name.isBlank()) continue;
-                String cType = ghostParamTypeFromPrecondition(operation, name.trim());
+                String cType = useConcreteEnumTypes
+                        ? cEnumTypeFromTypref(findAncestorMachine(operation), e)
+                        : null;
+                if (cType == null || cType.isBlank()) {
+                    cType = ghostParamTypeFromPrecondition(operation, name.trim());
+                }
                 if (cType == null || cType.isBlank()) {
                     cType = cGhostParamTypeFromTypref(operation, e);
                 }

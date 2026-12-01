@@ -177,9 +177,13 @@ final class CrossMachineBxmlLoader {
             try { abstractEl = BxmlDocumentLoader.parseMachineElement(abstractPath); } catch (Exception ignored) {}
         }
 
-        Element implEl = BxmlSetsTranslator.findImplementationMachineElement(machineName, bxmlDirectory);
-
-        if (implEl == null) return List.of();
+        // Refinamentos intermediários + implementação: as CONCRETE_VARIABLES de um refinamento são
+        // globais C da máquina importada quando a implementação não declara as suas (P06: Hash_r1
+        // tam/ult/resumo_c, Hash_i sem variáveis). Só com a implementação, "mensagem" e
+        // "resumo_abs" saíam como globais C (Hash__mensagem, unbound) em vez de ghost.
+        List<Element> chain = BxmlSetsTranslator.findRefinementChainElements(machineName, bxmlDirectory);
+        if (chain.isEmpty()) return List.of();
+        Element implEl = chain.get(chain.size() - 1);
 
         // ctx da PRÓPRIA máquina importada (não null): implementationAssignTargetWithRange precisa
         // dele para resolver o domínio da variável concreta (array/função total) e gerar
@@ -189,7 +193,7 @@ final class CrossMachineBxmlLoader {
         List<String> result =
                 new ArrayList<>(
                         ConcreteAssignTargetResolver.listImplementationAssignTargets(
-                                machineName, List.of(implEl), implCtx, bxmlDirectory));
+                                machineName, chain, implCtx, bxmlDirectory));
 
         // Implementação sem Concrete_Variables próprias (usa a variável abstrata diretamente, ex.
         // "array"/"array_i" — mesmo caso de anyImplementationUsesAbstractVariablesOnly): os alvos
@@ -204,7 +208,7 @@ final class CrossMachineBxmlLoader {
         // Frama-C); o alvo correto (bloco abaixo) já é "ghost_contents".
         if (result.isEmpty()
                 && abstractEl != null
-                && !BxmlMachineVariables.needsGhostAbstraction(abstractEl, List.of(implEl))) {
+                && !BxmlMachineVariables.needsGhostAbstraction(abstractEl, chain)) {
             for (String v : BxmlMachineVariables.declaredVariableNames(abstractEl)) {
                 String base = machineName + "__" + v;
                 String ranged =
@@ -214,14 +218,16 @@ final class CrossMachineBxmlLoader {
             }
         }
 
-        if (abstractEl != null && BxmlMachineVariables.needsGhostAbstraction(abstractEl, List.of(implEl))) {
+        if (abstractEl != null && BxmlMachineVariables.needsGhostAbstraction(abstractEl, chain)) {
             // Só as variáveis que ficam ghost: as colapsadas na implementação (mesmo nome, ex.
             // sum_now de Luhn_1 em Luhn_1_i) são globais C, já nos alvos acima, e não têm
             // ghost_<v> no ghost_operations.ci.
             java.util.Set<String> collapsed =
-                    BxmlMachineVariables.collapsedIntoImplementationVariableNames(abstractEl, List.of(implEl));
+                    BxmlMachineVariables.collapsedIntoImplementationVariableNames(abstractEl, chain);
             for (String v : GhostOperationsCiGenerator.listAbstractVariableNames(abstractEl)) {
-                if (!collapsed.contains(v)) result.add("ghost_" + v);
+                if (collapsed.contains(v)) continue;
+                // registo abstrato: um ghost_<v>__<campo> por campo (RecordVariableFields)
+                for (String g : RecordVariableFields.expand(abstractEl, List.of(v))) result.add("ghost_" + g);
             }
         }
 

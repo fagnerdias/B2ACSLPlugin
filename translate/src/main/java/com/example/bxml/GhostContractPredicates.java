@@ -150,9 +150,12 @@ public final class GhostContractPredicates {
         Set<String> abstractSet = new LinkedHashSet<>(vars);
         StringBuilder sb = new StringBuilder();
         sb.append("axiomatic ").append(machineNamePrefix).append("_ghost_patterns {\n\n");
-        for (String v : vars) {
+        // Registo abstrato: um dummy_ghost_<v>__<campo> por campo (ver RecordVariableFields).
+        Map<String, String> fieldTypes = RecordVariableFields.fieldLogicTypes(abstractMachineEl, vars);
+        for (String v : RecordVariableFields.expand(abstractMachineEl, vars)) {
+            String t = fieldTypes.containsKey(v) ? fieldTypes.get(v) : types.get(v);
             sb.append("    logic ")
-                    .append(GhostParamTypeResolver.ghostLogicTypeFromInferred(types.get(v)))
+                    .append(GhostParamTypeResolver.ghostLogicTypeFromInferred(t))
                     .append(" dummy_ghost_")
                     .append(v)
                     .append(";\n\n");
@@ -175,7 +178,7 @@ public final class GhostContractPredicates {
                 if (!operationAssignsAbstract(op, abstractSet)) continue;
                 String slug = ghostOperationSlug(opName);
                 sb.append("    predicate ghost__").append(slug);
-                List<GhostOperationsCiGenerator.Param> params = GhostParamTypeResolver.listInputParameters(op);
+                List<GhostOperationsCiGenerator.Param> params = GhostParamTypeResolver.listInputParameters(op, true);
                 if (operationBodyHasAnySub(op) || operationAssignsAbstract(op, abstractSet)) {
                     params = GhostParamTypeResolver.appendOutputParametersAsPointers(params, op);
                 }

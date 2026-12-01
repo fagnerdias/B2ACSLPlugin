@@ -459,7 +459,11 @@ public final class ConcreteAssignTargetResolver {
         if (abstractMachineName == null || abstractMachineName.isBlank()) return List.of();
         List<String> out = new ArrayList<>();
         for (Element mel : mergedMachineElements) {
-            if (!BxmlMachineVariables.isImplementationMachine(mel)) continue;
+            // CONCRETE_VARIABLES de um refinamento são herdadas pela implementação (P01_Contador:
+            // contagem de Contador_r1 -> Contador__contagem): também são alvos, com a faixa do
+            // invariante do refinamento que as declara.
+            if (!BxmlMachineVariables.isImplementationMachine(mel)
+                    && !BxmlMachineVariables.isRefinementMachine(mel)) continue;
             Element concrete = BxmlDomUtils.firstChildElement(mel, "Concrete_Variables");
             if (concrete == null) continue;
             NodeList ch = concrete.getChildNodes();
@@ -528,7 +532,18 @@ public final class ConcreteAssignTargetResolver {
                 implementationMachineEl != null
                         && BxmlMachineVariables.declaredVariableNames(implementationMachineEl).contains(varName);
         if (!declaredAbstract && !declaredConcrete) {
-            return varName;
+            // CONCRETE_VARIABLE herdada de um refinamento intermediário (P19: tab_c de
+            // OrdenacaoInsercao_r1, escrita no laço da implementação): Raiz__v com a faixa do
+            // invariante do refinamento que a declara.
+            Element declarer = BxmlMachineVariables.refinementDeclaringConcreteVariable(
+                    implementationMachineEl, varName, bxmlDirectory);
+            if (declarer == null) {
+                return varName;
+            }
+            String inheritedBase = machineName.trim() + "__" + varName;
+            String inheritedRanged =
+                    implementationAssignTargetWithRange(inheritedBase, varName, declarer, ctx, bxmlDirectory);
+            return inheritedRanged != null ? inheritedRanged : inheritedBase;
         }
         String base = machineName.trim() + "__" + varName;
         // Tenta a implementação PRIMEIRO (variáveis concretas só-_i, ex. player_islands_i, cujo
@@ -626,16 +641,21 @@ public final class ConcreteAssignTargetResolver {
         if (setName == null || setName.isBlank()) return null;
 
         String local = rangeFromOwnValues(setName, implMachineEl, ctx);
-        if (local != null || bxmlDirectory == null) {
+        if (local != null) {
             return local;
         }
-        for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(implMachineEl)) {
-            Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
-            if (seenEl == null) continue;
-            String found = rangeFromOwnValues(setName, seenEl, ctx);
-            if (found != null) return found;
+        if (bxmlDirectory != null) {
+            for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(implMachineEl)) {
+                Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
+                if (seenEl == null) continue;
+                String found = rangeFromOwnValues(setName, seenEl, ctx);
+                if (found != null) return found;
+            }
         }
-        return null;
+        // Conjunto ENUMERADO (P04 fechado : MES --> BOOL, P16 falha_v : FALHA --> BOOL): o enum C
+        // vai de 0 a n-1. Antes "[..]", e \separated(bb, X + (..)).
+        Integer n = BxmlMachineVariables.enumeratedSetSize(setName, implMachineEl, bxmlDirectory);
+        return n == null ? null : "0 .. " + (n - 1);
     }
 
     private static String rangeFromOwnValues(String setName, Element machineEl, BxmlTranslateContext ctx) {

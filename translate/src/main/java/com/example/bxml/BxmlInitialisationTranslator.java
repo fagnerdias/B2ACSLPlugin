@@ -1777,6 +1777,10 @@ public final class BxmlInitialisationTranslator {
      * ocorrências de variáveis LHS por {@code \old(v)}, pois em ACSL a RHS usa o pré-estado.
      */
     private static String wrapLhsVarsInRhsWithOld(String ensure, Set<String> lhsVarNames) {
+        String recordFieldwise = wrapRecordFieldwiseRhsWithOld(ensure, lhsVarNames);
+        if (recordFieldwise != null) {
+            return recordFieldwise;
+        }
         int eqIdx = ensure.indexOf(" == ");
         if (eqIdx >= 0) {
             String lhsPart = ensure.substring(0, eqIdx);
@@ -1792,6 +1796,82 @@ public final class BxmlInitialisationTranslator {
             }
         }
         return ensure;
+    }
+
+    /**
+     * Atribuição de registo campo a campo ({@code (pos__px == alvo__px) && (pos__py == alvo__py)},
+     * ver {@code BxmlExpressionToAcsl#formatRecordVariableEquality}/{@code
+     * formatRecordLiteralAssignment}): {@code \old} em cada lado direito, inclusive nos campos
+     * {@code v__g} das variáveis atribuídas ({@code pos := rec(px : pos'py, py : pos'px)} →
+     * {@code pos__px == \old(pos__py) && pos__py == \old(pos__px)}). O caminho geral corta no
+     * primeiro {@code " == "} e não reconhece {@code pos__py} como leitura de {@code pos}. {@code
+     * null} se {@code ensure} não for uma conjunção dessas.
+     */
+    private static String wrapRecordFieldwiseRhsWithOld(String ensure, Set<String> lhsVarNames) {
+        if (ensure == null || lhsVarNames == null || lhsVarNames.isEmpty()) return null;
+        List<String> parts = splitTopLevelConjuncts(ensure.trim());
+        List<String> out = new ArrayList<>();
+        for (String part : parts) {
+            String p = part.trim();
+            boolean parenthesized = p.startsWith("(") && p.endsWith(")") && matchingClose(p, 0) == p.length() - 1;
+            String inner = parenthesized ? p.substring(1, p.length() - 1).trim() : p;
+            int eq = inner.indexOf(" == ");
+            if (eq < 0) return null;
+            String lhs = inner.substring(0, eq).trim();
+            int sep = lhs.indexOf("__");
+            if (sep <= 0 || !lhs.matches("[A-Za-z_][A-Za-z0-9_]*") || !lhsVarNames.contains(lhs.substring(0, sep))) {
+                return null;
+            }
+            String rhs = applyOldWrappingWithRecordFields(inner.substring(eq + 4), lhsVarNames);
+            String clause = lhs + " == " + rhs;
+            out.add(parenthesized ? "(" + clause + ")" : clause);
+        }
+        return out.isEmpty() ? null : String.join(" && ", out);
+    }
+
+    /** Como {@link #applyOldWrapping}, mas {@code v__campo} também conta como leitura de {@code v}. */
+    private static String applyOldWrappingWithRecordFields(String expr, Set<String> varNames) {
+        List<String> sorted = new ArrayList<>(varNames);
+        sorted.sort((a, b) -> Integer.compare(b.length(), a.length()));
+        String out = expr;
+        for (String v : sorted) {
+            Matcher m = Pattern.compile("(?<![A-Za-z0-9_\\\\])" + Pattern.quote(v) + "(?:__[A-Za-z0-9_]+)?(?![A-Za-z0-9_])").matcher(out);
+            StringBuilder sb = new StringBuilder();
+            while (m.find()) {
+                m.appendReplacement(sb, Matcher.quoteReplacement("\\old(" + m.group() + ")"));
+            }
+            m.appendTail(sb);
+            out = sb.toString();
+        }
+        return out;
+    }
+
+    private static List<String> splitTopLevelConjuncts(String s) {
+        List<String> parts = new ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '(') depth++;
+            else if (c == ')') depth--;
+            else if (depth == 0 && s.startsWith(" && ", i)) {
+                parts.add(s.substring(start, i));
+                start = i + 4;
+                i += 3;
+            }
+        }
+        parts.add(s.substring(start));
+        return parts;
+    }
+
+    private static int matchingClose(String s, int open) {
+        int depth = 0;
+        for (int i = open; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '(') depth++;
+            else if (c == ')' && --depth == 0) return i;
+        }
+        return -1;
     }
 
     private static String applyOldWrapping(String expr, Set<String> varNames) {
