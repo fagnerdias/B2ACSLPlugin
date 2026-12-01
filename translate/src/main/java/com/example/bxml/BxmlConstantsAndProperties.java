@@ -432,11 +432,33 @@ public final class BxmlConstantsAndProperties {
             // Fallback: membership via translated rhs (avoids equals(Set,Set) scoping issue).
             String rhs = BxmlExpressionToAcsl.translate(valueExp, ctx);
             if (rhs == null || rhs.isBlank()) return null;
+            // Conjunto de pares (P06_TabelaConstantes: tab_crc8 = {0 |-> 0, 1 |-> 7, ...}): o binder
+            // "integer x" não tipa com Relation<integer,integer> ("incompatible types Tuple"); igualdade
+            // lógica direta, como o B2ACSLRules (tab_crc8 == set_union(...)).
+            if (isPairSetValuation(lt, valueExp)) {
+                return acslIdent + " == " + rhs;
+            }
             return "\\forall integer x; belongs(x, " + acslIdent + ") <==> belongs(x, " + rhs + ")";
         }
         String rhs = BxmlExpressionToAcsl.translate(valueExp, ctx);
         if (rhs == null || rhs.isBlank()) return null;
         return ident + " == " + rhs;
+    }
+
+    /** Constante valorada por um conjunto de pares: tipo lógico relação/função/tupla, ou extensão com maplets. */
+    private static boolean isPairSetValuation(String logicType, Element valueExp) {
+        if (logicType != null
+                && (logicType.startsWith("Relation") || logicType.startsWith("Function")
+                        || logicType.contains("Tuple"))) {
+            return true;
+        }
+        if (valueExp == null || !"Nary_Exp".equals(valueExp.getLocalName())
+                || !"{".equals(valueExp.getAttribute("op"))) {
+            return false;
+        }
+        Element first = BxmlExpressionToAcsl.firstExpChild(valueExp);
+        return first != null && "Binary_Exp".equals(first.getLocalName())
+                && "|->".equals(first.getAttribute("op"));
     }
 
     private static String qualifySetIdent(String ident, String abstractMachineName) {
