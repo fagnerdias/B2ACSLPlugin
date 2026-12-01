@@ -405,6 +405,8 @@ public final class BxmlOperationsTranslator {
                             separationArrayTargets);
             Map<String, String> functionTypedOutputBounds = functionTypedHandling.functionTypedOutputBounds();
             loops = functionTypedHandling.loops();
+            rewriteEnsuresForFunctionTypedOutputs(
+                    ensures, funcTypedOutputs, functionTypedOutputBounds, boolArrayOutputNames(child, opCtx), funcName);
 
             boolean skipBody = resolveSkipBody(body, implOp);
 
@@ -677,7 +679,12 @@ public final class BxmlOperationsTranslator {
             BxmlInitialisationTranslator.appendEnsuresFromBody(body, ensures, opCtx);
             bodyUnsupported = dropBodyEnsuresIfUnsupported(ensures, child);
         }
-        applyStarPrefixToEnsures(ensures, outputParams);
+        // Saída do tipo função (array C) não vira *p: o ensures dela é reescrito com
+        // array_to_function_* depois que o limite do array é conhecido (ver
+        // rewriteEnsuresForFunctionTypedOutputs em translateOperations).
+        List<String> scalarOutputs = new ArrayList<>(outputParams);
+        scalarOutputs.removeAll(funcTypedOutputs);
+        applyStarPrefixToEnsures(ensures, scalarOutputs);
         // Antes de rewriteEnsuresBoolOutputEquality (que só troca o LHS "*p" por "(integer)(*p !=
         // 0)"): "*p == (pred ? \true : \false)" pode ter um predicado da lib (ex.: equals(...))
         // na condição do ternário, que o Frama-C rejeita ("symbol X is a predicate, not a
@@ -1273,11 +1280,51 @@ public final class BxmlOperationsTranslator {
             int eq = e.indexOf(" == ");
             if (eq < 0) return false;
             String lhs = e.substring(0, eq).trim();
-            if (lhs.startsWith("*")) {
-                return funcTypedOutputs.contains(lhs.substring(1).trim());
-            }
-            return false;
+            // *p == E ou p == E (a saída do tipo função não recebe mais o * em applyStarPrefixToEnsures)
+            return funcTypedOutputs.contains(lhs.startsWith("*") ? lhs.substring(1).trim() : lhs);
         });
+    }
+
+    /**
+     * Ensures que cita uma saída do tipo função (array C): com o limite conhecido, {@code
+     * function_apply(p, X)} e {@code dom(p)} viram {@code array_to_function_*((T*)(p), n)}, como no
+     * invariante de laço (Biblioteca copiesQuery: cc := %cc.(cc : COPY | bool(...))). Sem limite,
+     * ou se p ainda aparecer cru, a cláusula sai (como antes) com AVISO.
+     */
+    private static void rewriteEnsuresForFunctionTypedOutputs(
+            List<String> ensures, Set<String> funcTypedOutputs, Map<String, String> bounds,
+            Set<String> boolArrayOutputs, String funcName) {
+        if (ensures == null || ensures.isEmpty() || funcTypedOutputs == null || funcTypedOutputs.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < ensures.size(); i++) {
+            String e = ensures.get(i);
+            Set<String> cited = new LinkedHashSet<>();
+            for (String p : funcTypedOutputs) {
+                if (Pattern.compile("(?<![\\w*])" + Pattern.quote(p) + "(?!\\w)").matcher(e).find()) {
+                    cited.add(p);
+                }
+            }
+            if (cited.isEmpty()) continue;
+            boolean bounded = cited.stream().allMatch(p -> bounds != null && bounds.get(p) != null
+                    && !bounds.get(p).isBlank());
+            String w = bounded ? wrapArrayOutputFunctionApply(e, cited, bounds, boolArrayOutputs) : e;
+            String rest = w;
+            for (String p : cited) {
+                rest = rest.replace("(" + p + "), (", "(#), (");
+            }
+            String unwrapped = rest;
+            boolean raw = cited.stream().anyMatch(p ->
+                    Pattern.compile("(?<![\\w*])" + Pattern.quote(p) + "(?!\\w)").matcher(unwrapped).find());
+            if (!bounded || raw) {
+                System.err.println("[B2ACSL] AVISO: " + funcName + ": ensures sobre a saida array "
+                        + cited + " nao traduzido" + (bounded ? "" : " (limite do array desconhecido)"));
+                ensures.remove(i);
+                i--;
+            } else {
+                ensures.set(i, w);
+            }
+        }
     }
 
     private static List<BxmlLoopTranslator.LoopContract> rewriteLoopsForFunctionTypedOutputs(
@@ -1377,6 +1424,9 @@ public final class BxmlOperationsTranslator {
             s = s.replaceAll(
                     "function_apply\\(" + Pattern.quote(p) + "\\s*,",
                     Matcher.quoteReplacement("function_apply(" + wrapped + ","));
+            s = s.replaceAll(
+                    "dom\\(" + Pattern.quote(p) + "\\)",
+                    Matcher.quoteReplacement("dom(" + wrapped + ")"));
         }
         return s;
     }
