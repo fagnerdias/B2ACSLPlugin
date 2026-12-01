@@ -362,6 +362,9 @@ public final class BxmlPredicateToAcsl {
             Element leftEl, Element rightEl, BxmlTranslateContext ctx) {
         String left = BxmlExpressionToAcsl.translate(leftEl, ctx);
         String right = BxmlExpressionToAcsl.translate(rightEl, ctx);
+        if (BxmlExpressionToAcsl.isListValued(rightEl, ctx)) {
+            return "not_belongs(" + left + ", list_to_function(" + right + "))";
+        }
         return "not_belongs(" + left + ", " + right + ")";
     }
 
@@ -550,6 +553,11 @@ public final class BxmlPredicateToAcsl {
             if ("BOOL".equals(right)) return "belongs(" + left + ", BOOL)";
             if ("INT".equals(right)) return "belongs(" + left + ", INT)";
             return Unsupported.marker(left + " : " + right);
+        }
+        // x : s com s sequência: em B s é o conjunto de pares (i |-> s(i)); em ACSL é \list
+        // (P10/P11/P17: vv : (vv : INT & (ii |-> vv) : lista)). Pertença à função equivalente.
+        if (BxmlExpressionToAcsl.isListValued(rightEl, ctx)) {
+            return "belongs(" + left + ", list_to_function(" + right + "))";
         }
         return "belongs(" + left + ", " + right + ")";
     }

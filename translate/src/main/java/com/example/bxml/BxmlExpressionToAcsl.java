@@ -688,7 +688,16 @@ public final class BxmlExpressionToAcsl {
         if (ctx.annotationScope().kind() == BxmlAnnotationScope.Kind.HELPER_BODY) {
             return translated;
         }
-        if (isNonScalarTypedId(component, ctx) || !isCParameterOrLocal(component)) {
+        if (isNonScalarTypedId(component, ctx)) {
+            return translated;
+        }
+        // Saída escalar não BOOL (P10/P12/P17: couple((integer)ii, *vv) com vv int32_t): também
+        // (integer), como a entrada; senão "invalid cast from Tuple<integer, int32_t>". No contrato
+        // o * entra depois (applyStarPrefixToEnsures dá (integer)*vv); no laço já vem *vv.
+        if (isCOutputParam(component) && !isBoolTypedId(component, ctx)) {
+            return translated.startsWith("(integer)") ? translated : "(integer)" + translated;
+        }
+        if (!isCParameterOrLocal(component)) {
             return translated;
         }
         if (translated.startsWith("(integer)")
@@ -735,6 +744,28 @@ public final class BxmlExpressionToAcsl {
             }
         }
         return false;
+    }
+
+    /** Parâmetro de saída da operação que contém {@code id}. */
+    static boolean isCOutputParam(Element id) {
+        String name = id.getAttribute("value");
+        for (Node p = id.getParentNode(); p != null && p.getNodeType() == Node.ELEMENT_NODE; p = p.getParentNode()) {
+            Element e = (Element) p;
+            if ("Operation".equals(e.getLocalName())) {
+                return declaresId(BxmlDomUtils.firstChildElement(e, "Output_Parameters"), name);
+            }
+        }
+        return false;
+    }
+
+    private static boolean isBoolTypedId(Element id, BxmlTranslateContext ctx) {
+        String tr = id.getAttribute("typref");
+        if (tr == null || tr.isBlank() || ctx == null) return false;
+        try {
+            return "BOOL".equals(ctx.types().getRawType(Integer.parseInt(tr.trim())));
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     private static boolean declaresId(Element list, String name) {
