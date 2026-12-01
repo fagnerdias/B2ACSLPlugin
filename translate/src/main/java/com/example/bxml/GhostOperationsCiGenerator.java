@@ -656,6 +656,7 @@ public final class GhostOperationsCiGenerator {
         }
         Set<String> initAssigned = new LinkedHashSet<>();
         collectAssignedAbstractVarsInInit(abstractMachineEl, abstractSet, initAssigned);
+        initEnsures = GhostStateClauses.withoutRealStateOnlyClauses(initEnsures, initAssigned, logicOnlyVars);
         if (!initAssigned.isEmpty()) {
             List<String> prefixedInitEnsures = new ArrayList<>();
             for (String e : initEnsures) {
@@ -760,6 +761,10 @@ public final class GhostOperationsCiGenerator {
                     // "at return: assert ghost__op" do contrato real continuar com alvo
                     ensures.clear();
                 }
+                // Cláusulas só sobre o estado real (concretas da abstração, colapsadas) ficam só no
+                // contrato real: a função ghost não as atribui, e no WP elas virariam suposição.
+                ensures = new ArrayList<>(
+                        GhostStateClauses.withoutRealStateOnlyClauses(ensures, assigned, logicOnlyVars));
                 BxmlOperationsTranslator.rewriteAcslListForArrayBackedParams(ensures, arrayParams);
                 List<String> ghostEnsures = new ArrayList<>();
                 for (String e : ensures) {
@@ -1129,7 +1134,10 @@ public final class GhostOperationsCiGenerator {
                     return "dummy_" + lhs + " == " + GhostNamespacePrefixer.prefixAbstractVarsForGhost(rhs, abstractVars);
                 }
             }
-            return rewriteAbstractIdsWithOld(s, abstractVars);
+            // O texto de appendEnsuresFromBody já traz \old só no pré-estado (o mesmo do contrato real):
+            // só prefixar, como toGhostEnsurePostState. Envolver tudo em \old trocava o pós-estado pelo
+            // pré-estado (CHOICE: "(cl_q == \Nil) || ..." virava "(\old(dummy_cl_q) == \Nil) || ...").
+            return GhostNamespacePrefixer.prefixAbstractVarsForGhost(s, abstractVars);
         }
         int open = s.indexOf('(');
         int comma = findTopLevelComma(s, open + 1);

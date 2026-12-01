@@ -1,7 +1,12 @@
 package com.example.bxml;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -348,7 +353,16 @@ final class GeneralizedQuantifierTranslator {
         if (boundVarIds.isEmpty()) return null;
         Element bodyEl = BxmlExpressionToAcsl.childByLocalName(lambdaEl, "Body");
         Element bodyExp = bodyEl != null ? BxmlExpressionToAcsl.firstExpChild(bodyEl) : null;
-        if (bodyExp == null || "Boolean_Exp".equals(bodyExp.getLocalName())) {
+        if (bodyExp == null) {
+            return null;
+        }
+        // Corpo bool(Q) (Biblioteca copiesQuery: cc := %cc.(cc : COPY | bool(cc : copyOf~[{bb}]))):
+        // (V(x) == \true) <==> Q, a forma do invariante de laço; "V(x) == (Q ? \true : \false)"
+        // seria rejeitado pelo Frama-C com Q um predicado da biblioteca (belongs, equals...).
+        Element boolPred = "Boolean_Exp".equals(bodyExp.getLocalName())
+                ? BxmlExpressionToAcsl.firstExpChild(bodyExp)
+                : null;
+        if ("Boolean_Exp".equals(bodyExp.getLocalName()) && boolPred == null) {
             return null;
         }
         if (!isMapModelLambda(lambdaEl, lhsCtx)) {
@@ -357,24 +371,58 @@ final class GeneralizedQuantifierTranslator {
         Element guardEl = BxmlExpressionToAcsl.childByLocalName(lambdaEl, "Pred");
         Element guardPred = guardEl != null ? BxmlExpressionToAcsl.firstExpChild(guardEl) : null;
 
+        // Variável ligada com o nome do alvo (%cc com saída cc) vira cc_l, como no rules; na guarda
+        // e no corpo ela não é o alvo, então não é lida no pré-estado (rhsCtx marca o alvo).
+        Set<String> targetNames = new HashSet<>();
+        collectIdValues(varEl, targetNames);
+        Set<String> boundNames = new HashSet<>();
+        Map<String, String> renames = new HashMap<>();
         List<String> boundVarDecls = new ArrayList<>();
         String point = null;
         for (Element boundIdEl : boundVarIds) {
             String boundVar = boundIdEl.getAttribute("value");
+            boundNames.add(boundVar);
+            String name = targetNames.contains(boundVar) ? boundVar + "_l" : boundVar;
+            if (!name.equals(boundVar)) {
+                renames.put(boundVar, name);
+            }
             String trAttr = boundIdEl.getAttribute("typref");
             int typref = trAttr.isBlank() ? -1 : Integer.parseInt(trAttr.trim());
-            boundVarDecls.add(lhsCtx.types().acslLogicTypeForValueTypref(typref) + " " + boundVar);
-            point = point == null ? boundVar : "couple(" + point + ", " + boundVar + ")";
+            boundVarDecls.add(lhsCtx.types().acslLogicTypeForValueTypref(typref) + " " + name);
+            point = point == null ? name : "couple(" + point + ", " + name + ")";
         }
+        Set<String> pre = new LinkedHashSet<>(rhsCtx.annotationScope().preStateNames());
+        pre.removeAll(boundNames);
+        BxmlTranslateContext innerCtx = rhsCtx.withAnnotationScope(new BxmlAnnotationScope(
+                rhsCtx.annotationScope().kind(), rhsCtx.annotationScope().outputParams(), pre));
         String decls = String.join(", ", boundVarDecls);
         String v = BxmlExpressionToAcsl.translate(varEl, lhsCtx);
-        String guard = guardPred != null ? BxmlPredicateToAcsl.translatePropertyPred(guardPred, rhsCtx) : "\\true";
-        String body = BxmlExpressionToAcsl.translate(bodyExp, rhsCtx);
-        String value = "Quantified_Set".equals(bodyExp.getLocalName())
-                ? "equals(function_apply(" + v + ", " + point + "), " + body + ")"
-                : "(function_apply(" + v + ", " + point + ") == " + body + ")";
+        String guard = guardPred != null
+                ? renameBound(BxmlPredicateToAcsl.translatePropertyPred(guardPred, innerCtx), renames)
+                : "\\true";
+        String value;
+        if (boolPred != null) {
+            String q = renameBound(BxmlPredicateToAcsl.translatePropertyPred(boolPred, innerCtx), renames);
+            value = "((function_apply(" + v + ", " + point + ") == \\true) <==> (" + q + "))";
+        } else {
+            String body = renameBound(BxmlExpressionToAcsl.translate(bodyExp, innerCtx), renames);
+            value = "Quantified_Set".equals(bodyExp.getLocalName())
+                    ? "equals(function_apply(" + v + ", " + point + "), " + body + ")"
+                    : "(function_apply(" + v + ", " + point + ") == " + body + ")";
+        }
         return "(\\forall " + decls + "; (" + guard + ") ==> " + value + ") && (\\forall " + decls
                 + "; belongs(" + point + ", dom(" + v + ")) <==> (" + guard + "))";
+    }
+
+    /** Troca, por palavra inteira, os nomes de variáveis ligadas renomeadas. */
+    private static String renameBound(String text, Map<String, String> renames) {
+        if (text == null || renames.isEmpty()) return text;
+        String out = text;
+        for (Map.Entry<String, String> r : renames.entrySet()) {
+            out = out.replaceAll("(?<![\\w$])" + java.util.regex.Pattern.quote(r.getKey()) + "(?![\\w])",
+                    java.util.regex.Matcher.quoteReplacement(r.getValue()));
+        }
+        return out;
     }
 
     /**
