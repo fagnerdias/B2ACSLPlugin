@@ -1020,6 +1020,47 @@ public final class BxmlMachineVariables {
             String setName = domain.getAttribute("value");
             String card = lookupSetCardinalityFromValues(setName, implMachineEl, ctx, bxmlDirectory);
             if (card != null) return card;
+            card = enumeratedSetCardinalityAcsl(setName, implMachineEl, bxmlDirectory);
+            if (card != null) return card;
+        }
+        return null;
+    }
+
+    /**
+     * Cardinalidade de um conjunto ENUMERADO declarado na máquina, numa abstração dela (cadeia
+     * {@code <Abstraction>}) ou numa máquina vista: o número de valores, na forma do intervalo
+     * {@code 0 .. n-1} do enum C. P16: {@code falha_v : FALHA --> BOOL} declarado em
+     * {@code EstadoComposto_r1}, FALHA da abstração com 4 valores; antes caía no tamanho 1.
+     */
+    private static String enumeratedSetCardinalityAcsl(String setName, Element machineEl, Path bxmlDirectory) {
+        if (setName == null || setName.isBlank() || machineEl == null) return null;
+        Path dir = bxmlDirectory;
+        if (dir == null && machineEl.getOwnerDocument() != null) {
+            String uri = machineEl.getOwnerDocument().getDocumentURI();
+            try {
+                dir = uri == null || uri.isBlank() ? null : Path.of(java.net.URI.create(uri)).getParent();
+            } catch (Exception e) {
+                dir = null;
+            }
+        }
+        Element cur = machineEl;
+        Set<String> seen = new LinkedHashSet<>();
+        for (int guard = 0; guard < 16 && cur != null; guard++) {
+            for (BxmlSetsTranslator.EnumeratedSetInfo info : BxmlSetsTranslator.listEnumeratedSetsWithSees(cur, dir)) {
+                if (setName.trim().equals(info.setName()) && !info.valueNames().isEmpty()) {
+                    return "(" + (info.valueNames().size() - 1) + " - (0) + 1)";
+                }
+            }
+            Element abs = BxmlDomUtils.firstChildElement(cur, "Abstraction");
+            String parent = abs == null ? null : abs.getTextContent().trim();
+            if (dir == null || parent == null || parent.isEmpty() || !seen.add(parent)) break;
+            Path p = dir.resolve(parent + ".bxml");
+            if (!Files.exists(p)) break;
+            try {
+                cur = BxmlDocumentLoader.parseMachineElement(p);
+            } catch (Exception e) {
+                break;
+            }
         }
         return null;
     }
