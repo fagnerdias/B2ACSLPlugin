@@ -641,16 +641,21 @@ public final class ConcreteAssignTargetResolver {
         if (setName == null || setName.isBlank()) return null;
 
         String local = rangeFromOwnValues(setName, implMachineEl, ctx);
-        if (local != null || bxmlDirectory == null) {
+        if (local != null) {
             return local;
         }
-        for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(implMachineEl)) {
-            Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
-            if (seenEl == null) continue;
-            String found = rangeFromOwnValues(setName, seenEl, ctx);
-            if (found != null) return found;
+        if (bxmlDirectory != null) {
+            for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(implMachineEl)) {
+                Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
+                if (seenEl == null) continue;
+                String found = rangeFromOwnValues(setName, seenEl, ctx);
+                if (found != null) return found;
+            }
         }
-        return null;
+        // Conjunto ENUMERADO (P04 fechado : MES --> BOOL, P16 falha_v : FALHA --> BOOL): o enum C
+        // vai de 0 a n-1. Antes "[..]", e \separated(bb, X + (..)).
+        Integer n = BxmlMachineVariables.enumeratedSetSize(setName, implMachineEl, bxmlDirectory);
+        return n == null ? null : "0 .. " + (n - 1);
     }
 
     private static String rangeFromOwnValues(String setName, Element machineEl, BxmlTranslateContext ctx) {

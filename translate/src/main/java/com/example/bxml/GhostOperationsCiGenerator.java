@@ -1407,6 +1407,14 @@ public final class GhostOperationsCiGenerator {
         if ("EmptySeq".equals(rhsExp.getLocalName()) && isListLikeVariable(v, ctx)) {
             return "dummy_" + v + " == \\Nil";
         }
+        // registro (P16 pos := rec(px : 0, py : 0)): campo a campo, dummy_pos__px == 0 && ...;
+        // traduzir rec(...) sozinho dava o marcador de não suportado e a INITIALISATION ghost
+        // perdia todos os ensures
+        if ("Record".equals(rhsExp.getLocalName())
+                || !BxmlExpressionToAcsl.recordFieldLabels(lhsExp, ctx).isEmpty()) {
+            return GhostNamespacePrefixer.prefixAbstractVarsForGhost(
+                    BxmlExpressionToAcsl.formatEquality(lhsExp, rhsExp, ctx), abstractSet);
+        }
         String rhs = BxmlExpressionToAcsl.translate(rhsExp, ctx);
         String rhsGhost = rewriteAbstractIdsWithOld(rhs, abstractSet);
         // igualdade pelo tipo, como o contrato real (BxmlExpressionToAcsl.formatEquality) e o rules:

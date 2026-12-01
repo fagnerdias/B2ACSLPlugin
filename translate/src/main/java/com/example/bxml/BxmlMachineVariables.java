@@ -1033,6 +1033,17 @@ public final class BxmlMachineVariables {
      * {@code EstadoComposto_r1}, FALHA da abstração com 4 valores; antes caía no tamanho 1.
      */
     private static String enumeratedSetCardinalityAcsl(String setName, Element machineEl, Path bxmlDirectory) {
+        Integer n = enumeratedSetSize(setName, machineEl, bxmlDirectory);
+        return n == null ? null : "(" + (n - 1) + " - (0) + 1)";
+    }
+
+    /**
+     * Número de valores do conjunto ENUMERADO {@code setName} visível de {@code machineEl} (nela,
+     * numa abstração dela pela cadeia {@code <Abstraction>}, ou numa máquina vista), ou {@code
+     * null}. No C o enum vai de 0 a n-1: base do tamanho e do intervalo de um array indexado por
+     * ele (P04 {@code fechado : MES --> BOOL}, P16 {@code falha_v : FALHA --> BOOL}).
+     */
+    static Integer enumeratedSetSize(String setName, Element machineEl, Path bxmlDirectory) {
         if (setName == null || setName.isBlank() || machineEl == null) return null;
         Path dir = bxmlDirectory;
         if (dir == null && machineEl.getOwnerDocument() != null) {
@@ -1048,7 +1059,7 @@ public final class BxmlMachineVariables {
         for (int guard = 0; guard < 16 && cur != null; guard++) {
             for (BxmlSetsTranslator.EnumeratedSetInfo info : BxmlSetsTranslator.listEnumeratedSetsWithSees(cur, dir)) {
                 if (setName.trim().equals(info.setName()) && !info.valueNames().isEmpty()) {
-                    return "(" + (info.valueNames().size() - 1) + " - (0) + 1)";
+                    return info.valueNames().size();
                 }
             }
             Element abs = BxmlDomUtils.firstChildElement(cur, "Abstraction");
