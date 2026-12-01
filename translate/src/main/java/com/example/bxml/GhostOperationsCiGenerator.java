@@ -723,6 +723,9 @@ public final class GhostOperationsCiGenerator {
                             GhostNamespacePrefixer.rewriteAnySubEnsureForGhost(
                                     existsForm, ghostLogicVars, concreteConstants, op, anySub, ctx,
                                     abstractConstParams);
+                    // Conjunto enumerado (P04: \exists mm; belongs(mm, Enumerados_MES) && ...) também
+                    // vira dummy_<M>__<S>, como no caminho comum: o .ci é lido isolado.
+                    existsForm = GhostNamespacePrefixer.prefixEnumeratedSetsForGhost(existsForm, enumeratedSetsForGhost);
                     existsForm = rewriteBoolOutputPredicateTernary(existsForm);
                     String opSlug = GhostParamTypeResolver.sanitizeGhostFunctionName(opName);
                     if (Unsupported.in(existsForm)) {
@@ -1559,6 +1562,16 @@ public final class GhostOperationsCiGenerator {
      * {@code dummy_} das variáveis/funções.
      */
     public static String stripDummyPrefixForMergedGhostSpecs(String ghostText) {
+        return stripDummyPrefixForMergedGhostSpecs(ghostText, null);
+    }
+
+    /**
+     * Como acima, mas {@code dummy_M__S} vira o nome de conjunto DECLARADO em {@code mergedCode}
+     * ({@code logic ... X;}), testando {@code M_S}, {@code M__S} e {@code S} nessa ordem (P04: o
+     * conjunto enumerado é declarado {@code Enumerados_MES}; o {@code S} cru dava
+     * {@code empty(MES)}, unbound). Sem {@code mergedCode} ou sem candidato declarado, {@code S}.
+     */
+    public static String stripDummyPrefixForMergedGhostSpecs(String ghostText, String mergedCode) {
         if (ghostText == null || ghostText.isEmpty()) {
             return ghostText;
         }
@@ -1581,7 +1594,18 @@ public final class GhostOperationsCiGenerator {
             }
             String stripped = rest.substring(sep + 2);
             // set comprehension globals keep the machine__ prefix in ACSL (e.g. iter_services__set_comprehension_1)
-            out = out.replace(dummySet, stripped.contains("set_comprehension") ? rest : stripped);
+            String target = stripped.contains("set_comprehension") ? rest : stripped;
+            if (mergedCode != null && !stripped.contains("set_comprehension")) {
+                String machinePart = rest.substring(0, sep);
+                for (String candidate : List.of(machinePart + "_" + stripped, rest, stripped)) {
+                    if (Pattern.compile("\\blogic\\b[^;=]*\\b" + Pattern.quote(candidate) + "\\s*;")
+                            .matcher(mergedCode).find()) {
+                        target = candidate;
+                        break;
+                    }
+                }
+            }
+            out = out.replace(dummySet, target);
         }
         out = out.replace("dummy_", "");
         // DSet<A>/DTuple<A,B>/DRelation<A,B> → Set<A>/Tuple<A,B>/Relation<A,B> no contexto do
