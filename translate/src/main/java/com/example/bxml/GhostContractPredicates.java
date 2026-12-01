@@ -178,7 +178,7 @@ public final class GhostContractPredicates {
                 if (!operationAssignsAbstract(op, abstractSet)) continue;
                 String slug = ghostOperationSlug(opName);
                 sb.append("    predicate ghost__").append(slug);
-                List<GhostOperationsCiGenerator.Param> params = GhostParamTypeResolver.listInputParameters(op);
+                List<GhostOperationsCiGenerator.Param> params = GhostParamTypeResolver.listInputParameters(op, true);
                 if (operationBodyHasAnySub(op) || operationAssignsAbstract(op, abstractSet)) {
                     params = GhostParamTypeResolver.appendOutputParametersAsPointers(params, op);
                 }
