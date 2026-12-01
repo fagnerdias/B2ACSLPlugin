@@ -225,7 +225,9 @@ final class CrossMachineBxmlLoader {
             java.util.Set<String> collapsed =
                     BxmlMachineVariables.collapsedIntoImplementationVariableNames(abstractEl, chain);
             for (String v : GhostOperationsCiGenerator.listAbstractVariableNames(abstractEl)) {
-                if (!collapsed.contains(v)) result.add("ghost_" + v);
+                if (collapsed.contains(v)) continue;
+                // registo abstrato: um ghost_<v>__<campo> por campo (RecordVariableFields)
+                for (String g : RecordVariableFields.expand(abstractEl, List.of(v))) result.add("ghost_" + g);
             }
         }
 

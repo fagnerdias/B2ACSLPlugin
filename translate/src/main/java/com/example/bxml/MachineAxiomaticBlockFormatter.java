@@ -346,12 +346,22 @@ public final class MachineAxiomaticBlockFormatter {
             // escalar POR-CAMPO ("v__campo"); só suportado no caminho com C real por trás
             // (rootAbstractForImplRhs != null) — o único exercitado até agora (cv_rec, máquina
             // fundida sem gluing entre camadas de abstração).
-            if (logicType != null
-                    && logicType.startsWith("struct:")
-                    && rootAbstractForImplRhs != null
-                    && ctx != null) {
-                appendStructFieldMirrors(sb, var, logicType, rootAbstractForImplRhs.trim(), ctx);
-                continue;
+            // Também a concreta de registo declarada num refinamento (P16 pos_c de
+            // EstadoComposto_r2, ligada ao C pela raiz de perVariableLinkRoot) e a abstrata de
+            // registo com camada ghost (pos: um "reads dummy_ghost_pos__px" por campo, ver
+            // RecordVariableFields). Antes saía "logic struct:4 pos_c = ...", o tipo B cru.
+            if (logicType != null && logicType.startsWith("struct:") && ctx != null) {
+                String root = rootAbstractForImplRhs != null
+                        ? rootAbstractForImplRhs
+                        : perVariableLinkRoot.get(var);
+                if (root != null) {
+                    appendStructFieldMirrors(sb, var, logicType, root.trim(), ctx);
+                    continue;
+                }
+                if (ghostDummyReadsForAbstractVars != null && ghostDummyReadsForAbstractVars.contains(var)) {
+                    appendStructFieldMirrors(sb, var, logicType, null, ctx);
+                    continue;
+                }
             }
             appendScalarVariableMirror(
                     sb,
@@ -445,7 +455,8 @@ public final class MachineAxiomaticBlockFormatter {
      * Espelhos {@code logic} por-campo de uma variável tipada por registo B ({@code v : struct(...)})
      * — ver comentário no chamador. {@code structSentinel} é {@code "struct:<typref>"} (ver
      * {@link BxmlMachineVariables#inferVariableLogicTypes}); {@code rootAbstractForImplRhs} já vem
-     * "trim()"-ado.
+     * "trim()"-ado, ou {@code null} para um registo abstrato com camada ghost ({@code reads
+     * dummy_ghost_v__campo} em vez de {@code = Raiz__v.campo}).
      */
     private static void appendStructFieldMirrors(
             StringBuilder sb,
@@ -466,19 +477,22 @@ public final class MachineAxiomaticBlockFormatter {
             Element fieldTypeEl = BxmlDomUtils.firstNonAttrElementChild(item);
             if (label == null || label.isBlank() || fieldTypeEl == null) continue;
             String fieldLogicType = ctx.types().fieldTypeToAcslLogicType(fieldTypeEl);
-            String rhs = rootAbstractForImplRhs + "__" + var + "." + label;
-            if ("boolean".equals(fieldLogicType)) {
-                rhs = "(" + rhs + " ? \\true : \\false)";
-            }
             sb.append("    logic ")
                     .append(fieldLogicType)
                     .append(" ")
                     .append(var)
                     .append("__")
-                    .append(label)
-                    .append(" = ")
-                    .append(rhs)
-                    .append(";\n");
+                    .append(label);
+            if (rootAbstractForImplRhs == null) {
+                // registo abstrato: o campo lê o seu gêmeo ghost
+                sb.append(" reads dummy_ghost_").append(var).append("__").append(label).append(";\n");
+                continue;
+            }
+            String rhs = rootAbstractForImplRhs + "__" + var + "." + label;
+            if ("boolean".equals(fieldLogicType)) {
+                rhs = "(" + rhs + " ? \\true : \\false)";
+            }
+            sb.append(" = ").append(rhs).append(";\n");
         }
     }
 

@@ -28,6 +28,10 @@ public final class BxmlExpressionToAcsl {
      * {@code card(…)}).
      */
     public static String formatEquality(Element leftExp, Element rightExp, BxmlTranslateContext ctx) {
+        String recordVariables = formatRecordVariableEquality(leftExp, rightExp, ctx);
+        if (recordVariables != null) {
+            return recordVariables;
+        }
         String recordLiteral = formatRecordLiteralAssignment(leftExp, rightExp, ctx);
         if (recordLiteral != null) {
             return recordLiteral;
@@ -68,6 +72,53 @@ public final class BxmlExpressionToAcsl {
     }
 
     /**
+     * Igualdade entre duas variáveis de registo B ({@code pos_c = pos} na colagem de P16, ou a
+     * atribuição {@code pos, alvo := alvo, pos}): campo a campo, {@code (pos_c__px == pos__px) &&
+     * (pos_c__py == pos__py)}, porque cada registo é um espelho escalar por campo. {@code null} se
+     * os dois lados não forem variáveis de registo.
+     */
+    static String formatRecordVariableEquality(
+            Element leftExp, Element rightExp, BxmlTranslateContext ctx) {
+        List<String> labels = recordFieldLabels(leftExp, ctx);
+        if (labels.isEmpty() || !labels.equals(recordFieldLabels(rightExp, ctx))) {
+            return null;
+        }
+        String l = translate(leftExp, ctx);
+        String r = translate(rightExp, ctx);
+        List<String> clauses = new ArrayList<>();
+        for (String f : labels) {
+            clauses.add("(" + l + "__" + f + " == " + r + "__" + f + ")");
+        }
+        return String.join(" && ", clauses);
+    }
+
+    /** Rótulos dos campos quando {@code exp} é um {@code Id} de tipo registo B; vazio senão. */
+    static List<String> recordFieldLabels(Element exp, BxmlTranslateContext ctx) {
+        List<String> out = new ArrayList<>();
+        if (exp == null || ctx == null || ctx.types() == null || !"Id".equals(exp.getLocalName())) {
+            return out;
+        }
+        String typref = exp.getAttribute("typref");
+        if (typref == null || typref.isBlank()) return out;
+        Element structEl;
+        try {
+            structEl = ctx.types().structTypeElement(Integer.parseInt(typref.trim()));
+        } catch (NumberFormatException e) {
+            return out;
+        }
+        if (structEl == null) return out;
+        NodeList children = structEl.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            Node n = children.item(i);
+            if (n instanceof Element item && "Record_Item".equals(item.getLocalName())) {
+                String label = item.getAttribute("label");
+                if (label != null && !label.isBlank()) out.add(label);
+            }
+        }
+        return out;
+    }
+
+    /**
      * B {@code v := rec(fld1: E1, fld2: E2, ...)} (atribuição de literal de registo a uma variável
      * de registo) → conjunção de igualdades POR-CAMPO ({@code v__fld1 == E1 && v__fld2 == E2}),
      * nunca uma única igualdade struct-valorada: ACSL não suporta literais de struct agregados em
@@ -78,9 +129,9 @@ public final class BxmlExpressionToAcsl {
      * de registo) faz {@link #formatEquality} cair no caminho genérico.
      *
      * <p>O chamador ({@code BxmlInitialisationTranslator#parseAssignementSub}) envolve o resultado
-     * com {@code wrapLhsVarsInRhsWithOld}, que corta no PRIMEIRO {@code " == "} — inofensivo aqui:
-     * um literal de registo nunca referencia a própria variável sendo atribuída, então o "recorte"
-     * reconstrói o texto inalterado independentemente de quantos {@code " == "} existirem.
+     * com {@code wrapLhsVarsInRhsWithOld}, que reconhece a conjunção campo a campo e põe {@code
+     * \\old} em cada lado direito: o literal pode ler a própria variável ({@code pos := rec(px :
+     * pos'py, py : pos'px)} em P16 espelhar).
      */
     private static String formatRecordLiteralAssignment(
             Element leftExp, Element rightExp, BxmlTranslateContext ctx) {

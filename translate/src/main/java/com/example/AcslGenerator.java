@@ -23,6 +23,7 @@ import com.example.bxml.InitialisationAcsl;
 import com.example.bxml.BxmlConnectionAcsl;
 import com.example.bxml.GhostContractPredicates;
 import com.example.bxml.GhostOperationsCiGenerator;
+import com.example.bxml.RecordVariableFields;
 import com.example.bxml.BxmlComprehensionRegistry;
 import com.example.bxml.BxmlConstantsAndProperties;
 import com.example.bxml.BxmlInvariantTranslator;
@@ -561,7 +562,8 @@ public final class AcslGenerator {
                         initEnsuresForContract,
                         initBare.assignsTargets(),
                         initGhostAssert,
-                        dummyGhostVarsForInit,
+                        // registo abstrato: um ensures dummy_ghost_<v>__<campo> por campo
+                        RecordVariableFields.expand(machineEl, dummyGhostVarsForInit),
                         initBare.loopSpecs(),
                         initBare.explicitLoops(),
                         // Sempre um contrato, mesmo sem nada a atribuir: a INITIALISATION de uma

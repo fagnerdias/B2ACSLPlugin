@@ -343,6 +343,13 @@ public final class BxmlPredicateToAcsl {
         if ("/<<:".equals(op)) {
             return "not_strict_inclusion(" + left + ", " + right + ")";
         }
+        if ("=".equals(op) || "!=".equals(op)) {
+            // registo = registo (P16 pos_c = pos): campo a campo
+            String fieldwise = BxmlExpressionToAcsl.formatRecordVariableEquality(leftEl, rightEl, ctx);
+            if (fieldwise != null) {
+                return "=".equals(op) ? fieldwise : "!(" + fieldwise + ")";
+            }
+        }
         if ("=".equals(op)) {
             return translateEqualityComparison(leftEl, rightEl, left, right, ctx);
         }

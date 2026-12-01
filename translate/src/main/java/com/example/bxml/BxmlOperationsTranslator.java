@@ -360,8 +360,9 @@ public final class BxmlOperationsTranslator {
             // dizia que a operação também mexia nas que ela não toca (Biblioteca.addCopy: books).
             List<String> dummyGhostEnsureVars =
                     useGhostAbstraction && assignsAbstract && abstractVariableNames != null
-                            ? new ArrayList<>(GhostContractPredicates.assignedAbstractVariablesInOperation(
-                                    child, new LinkedHashSet<>(abstractVariableNames)))
+                            ? new ArrayList<>(RecordVariableFields.expand(machineEl,
+                                    GhostContractPredicates.assignedAbstractVariablesInOperation(
+                                            child, new LinkedHashSet<>(abstractVariableNames))))
                             : List.of();
 
             List<String> connectionConcreteAssigns =
