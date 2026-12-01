@@ -890,8 +890,11 @@ public final class AcslGenerator {
         // de novo nem a renomeia (_r). Só as variáveis novas ganham return_valid_v(...).
         boolean withConnection = !state.connectionLinks.isEmpty();
         boolean refinement = "refinement".equalsIgnoreCase(mel.getAttribute("type").trim());
+        // Também sem colagem (P10_Pilha: Pilha_r1 redeclara pilha, sem variável abstrata nova):
+        // antes a redeclarada virava "pilha_r", uma constante lógica solta, e os invariantes do
+        // refinamento falavam de uma variável desconectada da abstrata.
         Set<String> redeclared = new LinkedHashSet<>();
-        if (withConnection && refinement) {
+        if (refinement) {
             for (String name : ownNames) {
                 if (declaredVariableNames.contains(name)) redeclared.add(name);
             }
@@ -905,6 +908,10 @@ public final class AcslGenerator {
             varsMerged = MachineAxiomaticBlockFormatter.formatRefinementAxiomaticBlock(
                     mel, mctx, state.baseName, refinementChainParent, state.gluing, state.bxmlDirectory,
                     redeclared, links);
+        } else if (refinement && !redeclared.isEmpty()) {
+            varsMerged = MachineAxiomaticBlockFormatter.formatRefinementAxiomaticBlock(
+                    mel, mctx, state.baseName, refinementChainParent, state.gluing, state.bxmlDirectory,
+                    redeclared, null);
         } else {
             varsMerged = MachineAxiomaticBlockFormatter.formatAxiomaticBlock(
                     mel, mctx, state.baseName, refinementChainParent, state.gluing, state.bxmlDirectory);
