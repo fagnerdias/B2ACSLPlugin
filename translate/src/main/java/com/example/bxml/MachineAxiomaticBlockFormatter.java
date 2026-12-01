@@ -288,6 +288,22 @@ public final class MachineAxiomaticBlockFormatter {
             types = new LinkedHashMap<>(types);
             types.keySet().removeAll(excludeVariableNames);
         }
+        // CONCRETE_VARIABLES de um refinamento são herdadas pela implementação e o b2c as gera como
+        // globais Raiz__v (P01_Contador: contagem de Contador_r1 -> Contador__contagem; elevsub:
+        // clr_limit de ElvCalls_r): ligadas ao C como as da implementação, como no B2ACSLRules.
+        // Antes saíam "logic integer v;" livre ou "= return_valid_v(..)" sem função declarada.
+        Map<String, String> perVariableRoot = perVariableLinkRoot == null ? Map.of() : perVariableLinkRoot;
+        if (linkRefinement && rootAbstractMachineName != null && !rootAbstractMachineName.isBlank()) {
+            java.util.List<String> refinementConcrete =
+                    GhostOperationsCiGenerator.listConcreteVariableNames(machineEl);
+            if (!refinementConcrete.isEmpty()) {
+                Map<String, String> withConcrete = new LinkedHashMap<>(perVariableRoot);
+                for (String v : refinementConcrete) {
+                    withConcrete.putIfAbsent(v, rootAbstractMachineName.trim());
+                }
+                perVariableRoot = withConcrete;
+            }
+        }
         return formatVariablesBlock(
                 machineName,
                 types,
@@ -301,7 +317,7 @@ public final class MachineAxiomaticBlockFormatter {
                 varRhsOverrides,
                 bxmlDirectory,
                 refinementLinks,
-                perVariableLinkRoot == null ? Map.of() : perVariableLinkRoot);
+                perVariableRoot);
     }
 
     private static String formatVariablesBlock(

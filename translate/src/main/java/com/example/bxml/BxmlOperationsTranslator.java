@@ -966,7 +966,10 @@ public final class BxmlOperationsTranslator {
                 GhostContractPredicates.assignedAbstractVariablesInOperation(absOp, own), ctx, bxmlDirectory));
         if (implOp != null && mergedRefinementChain != null) {
             for (Element mel : mergedRefinementChain) {
-                if (!BxmlMachineVariables.isImplementationMachine(mel)) continue;
+                // A implementação escreve também as CONCRETE_VARIABLES herdadas de um refinamento
+                // (P01_Contador: Contador_i escreve contagem, declarada em Contador_r1).
+                if (!BxmlMachineVariables.isImplementationMachine(mel)
+                        && !BxmlMachineVariables.isRefinementMachine(mel)) continue;
                 Set<String> implVars = new LinkedHashSet<>(GhostOperationsCiGenerator.listConcreteVariableNames(mel));
                 extra.addAll(ConcreteAssignTargetResolver.ownConcreteAssignTargets(
                         rootAbstractMachineName, mel,
