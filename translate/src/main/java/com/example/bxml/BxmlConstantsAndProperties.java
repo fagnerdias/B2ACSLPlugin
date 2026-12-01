@@ -324,6 +324,14 @@ public final class BxmlConstantsAndProperties {
             String t = abstractionEl.getTextContent();
             if (t != null && !t.isBlank()) abstractMachineName = t.trim();
         }
+        // O prefixo é a máquina que DECLARA os conjuntos, não o pai imediato: com um refinamento
+        // intermediário (P05_ConjuntoDiferido: VAGA em ConjuntoDiferido, valorado em
+        // ConjuntoDiferido_i, que refina ConjuntoDiferido_r1) o <Abstraction> da implementação
+        // dava ConjuntoDiferido_r1_VAGA, nunca declarado.
+        if (deferredSetsSourceMachineEl != null && deferredSetsSourceMachineEl != machineEl) {
+            String declarer = deferredSetsSourceMachineEl.getAttribute("name");
+            if (declarer != null && !declarer.isBlank()) abstractMachineName = declarer.trim();
+        }
 
         Set<String> deferredSetNames = deferredSetNames(deferredSetsSourceMachineEl);
 

@@ -1002,6 +1002,13 @@ public final class AcslGenerator {
         // Semeia para a próxima camada de refinamento antes de processar (cadeias r -> i podem
         // reusar o mesmo nome mais de uma vez).
         declaredConstantNames.addAll(BxmlConstantsAndProperties.concreteConstantNames(mel));
+        // ABSTRACT_CONSTANTS introduzidas num refinamento (P20_MDC: gcd_f em MDC_r1, definida nas
+        // PROPERTIES do próprio refinamento): antes só as PROPERTIES saíam, sem a declaração.
+        if ("refinement".equalsIgnoreCase(mel.getAttribute("type").trim())) {
+            appendBlockWithSpacing(sb,
+                    BxmlConstantsAndProperties.formatAbstractConstantsBlock(mel, mctx, declaredConstantNames));
+            declaredConstantNames.addAll(BxmlConstantsAndProperties.abstractConstantNames(mel));
+        }
         return BxmlConstantsAndProperties.formatPropertiesBlock(mel, mctx);
     }
 
