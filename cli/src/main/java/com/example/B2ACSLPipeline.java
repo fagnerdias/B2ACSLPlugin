@@ -446,11 +446,15 @@ public final class B2ACSLPipeline {
                     GhostOperationsCiGenerator.targetPath(cDir));
         }
         Path ghostCiPath = GhostOperationsCiGenerator.targetPath(cDir);
-        String ghostCiStripped =
+        String ghostCiText =
                 Files.isRegularFile(ghostCiPath)
-                        ? GhostOperationsCiGenerator.stripDummyPrefixForMergedGhostSpecs(
-                                Files.readString(ghostCiPath, java.nio.charset.StandardCharsets.UTF_8))
+                        ? Files.readString(ghostCiPath, java.nio.charset.StandardCharsets.UTF_8)
                         : null;
+        // varredura de símbolos da lib: sem merged code, conjunto qualificado fica S (GhostNameResolver)
+        String ghostCiStripped =
+                ghostCiText == null
+                        ? null
+                        : GhostSpecText.toReal(ghostCiText, GhostNameResolver.from(ghostCiText, null));
 
         // Step 1.1: Gerar arquivos .acsl na pasta lang/c (junto aos ficheiros C)
         Path acslDir = cDir;

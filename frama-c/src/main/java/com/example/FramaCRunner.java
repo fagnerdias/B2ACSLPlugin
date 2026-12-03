@@ -342,10 +342,10 @@ public final class FramaCRunner {
             List.of(
                     ctx ->
                             GhostMergedCodeCleanup.spliceAnySubMarkerSpecsFromGhostCi(
-                                    ctx.mergedC(), ctx.ghostCi()),
+                                    ctx.mergedC(), ctx.ghostCi(), ctx.ghostNames()),
                     ctx -> MergedCodeStructuralPlacement.stripLeadingFramaCNonCOutput(ctx.mergedC()),
                     ctx -> GhostMergedCodeCleanup.removeGhostPatternAxiomaticBlocks(ctx.mergedC()),
-                    ctx -> GhostMergedCodeCleanup.stripDummyPrefixFromMergedCode(ctx.mergedC()),
+                    ctx -> GhostMergedCodeCleanup.stripDummyPrefixFromMergedCode(ctx.mergedC(), ctx.ghostNames()),
                     ctx ->
                             GhostMergedCodeCleanup.insertGhostVariableDeclarationsFromGhostCi(
                                     ctx.mergedC(), ctx.ghostCi()),
@@ -354,7 +354,7 @@ public final class FramaCRunner {
                     ctx -> GhostMergedCodeCleanup.addParenthesesToVoidGhostCalls(ctx.mergedC()),
                     ctx ->
                             GhostMergedCodeCleanup.placeGhostOperationSpecsAboveFunctions(
-                                    ctx.mergedC(), ctx.ghostCi()),
+                                    ctx.mergedC(), ctx.ghostCi(), ctx.ghostNames()),
                     ctx -> GhostMergedCodeCleanup.liftPureGhostEnsuresToOperationContracts(ctx.mergedC()),
                     ctx ->
                             LemmaLibraryFilter.appendLemmasAcslLibToMergedEnd(
@@ -623,9 +623,15 @@ public final class FramaCRunner {
 
         // Cadeia ordenada de pós-processamento de merged_code.c — ver
         // MERGED_CODE_POST_PROCESSING_STAGES para a lista nomeada e comentada de cada etapa.
+        GhostNameResolver ghostNames =
+                GhostNameResolver.from(
+                        ghostCi != null && Files.isRegularFile(ghostCi)
+                                ? Files.readString(ghostCi, StandardCharsets.UTF_8)
+                                : null,
+                        Files.readString(mergedCode, StandardCharsets.UTF_8));
         runMergedCodePostProcessingStages(
                 new MergedCodeContext(
-                        mergedCode, ghostCi, specificationUsedTypes, allowedLibSymbolsForLemmas));
+                        mergedCode, ghostCi, specificationUsedTypes, allowedLibSymbolsForLemmas, ghostNames));
         // Última etapa: várias transformações da cadeia acima (ex.
         // placeGhostOperationSpecsAboveFunctions) fazem a SUA PRÓPRIA remoção do prefixo "dummy_"
         // ao inserir texto lido diretamente de ghost_operations.ci, reintroduzindo tarde uma

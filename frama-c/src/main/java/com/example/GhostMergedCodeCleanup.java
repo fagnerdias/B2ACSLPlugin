@@ -31,12 +31,12 @@ final class GhostMergedCodeCleanup {
 
     /**
      * Troca marcadores \exists/\forall não-escalares (ver AnySubMarkerSpec) pelo ensures da
-     * função ghost gêmea correspondente, lido diretamente de ghost_operations.ci — ANTES de
-     * stripDummyPrefixFromMergedCode (abaixo), para que a MESMA limpeza global (dummy_ ->
-     * real, incl. DRelation<A,B> -> Relation<A,B>) trate esta cópia recém-inserida no mesmo
-     * passo, sem duplicar aqui a tradução.
+     * função ghost gêmea correspondente, lido diretamente de ghost_operations.ci e já com os nomes
+     * reais ({@link GhostSpecText#toReal}, a mesma conversão dos blocos ghost das operações): o
+     * conjunto {@code dummy_M__S} vira o conjunto lógico declarado, não o typedef C {@code M__S}.
      */
-    static void spliceAnySubMarkerSpecsFromGhostCi(Path mergedC, Path ghostCi) throws IOException {
+    static void spliceAnySubMarkerSpecsFromGhostCi(Path mergedC, Path ghostCi, GhostNameResolver names)
+            throws IOException {
         if (!Files.isRegularFile(ghostCi)) {
             return;
         }
@@ -65,7 +65,8 @@ final class GhostMergedCodeCleanup {
                     Pattern.compile("ensures\\s+" + Pattern.quote(markerName) + "\\s*;");
             Matcher m = ensuresMarker.matcher(merged);
             if (m.find()) {
-                merged = m.replaceFirst(Matcher.quoteReplacement("ensures " + e.getValue() + ";"));
+                merged = m.replaceFirst(
+                        Matcher.quoteReplacement("ensures " + GhostSpecText.toReal(e.getValue(), names) + ";"));
                 changed = true;
             }
         }
@@ -124,18 +125,14 @@ final class GhostMergedCodeCleanup {
         return content.substring(0, blockStart) + content.substring(blockEnd);
     }
 
-    /** Remove o prefixo {@code dummy_} de identificadores no C/ACSL fundido. */
-    static void stripDummyPrefixFromMergedCode(Path mergedC) throws IOException {
+    /**
+     * Nomes ghost {@code dummy_X} restantes no C/ACSL fundido pelos reais ({@link GhostSpecText#toReal}),
+     * e os tipos D-prefixados pelos reais (o bloco {@code axiomatic dummy_ghost} já foi removido —
+     * ver removeGhostPatternAxiomaticBlocks).
+     */
+    static void stripDummyPrefixFromMergedCode(Path mergedC, GhostNameResolver names) throws IOException {
         String content = Files.readString(mergedC, StandardCharsets.UTF_8);
-        content = content.replaceAll("\\bdummy_", "");
-        // DSet<A>/DTuple<A,B>/DRelation<A,B> foram introduzidos no ghost_operations.ci; no
-        // merged_code.c os tipos reais Set<A>/Tuple<A,B>/Relation<A,B> já estão disponíveis via
-        // ACSL imports (o bloco axiomatic dummy_ghost que declarava os D-prefixados já foi
-        // removido — ver removeGhostPatternAxiomaticBlocks).
-        content = content.replaceAll("\\bDSet<", "Set<");
-        content = content.replaceAll("\\bDTuple<", "Tuple<");
-        content = content.replaceAll("\\bDRelation<", "Relation<");
-        Files.writeString(mergedC, content, StandardCharsets.UTF_8);
+        Files.writeString(mergedC, GhostSpecText.toReal(content, names), StandardCharsets.UTF_8);
     }
 
     /**
@@ -318,15 +315,15 @@ final class GhostMergedCodeCleanup {
      * Novo passo pré-WP: move especificações ghost de operações para imediatamente acima da função C
      * correspondente (ex.: bloco {@code initialisation} acima de {@code Deck__INITIALISATION}).
      */
-    static void placeGhostOperationSpecsAboveFunctions(Path mergedC, Path ghostCi) throws IOException {
+    static void placeGhostOperationSpecsAboveFunctions(Path mergedC, Path ghostCi, GhostNameResolver names)
+            throws IOException {
         if (!Files.isRegularFile(ghostCi)) {
             return;
         }
         String merged = Files.readString(mergedC, StandardCharsets.UTF_8);
         String ghostText =
-                GhostOperationsCiGenerator.normalizeIntegerBoolComparisonsInMergedGhostSpecs(
-                        GhostOperationsCiGenerator.stripDummyPrefixForMergedGhostSpecs(
-                                Files.readString(ghostCi, StandardCharsets.UTF_8), merged));
+                GhostSpecText.normalizeIntegerBoolComparisons(
+                        GhostSpecText.toReal(Files.readString(ghostCi, StandardCharsets.UTF_8), names));
 
         Matcher bm = GHOST_OP_BLOCK_IN_CI.matcher(ghostText);
         List<String> opNames = new ArrayList<>();
