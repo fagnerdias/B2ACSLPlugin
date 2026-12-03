@@ -769,13 +769,9 @@ final class DummyGhostAxiomaticBuilder {
             if (logicType == null) {
                 logicType = "integer";
                 Element id = abstractConstantId(machineEl, name);
-                String tr = id == null ? "" : id.getAttribute("typref");
-                if (!tr.isBlank()) {
-                    try {
-                        String t = ctx.types().acslVariableLogicTypeFromTypref(Integer.parseInt(tr.trim()));
-                        if (t != null && !t.isBlank()) logicType = t;
-                    } catch (NumberFormatException ignored) {
-                    }
+                if (BxmlTypeRegistry.hasTypref(id)) {
+                    String t = ctx.types().variableLogicTypeOf(id);
+                    if (t != null && !t.isBlank()) logicType = t;
                 }
             }
             sb.append("        logic ").append(dummyComprehensionParamType(logicType))
@@ -813,15 +809,10 @@ final class DummyGhostAxiomaticBuilder {
             String name = e.getAttribute("value");
             if (name == null || name.isBlank()) continue;
             String logicType = "integer";
-            String tr = e.getAttribute("typref");
-            if (!tr.isBlank()) {
-                try {
-                    int typref = Integer.parseInt(tr.trim());
-                    String t = ctx.types().acslVariableLogicTypeFromTypref(typref);
-                    if (t != null && !t.isBlank()) {
-                        logicType = t;
-                    }
-                } catch (NumberFormatException ignored) {
+            if (BxmlTypeRegistry.hasTypref(e)) {
+                String t = ctx.types().variableLogicTypeOf(e);
+                if (t != null && !t.isBlank()) {
+                    logicType = t;
                 }
             }
             sb.append("        logic ").append(logicType).append(" dummy_").append(name.trim()).append(";\n\n");

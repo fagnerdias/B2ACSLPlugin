@@ -98,14 +98,7 @@ public final class BxmlExpressionToAcsl {
         if (exp == null || ctx == null || ctx.types() == null || !"Id".equals(exp.getLocalName())) {
             return out;
         }
-        String typref = exp.getAttribute("typref");
-        if (typref == null || typref.isBlank()) return out;
-        Element structEl;
-        try {
-            structEl = ctx.types().structTypeElement(Integer.parseInt(typref.trim()));
-        } catch (NumberFormatException e) {
-            return out;
-        }
+        Element structEl = ctx.types().structTypeOf(exp);
         if (structEl == null) return out;
         NodeList children = structEl.getChildNodes();
         for (int i = 0; i < children.getLength(); i++) {
@@ -247,7 +240,7 @@ public final class BxmlExpressionToAcsl {
             return null;
         }
         java.util.List<String> boundVarNames = new java.util.ArrayList<>();
-        java.util.List<Integer> boundVarTyprefs = new java.util.ArrayList<>();
+        java.util.List<Element> boundVarIds = new java.util.ArrayList<>();
         NodeList nl = varsEl.getChildNodes();
         for (int i = 0; i < nl.getLength(); i++) {
             Node n = nl.item(i);
@@ -255,14 +248,13 @@ public final class BxmlExpressionToAcsl {
             Element idEl = (Element) n;
             if (!"Id".equals(idEl.getLocalName())) continue;
             boundVarNames.add(idEl.getAttribute("value"));
-            String tr = idEl.getAttribute("typref");
-            boundVarTyprefs.add(tr.isBlank() ? -1 : Integer.parseInt(tr.trim()));
+            boundVarIds.add(idEl);
         }
         if (boundVarNames.size() != 1) {
             return null;
         }
         String z = boundVarNames.get(0);
-        int zTypref = boundVarTyprefs.get(0);
+        Element zId = boundVarIds.get(0);
 
         Element guardEl = childByLocalName(lambda, "Pred");
         Element guardPred = guardEl != null ? firstExpChild(guardEl) : null;
@@ -276,7 +268,7 @@ public final class BxmlExpressionToAcsl {
         String wText = translate(pair[0], ctx);
         String qText = BxmlPredicateToAcsl.translatePropertyPred(guardPred, ctx);
         String eText = translate(bodyExp, ctx);
-        String zType = ctx.types().acslVariableLogicTypeFromTypref(zTypref);
+        String zType = ctx.types().variableLogicTypeOf(zId);
 
         String result = "\\forall " + zType + " " + z + "; function_apply(" + lhsText + ", " + z + ") == ("
                 + qText + " ? (" + eText + ") : function_apply(" + wText + ", " + z + "))";
@@ -357,14 +349,8 @@ public final class BxmlExpressionToAcsl {
      * {@code acslVariableLogicTypeFromTypref} registaria tipos de tupla como efeito colateral.
      */
     private static boolean hasPlainPowTypref(Element exp, BxmlTranslateContext ctx) {
-        String tr = exp.getAttribute("typref");
-        if (tr == null || tr.isBlank() || ctx == null) return false;
-        String raw;
-        try {
-            raw = ctx.types().getRawType(Integer.parseInt(tr.trim()));
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        if (ctx == null || !BxmlTypeRegistry.hasTypref(exp)) return false;
+        String raw = ctx.types().rawTypeOf(exp);
         if (raw == null) return false;
         String t = raw.replace(" ", "");
         if (!t.startsWith("POW(") || !t.endsWith(")")) return false;
@@ -391,17 +377,10 @@ public final class BxmlExpressionToAcsl {
         if (knownType != null) {
             return isSetLikeVariableType(knownType);
         }
-        String trAttr = idEl.getAttribute("typref");
-        if (trAttr == null || trAttr.isBlank()) {
+        if (!BxmlTypeRegistry.hasTypref(idEl)) {
             return false;
         }
-        try {
-            int tr = Integer.parseInt(trAttr.trim());
-            String inferred = ctx.types().acslVariableLogicTypeFromTypref(tr);
-            return isSetLikeVariableType(inferred);
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        return isSetLikeVariableType(ctx.types().variableLogicTypeOf(idEl));
     }
 
     /**
@@ -492,17 +471,11 @@ public final class BxmlExpressionToAcsl {
         if (t != null) {
             return t.startsWith("\\list");
         }
-        String trAttr = idEl.getAttribute("typref");
-        if (trAttr == null || trAttr.isBlank()) {
+        if (!BxmlTypeRegistry.hasTypref(idEl)) {
             return false;
         }
-        try {
-            int tr = Integer.parseInt(trAttr.trim());
-            String inferred = ctx.types().acslVariableLogicTypeFromTypref(tr);
-            return inferred != null && inferred.startsWith("\\list");
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        String inferred = ctx.types().variableLogicTypeOf(idEl);
+        return inferred != null && inferred.startsWith("\\list");
     }
 
     /**
@@ -573,17 +546,10 @@ public final class BxmlExpressionToAcsl {
         if (t != null) {
             return isRelationLikeDeclaredType(t);
         }
-        String trAttr = idEl.getAttribute("typref");
-        if (trAttr == null || trAttr.isBlank()) {
+        if (!BxmlTypeRegistry.hasTypref(idEl)) {
             return false;
         }
-        try {
-            int tr = Integer.parseInt(trAttr.trim());
-            String inferred = ctx.types().acslVariableLogicTypeFromTypref(tr);
-            return isRelationLikeVariableType(inferred);
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        return isRelationLikeVariableType(ctx.types().variableLogicTypeOf(idEl));
     }
 
     /** Intervalo B {@code a..b} em {@code Binary_Exp} (conjunto de inteiros). */
@@ -703,14 +669,9 @@ public final class BxmlExpressionToAcsl {
         if (id == null || ctx == null) return false;
         String declared = ctx.variableLogicTypes().get(id.getAttribute("value"));
         if (declared != null && declared.contains("<")) return true;
-        String tr = id.getAttribute("typref");
-        if (tr == null || tr.isBlank()) return false;
-        try {
-            String raw = ctx.types().getRawType(Integer.parseInt(tr.trim()));
-            return raw != null && (raw.contains("*") || raw.startsWith("POW("));
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        if (!BxmlTypeRegistry.hasTypref(id)) return false;
+        String raw = ctx.types().rawTypeOf(id);
+        return raw != null && (raw.contains("*") || raw.startsWith("POW("));
     }
 
     /** B maplet {@code cc |-> bb} → {@code couple(cc, bb)} (ACSL_Lib/tuple_functions/tuple_couple.acsl). */
@@ -810,13 +771,8 @@ public final class BxmlExpressionToAcsl {
     }
 
     private static boolean isBoolTypedId(Element id, BxmlTranslateContext ctx) {
-        String tr = id.getAttribute("typref");
-        if (tr == null || tr.isBlank() || ctx == null) return false;
-        try {
-            return "BOOL".equals(ctx.types().getRawType(Integer.parseInt(tr.trim())));
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        if (ctx == null || !BxmlTypeRegistry.hasTypref(id)) return false;
+        return "BOOL".equals(ctx.types().rawTypeOf(id));
     }
 
     private static boolean declaresId(Element list, String name) {
@@ -1193,9 +1149,7 @@ public final class BxmlExpressionToAcsl {
     }
 
     private static String translateEmptySet(Element emptySet, BxmlTranslateContext ctx) {
-        String tr = emptySet.getAttribute("typref");
-        int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-        String elem = typref >= 0 ? ctx.types().elementTypeNameForSetTypref(typref) : "NAT";
+        String elem = BxmlTypeRegistry.hasTypref(emptySet) ? ctx.types().setElementTypeNameOf(emptySet) : "NAT";
         // Conjunto diferido/enumerado da própria máquina (ex. PLAYER) é declarado com nome
         // qualificado (RulerOfTheSeas_PLAYER) — sem a renomeação, "PLAYER" bare fica sem declaração
         // ("unbound logic variable") em qualquer contexto que não reexporte o nome cru (ex. o

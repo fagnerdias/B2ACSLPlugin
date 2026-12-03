@@ -858,9 +858,7 @@ public final class BxmlSetsTranslator {
                         if (name == null || name.isBlank()) {
                             continue;
                         }
-                        String tr = e.getAttribute("typref");
-                        int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-                        result.put(name.trim(), seenTypes.acslVariableLogicTypeFromTypref(typref));
+                        result.put(name.trim(), seenTypes.variableLogicTypeOf(e));
                     }
                 }
             } catch (Exception ignored) {

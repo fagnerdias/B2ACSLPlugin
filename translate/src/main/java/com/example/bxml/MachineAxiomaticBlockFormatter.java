@@ -453,7 +453,7 @@ public final class MachineAxiomaticBlockFormatter {
 
     /**
      * Espelhos {@code logic} por-campo de uma variável tipada por registo B ({@code v : struct(...)})
-     * — ver comentário no chamador. {@code structSentinel} é {@code "struct:<typref>"} (ver
+     * — ver comentário no chamador. {@code structSentinel} é {@code "struct:<n>"} (ver
      * {@link BxmlMachineVariables#inferVariableLogicTypes}); {@code rootAbstractForImplRhs} já vem
      * "trim()"-ado, ou {@code null} para um registo abstrato com camada ghost ({@code reads
      * dummy_ghost_v__campo} em vez de {@code = Raiz__v.campo}).
@@ -464,8 +464,7 @@ public final class MachineAxiomaticBlockFormatter {
             String structSentinel,
             String rootAbstractForImplRhs,
             BxmlTranslateContext ctx) {
-        int typref = Integer.parseInt(structSentinel.substring("struct:".length()));
-        Element structEl = ctx.types().structTypeElement(typref);
+        Element structEl = ctx.types().structOfSentinel(structSentinel);
         if (structEl == null) return;
         NodeList children = structEl.getChildNodes();
         for (int i = 0; i < children.getLength(); i++) {

@@ -326,9 +326,7 @@ final class GeneralizedQuantifierTranslator {
         }
         Element zEl = boundVarIds.get(0);
         String z = zEl.getAttribute("value");
-        String trAttr = zEl.getAttribute("typref");
-        int typref = trAttr.isBlank() ? -1 : Integer.parseInt(trAttr.trim());
-        String decl = lhsCtx.types().acslVariableLogicTypeFromTypref(typref) + " " + z;
+        String decl = lhsCtx.types().variableLogicTypeOf(zEl) + " " + z;
         String v = BxmlExpressionToAcsl.translate(varEl, lhsCtx);
         String w = BxmlExpressionToAcsl.translate(pair[0], rhsCtx);
         String q = BxmlPredicateToAcsl.translatePropertyPred(guardPred, rhsCtx);
@@ -386,9 +384,7 @@ final class GeneralizedQuantifierTranslator {
             if (!name.equals(boundVar)) {
                 renames.put(boundVar, name);
             }
-            String trAttr = boundIdEl.getAttribute("typref");
-            int typref = trAttr.isBlank() ? -1 : Integer.parseInt(trAttr.trim());
-            boundVarDecls.add(lhsCtx.types().acslLogicTypeForValueTypref(typref) + " " + name);
+            boundVarDecls.add(lhsCtx.types().valueLogicTypeOf(boundIdEl) + " " + name);
             point = point == null ? name : "couple(" + point + ", " + name + ")";
         }
         Set<String> pre = new LinkedHashSet<>(rhsCtx.annotationScope().preStateNames());
@@ -491,7 +487,7 @@ final class GeneralizedQuantifierTranslator {
             Element qe, SigmaFunctionRegistry.Op op, BxmlTranslateContext ctx) {
         Element varsEl = BxmlExpressionToAcsl.childByLocalName(qe, "Variables");
         java.util.List<String> boundVarNames = new java.util.ArrayList<>();
-        java.util.List<Integer> boundVarTyprefs = new java.util.ArrayList<>();
+        java.util.List<Element> boundVarTyprefs = new java.util.ArrayList<>();
         if (varsEl != null) {
             NodeList nl = varsEl.getChildNodes();
             for (int i = 0; i < nl.getLength(); i++) {
@@ -500,8 +496,7 @@ final class GeneralizedQuantifierTranslator {
                 Element idEl = (Element) n;
                 if (!"Id".equals(idEl.getLocalName())) continue;
                 boundVarNames.add(idEl.getAttribute("value"));
-                String tr = idEl.getAttribute("typref");
-                boundVarTyprefs.add(tr.isBlank() ? -1 : Integer.parseInt(tr.trim()));
+                boundVarTyprefs.add(idEl);
             }
         }
         if (boundVarNames.isEmpty()) {
@@ -670,7 +665,7 @@ final class GeneralizedQuantifierTranslator {
     static java.util.List<String>[] freeVarsAndTypes(
             java.util.List<String> boundVarNames, BxmlTranslateContext ctx, Element... scanRoots) {
         java.util.LinkedHashSet<String> allIds = new java.util.LinkedHashSet<>();
-        java.util.Map<String, Integer> idTyprefs = new java.util.HashMap<>();
+        java.util.Map<String, Element> idTyprefs = new java.util.HashMap<>();
         for (Element root : scanRoots) {
             if (root != null) collectIdValues(root, allIds, idTyprefs);
         }
@@ -736,7 +731,7 @@ final class GeneralizedQuantifierTranslator {
 
     /** §3: domínio-conjunto qualquer — axiomatização estrutural sobre {@code empty}/{@code singleton+union}. */
     private static String registerSetDomainSum(
-            SigmaFunctionRegistry.Op op, String boundVarName, int boundVarTypref, DomainClassification dc,
+            SigmaFunctionRegistry.Op op, String boundVarName, Element boundVarTypref, DomainClassification dc,
             Element bodyExp, Element guardPred, String sourceComment, BxmlTranslateContext ctx,
             SigmaFunctionRegistry registry) {
         String bodyStr = BxmlExpressionToAcsl.translate(bodyExp, ctx.forHelperBody());
@@ -758,7 +753,7 @@ final class GeneralizedQuantifierTranslator {
         // acslVariableLogicTypeFromTypref (não acslLogicTypeForValueTypref): conjuntos B diferidos
         // (ex. ISLAND) não têm tipo ACSL próprio declarado — a máquina declara-os como Set<integer>
         // (ver RulerOfTheSeas_ISLAND), logo o elemento tem de ser 'integer', não 'island'.
-        String boundVarType = ctx.types().acslVariableLogicTypeFromTypref(boundVarTypref);
+        String boundVarType = ctx.types().variableLogicTypeOf(boundVarTypref);
 
         String name = registry.registerSet(
                 op, freeVarNames, freeVarTypes, sourceComment, boundVarType, bodyForX, dc.domainExprText());
@@ -857,7 +852,7 @@ final class GeneralizedQuantifierTranslator {
             Element qe, UnionInterFunctionRegistry.Op op, BxmlTranslateContext ctx) {
         Element varsEl = BxmlExpressionToAcsl.childByLocalName(qe, "Variables");
         java.util.List<String> boundVarNames = new java.util.ArrayList<>();
-        java.util.List<Integer> boundVarTyprefs = new java.util.ArrayList<>();
+        java.util.List<Element> boundVarTyprefs = new java.util.ArrayList<>();
         if (varsEl != null) {
             NodeList nl = varsEl.getChildNodes();
             for (int i = 0; i < nl.getLength(); i++) {
@@ -866,8 +861,7 @@ final class GeneralizedQuantifierTranslator {
                 Element idEl = (Element) n;
                 if (!"Id".equals(idEl.getLocalName())) continue;
                 boundVarNames.add(idEl.getAttribute("value"));
-                String tr = idEl.getAttribute("typref");
-                boundVarTyprefs.add(tr.isBlank() ? -1 : Integer.parseInt(tr.trim()));
+                boundVarTyprefs.add(idEl);
             }
         }
         if (boundVarNames.isEmpty()) {
@@ -946,10 +940,8 @@ final class GeneralizedQuantifierTranslator {
      * Relation<integer, Set<integer>>}), o caso mais comum de corpo de {@code UNION}/{@code INTER}.
      */
     private static boolean isUnionInterBodySetValued(Element exp, BxmlTranslateContext ctx) {
-        String tr = exp.getAttribute("typref");
-        if (tr.isBlank()) return false;
-        int typref = Integer.parseInt(tr.trim());
-        String full = ctx.types().acslVariableLogicTypeFromTypref(typref);
+        if (!BxmlTypeRegistry.hasTypref(exp)) return false;
+        String full = ctx.types().variableLogicTypeOf(exp);
         return full != null && full.startsWith("Set<") && full.endsWith(">");
     }
 
@@ -960,9 +952,7 @@ final class GeneralizedQuantifierTranslator {
      * Set<...>}; extrai-se aqui só o elemento.
      */
     private static String elementTypeOfSetValuedExp(Element exp, BxmlTranslateContext ctx) {
-        String tr = exp.getAttribute("typref");
-        int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-        String full = typref >= 0 ? ctx.types().acslVariableLogicTypeFromTypref(typref) : "Set<integer>";
+        String full = BxmlTypeRegistry.hasTypref(exp) ? ctx.types().variableLogicTypeOf(exp) : "Set<integer>";
         if (full.startsWith("Set<") && full.endsWith(">")) {
             return full.substring(4, full.length() - 1).trim();
         }
@@ -976,10 +966,7 @@ final class GeneralizedQuantifierTranslator {
      * {@code NAT}/{@code BOOL} — por isso a procura falha "naturalmente" para tipos sem universo finito).
      */
     private static String rawElementNameOfSetValuedExp(Element exp, BxmlTranslateContext ctx) {
-        String tr = exp.getAttribute("typref");
-        if (tr.isBlank()) return null;
-        int typref = Integer.parseInt(tr.trim());
-        return ctx.types().elementTypeNameForSetTypref(typref);
+        return ctx.types().setElementTypeNameOf(exp);
     }
 
     /** §2/§2b/§3/§3b: domínio-intervalo. */
@@ -1040,7 +1027,7 @@ final class GeneralizedQuantifierTranslator {
 
     /** §4: domínio-conjunto qualquer. */
     private static String registerUnionInterSetDomain(
-            UnionInterFunctionRegistry.Op op, String boundVarName, int boundVarTypref, DomainClassification dc,
+            UnionInterFunctionRegistry.Op op, String boundVarName, Element boundVarTypref, DomainClassification dc,
             Element bodyExp, Element guardPred, String elementType, String sourceComment,
             BxmlTranslateContext ctx, UnionInterFunctionRegistry registry) {
         String bodyStr = BxmlExpressionToAcsl.translate(bodyExp, ctx.forHelperBody());
@@ -1061,7 +1048,7 @@ final class GeneralizedQuantifierTranslator {
         // Mesma resolução que SIGMA usa (registerSetDomainSum): deferred sets não têm tipo ACSL
         // próprio declarado (só Set<integer>), por isso acslVariableLogicTypeFromTypref (não
         // acslLogicTypeForValueTypref) — cai corretamente em "integer" via o seu fallback.
-        String boundVarType = ctx.types().acslVariableLogicTypeFromTypref(boundVarTypref);
+        String boundVarType = ctx.types().variableLogicTypeOf(boundVarTypref);
 
         String name = registry.registerSet(
                 op, freeVarNames, freeVarTypes, sourceComment, elementType, boundVarType, bodyForX,
@@ -1086,7 +1073,7 @@ final class GeneralizedQuantifierTranslator {
         // LambdaFunctionRegistry#registerSequenceBuilder), logo uma variável de OUTRA máquina (ex.
         // array, de VArray, importada por Fifo_i_2) tem de entrar como parâmetro tipado explícito.
         java.util.LinkedHashSet<String> allIds = new java.util.LinkedHashSet<>();
-        java.util.Map<String, Integer> idTyprefs = new java.util.HashMap<>();
+        java.util.Map<String, Element> idTyprefs = new java.util.HashMap<>();
         collectIdValues(bodyExp, allIds, idTyprefs);
         if (guardPred != null) collectIdValues(guardPred, allIds, idTyprefs);
         allIds.remove(boundVarName);
@@ -1152,7 +1139,7 @@ final class GeneralizedQuantifierTranslator {
             boundSet.addAll(quantifiedSetOwnBoundVarNames(bodyExp));
         }
         java.util.LinkedHashSet<String> allIds = new java.util.LinkedHashSet<>();
-        java.util.Map<String, Integer> idTyprefs = new java.util.HashMap<>();
+        java.util.Map<String, Element> idTyprefs = new java.util.HashMap<>();
         collectIdValues(scanRoot, allIds, idTyprefs);
         if (guardPred != null) collectIdValues(guardPred, allIds, idTyprefs);
         allIds.removeAll(boundSet);
@@ -1206,9 +1193,9 @@ final class GeneralizedQuantifierTranslator {
 
     /** {@code Set<T>} para o corpo {@code { y | Q }} de um lambda "mapa" valorado-em-conjunto. */
     private static String setValuedLambdaReturnType(Element quantifiedSet, BxmlTranslateContext ctx) {
-        String tr = quantifiedSet.getAttribute("typref");
-        int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-        String elem = ctx.types().elementTypeNameForSetTypref(typref);
+        String elem = BxmlTypeRegistry.hasTypref(quantifiedSet)
+                ? ctx.types().setElementTypeNameOf(quantifiedSet)
+                : "UNKNOWN";
         String inner = ctx.types().acslElementTypeName(elem);
         return "Set<" + inner + ">";
     }
@@ -1258,9 +1245,7 @@ final class GeneralizedQuantifierTranslator {
         String appliedArg = null;
         for (Element boundIdEl : boundVarIds) {
             String boundVar = boundIdEl.getAttribute("value");
-            String trAttr = boundIdEl.getAttribute("typref");
-            int typref = trAttr.isBlank() ? -1 : Integer.parseInt(trAttr.trim());
-            String acslT = ctx.types().acslLogicTypeForValueTypref(typref);
+            String acslT = ctx.types().valueLogicTypeOf(boundIdEl);
             boundVarDecls.add(acslT + " " + boundVar);
             appliedArg = appliedArg == null ? boundVar : "couple(" + appliedArg + ", " + boundVar + ")";
         }
@@ -1312,7 +1297,7 @@ final class GeneralizedQuantifierTranslator {
      * já dentro do universo isolado de {@code ghost_operations.ci}).
      */
     private static void collectIdValues(
-            Element e, java.util.Set<String> out, java.util.Map<String, Integer> typrefsOut) {
+            Element e, java.util.Set<String> out, java.util.Map<String, Element> typrefsOut) {
         collectIdValues(e, out, java.util.Set.of(), typrefsOut);
     }
 
@@ -1325,7 +1310,7 @@ final class GeneralizedQuantifierTranslator {
             Element e,
             java.util.Set<String> out,
             java.util.Set<String> locallyBound,
-            java.util.Map<String, Integer> typrefsOut) {
+            java.util.Map<String, Element> typrefsOut) {
         String localName = e.getLocalName();
         java.util.Set<String> childScope = locallyBound;
         // Quantified_Set ({cpt | P}) também liga variáveis: sem isto, o cpt de max({cpt | ...})
@@ -1348,13 +1333,9 @@ final class GeneralizedQuantifierTranslator {
                         : v.trim();
                 out.add(key);
                 if (typrefsOut != null && !typrefsOut.containsKey(key)) {
-                    String tr = e.getAttribute("typref");
-                    if (tr != null && !tr.isBlank()) {
-                        try {
-                            typrefsOut.put(key, Integer.parseInt(tr.trim()));
-                        } catch (NumberFormatException ignored) {
-                            // typref não-numérico: sem entrada, resolveFreeVarType cai no default.
-                        }
+                    // Id com typref: o tipo é resolvido no ficheiro do próprio Id (resolveFreeVarType).
+                    if (BxmlTypeRegistry.hasTypref(e)) {
+                        typrefsOut.put(key, e);
                     }
                 }
             }
@@ -1381,7 +1362,7 @@ final class GeneralizedQuantifierTranslator {
      * genuinamente escalares.
      */
     private static String resolveFreeVarType(
-            String v, BxmlTranslateContext ctx, java.util.Map<String, Integer> typrefs) {
+            String v, BxmlTranslateContext ctx, java.util.Map<String, Element> typrefs) {
         String t = ctx.variableLogicTypes().get(v);
         if ((t == null || t.isBlank()) && v.endsWith(BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX)) {
             String base = v.substring(0, v.length() - BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX.length());
@@ -1390,7 +1371,7 @@ final class GeneralizedQuantifierTranslator {
         }
         if (t == null || t.isBlank()) t = ctx.crossMachineVariableLogicTypes().get(v);
         if ((t == null || t.isBlank()) && typrefs != null && typrefs.containsKey(v)) {
-            t = ctx.types().acslVariableLogicTypeFromTypref(typrefs.get(v));
+            t = ctx.types().variableLogicTypeOf(typrefs.get(v));
         }
         if (t == null || t.isBlank()) return "integer";
         String base = v.endsWith(BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX)

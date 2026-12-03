@@ -44,17 +44,15 @@ public final class BxmlMachineVariables {
         for (Element idEl : varIds) {
             String name = idEl.getAttribute("value");
             if (name == null || name.isBlank()) continue;
-            String trAttr = idEl.getAttribute("typref");
-            int typref = trAttr.isBlank() ? -1 : Integer.parseInt(trAttr.trim());
-
             String t = fromInvariant.get(name);
             if (t == null) {
-                t = types.acslVariableLogicTypeFromTypref(typref);
-                // Sentinela "struct" (ver BxmlTypeRegistry#rawBTypeToAcslVariableLogicType): carrega
-                // o typref junto para MachineAxiomaticBlockFormatter reencontrar os campos do registo
-                // sem precisar de um segundo passe sobre machineEl.
+                t = types.variableLogicTypeOf(idEl);
+                // Sentinela "struct" (ver BxmlTypeRegistry#rawBTypeToAcslVariableLogicType): leva o
+                // elemento <Struct> do ficheiro da declaração (BxmlTypeRegistry#structSentinelOf)
+                // para MachineAxiomaticBlockFormatter reencontrar os campos do registo com qualquer
+                // contexto, sem um segundo passe sobre machineEl.
                 if ("struct".equals(t)) {
-                    t = "struct:" + typref;
+                    t = types.structSentinelOf(idEl);
                 }
             }
             out.put(name, t);
@@ -80,9 +78,7 @@ public final class BxmlMachineVariables {
             if (!"Id".equals(e.getLocalName())) continue;
             String name = e.getAttribute("value");
             if (name == null || name.isBlank()) continue;
-            String trAttr = e.getAttribute("typref");
-            int typref = trAttr.isBlank() ? -1 : Integer.parseInt(trAttr.trim());
-            out.put(name, types.acslVariableLogicTypeFromTypref(typref));
+            out.put(name, types.variableLogicTypeOf(e));
         }
         return out;
     }

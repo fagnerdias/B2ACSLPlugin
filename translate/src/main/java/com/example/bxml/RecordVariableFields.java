@@ -32,15 +32,8 @@ public final class RecordVariableFields {
         if (machineEl == null || var == null) return out;
         Element decl = declaringId(machineEl, var);
         if (decl == null) return out;
-        String typref = decl.getAttribute("typref");
-        if (typref == null || typref.isBlank()) return out;
         BxmlTypeRegistry types = BxmlTypeRegistry.fromMachine(machineEl);
-        Element structEl;
-        try {
-            structEl = types.structTypeElement(Integer.parseInt(typref.trim()));
-        } catch (NumberFormatException e) {
-            return out;
-        }
+        Element structEl = types.structTypeOf(decl);
         if (structEl == null) return out;
         NodeList children = structEl.getChildNodes();
         for (int i = 0; i < children.getLength(); i++) {

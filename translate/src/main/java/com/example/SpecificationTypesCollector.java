@@ -222,20 +222,14 @@ public final class SpecificationTypesCollector {
             if ("Attr".equals(e.getLocalName()) || !"Id".equals(e.getLocalName())) {
                 continue;
             }
-            String tr = e.getAttribute("typref");
-            if (tr == null || tr.isBlank()) {
+            if (!BxmlTypeRegistry.hasTypref(e)) {
                 continue;
             }
-            try {
-                int typref = Integer.parseInt(tr.trim());
-                String raw = registry.getRawType(typref);
-                if (!"UNKNOWN".equals(raw)) {
-                    String acsl = registry.acslVariableLogicTypeFromTypref(typref);
-                    addNormalizedType(acslTypes, acsl);
-                    bxmlEntries.add(raw.trim() + "  →  " + acsl.trim());
-                }
-            } catch (NumberFormatException ignored) {
-                // skip
+            String raw = registry.rawTypeOf(e);
+            if (!"UNKNOWN".equals(raw)) {
+                String acsl = registry.variableLogicTypeOf(e);
+                addNormalizedType(acslTypes, acsl);
+                bxmlEntries.add(raw.trim() + "  →  " + acsl.trim());
             }
         }
     }

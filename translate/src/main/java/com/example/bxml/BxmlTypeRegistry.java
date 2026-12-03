@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
@@ -75,10 +76,27 @@ public final class BxmlTypeRegistry {
      * instância vinculada por {@link TupleCodomainTypeRegistry#bindForCurrentCall} para a chamada
      * a {@code AcslGenerator#generateAcsl} em curso.
      */
-    private final TupleCodomainTypeRegistry tupleCodomainTypes = TupleCodomainTypeRegistry.current();
+    private final TupleCodomainTypeRegistry tupleCodomainTypes;
+
+    /**
+     * Documento BXML (um por ficheiro) cujo {@code <TypeInfos>} preencheu este registo. Os ids de
+     * {@code typref} só valem dentro do ficheiro que os declara: o mesmo id é outro tipo noutro
+     * ficheiro (P25: id 9 = {@code COR} em Histograma_i, {@code POW(POW(COR*INT))} em Histograma).
+     * Ver {@link #ofNode}.
+     */
+    private Document ownerDocument;
+
+    private BxmlTypeRegistry(TupleCodomainTypeRegistry tupleCodomainTypes) {
+        this.tupleCodomainTypes = tupleCodomainTypes;
+    }
 
     public static BxmlTypeRegistry fromMachine(Element machineEl) {
-        BxmlTypeRegistry r = new BxmlTypeRegistry();
+        return fromMachine(machineEl, TupleCodomainTypeRegistry.current());
+    }
+
+    private static BxmlTypeRegistry fromMachine(Element machineEl, TupleCodomainTypeRegistry tuples) {
+        BxmlTypeRegistry r = new BxmlTypeRegistry(tuples);
+        r.ownerDocument = machineEl.getOwnerDocument();
         NodeList typeInfos = machineEl.getElementsByTagNameNS("*", "TypeInfos");
         if (typeInfos.getLength() == 0) return r;
         Element ti = (Element) typeInfos.item(0);
@@ -98,13 +116,93 @@ public final class BxmlTypeRegistry {
     }
 
     /**
+     * Registo de tipos do ficheiro BXML dono de {@code node}: este próprio registo quando o nó é do
+     * mesmo documento, senão o do documento do nó (um por documento e por chamada de {@code
+     * AcslGenerator#generateAcsl}, ver {@link TupleCodomainTypeRegistry#registryForDocument}).
+     * Um nó da implementação traduzido com o contexto da abstração (laços das operações e da
+     * INITIALISATION, LOCAL_OPERATIONS, cadeia de refinamento) tem assim o tipo do seu próprio
+     * ficheiro, nunca o de um id homónimo de outro. Documento sem {@code <TypeInfos>} (ou nó
+     * avulso) fica com este registo.
+     */
+    public BxmlTypeRegistry ofNode(Node node) {
+        if (node == null) return this;
+        Document d = node.getNodeType() == Node.DOCUMENT_NODE ? (Document) node : node.getOwnerDocument();
+        if (d == null || d == ownerDocument || d.getDocumentElement() == null) return this;
+        BxmlTypeRegistry r = tupleCodomainTypes.registryForDocument(
+                d, doc -> fromMachine(doc.getDocumentElement(), tupleCodomainTypes));
+        return r.idToDisplay.isEmpty() ? this : r;
+    }
+
+    /** Atributo {@code typref} de {@code node}, ou {@code -1} se ausente/inválido. */
+    public static int typrefOf(Element node) {
+        if (node == null) return -1;
+        String tr = node.getAttribute("typref");
+        if (tr == null || tr.isBlank()) return -1;
+        try {
+            return Integer.parseInt(tr.trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** {@code true} se {@code node} tem um {@code typref} legível. */
+    public static boolean hasTypref(Element node) {
+        return typrefOf(node) >= 0;
+    }
+
+    /** Tipo B cru do {@code typref} de {@code node}, resolvido no ficheiro do nó; {@code "UNKNOWN"} sem typref. */
+    public String rawTypeOf(Element node) {
+        int t = typrefOf(node);
+        return t < 0 ? "UNKNOWN" : ofNode(node).getRawType(t);
+    }
+
+    /** {@link #acslVariableLogicTypeFromTypref} do {@code typref} de {@code node}, no ficheiro do nó. */
+    public String variableLogicTypeOf(Element node) {
+        int t = typrefOf(node);
+        return t < 0 ? "integer" : ofNode(node).acslVariableLogicTypeFromTypref(t);
+    }
+
+    /** {@link #acslLogicTypeForValueTypref} do {@code typref} de {@code node}, no ficheiro do nó. */
+    public String valueLogicTypeOf(Element node) {
+        int t = typrefOf(node);
+        return t < 0 ? "integer" : ofNode(node).acslLogicTypeForValueTypref(t);
+    }
+
+    /** {@link #structTypeElement} do {@code typref} de {@code node}, no ficheiro do nó. */
+    public Element structTypeOf(Element node) {
+        int t = typrefOf(node);
+        return t < 0 ? null : ofNode(node).structTypeElement(t);
+    }
+
+    /** {@link #elementTypeNameForSetTypref} do {@code typref} de {@code node}, no ficheiro do nó; {@code null} sem typref. */
+    public String setElementTypeNameOf(Element node) {
+        int t = typrefOf(node);
+        return t < 0 ? null : ofNode(node).elementTypeNameForSetTypref(t);
+    }
+
+    /**
+     * Sentinela {@code "struct:<n>"} de uma variável tipada por registo (ver {@link
+     * BxmlMachineVariables#inferVariableLogicTypes}): guarda o elemento {@code <Struct>} do
+     * ficheiro do nó, para ser lido por {@link #structOfSentinel} com qualquer contexto.
+     */
+    public String structSentinelOf(Element node) {
+        Element st = structTypeOf(node);
+        return st == null ? "struct" : tupleCodomainTypes.structSentinel(st);
+    }
+
+    /** Elemento {@code <Struct>} de um sentinela de {@link #structSentinelOf}; {@code null} se desconhecido. */
+    public Element structOfSentinel(String sentinel) {
+        return tupleCodomainTypes.structOfSentinel(sentinel);
+    }
+
+    /**
      * Elemento {@code <Struct>} (campos {@code Record_Item}) do tipo B registo puro (não
      * {@code POW(struct(...))}) de {@code typref} — usado para gerar os espelhos {@code logic}
      * por-campo de uma variável tipada por registo ({@code rv : struct(fld1: 0..9, fld2: BOOL)}),
      * já que ACSL não suporta literais de struct agregados (confirmado empiricamente: "unsupported
      * aggregated field construct"). {@code null} se {@code typref} não for um tipo registo.
      */
-    public Element structTypeElement(int typref) {
+    Element structTypeElement(int typref) {
         return structTypeElements.get(typref);
     }
 
@@ -121,7 +219,7 @@ public final class BxmlTypeRegistry {
     /**
      * Elemento de tipo de um conjunto vazio / expressão, ex.: {@code POW(INTEGER)} → usado para {@code empty(...)}.
      */
-    public String elementTypeNameForSetTypref(int typref) {
+    String elementTypeNameForSetTypref(int typref) {
         String full = idToDisplay.getOrDefault(typref, "UNKNOWN");
         // POW(T) → T
         if (full.startsWith("POW(") && full.endsWith(")")) {
@@ -133,7 +231,7 @@ public final class BxmlTypeRegistry {
         return full;
     }
 
-    public String getRawType(int typref) {
+    String getRawType(int typref) {
         return idToDisplay.getOrDefault(typref, "UNKNOWN");
     }
 
@@ -145,7 +243,7 @@ public final class BxmlTypeRegistry {
      * sob {@code POW}, ex. sequência como relação) → {@code Relation_int_int}; {@code INTEGER} →
      * {@code integer}.
      */
-    public String acslVariableLogicTypeFromTypref(int typref) {
+    String acslVariableLogicTypeFromTypref(int typref) {
         if (typref < 0) return "integer";
         return rawBTypeToAcslVariableLogicType(getRawType(typref));
     }
@@ -475,7 +573,7 @@ public final class BxmlTypeRegistry {
     }
 
     /** Tipo em lógica ACSL para valores (ex.: {@code \forall integer x}). */
-    public String acslLogicTypeForValueTypref(int typref) {
+    String acslLogicTypeForValueTypref(int typref) {
         if (typref < 0) return "integer";
         return acslElementTypeName(getRawType(typref));
     }

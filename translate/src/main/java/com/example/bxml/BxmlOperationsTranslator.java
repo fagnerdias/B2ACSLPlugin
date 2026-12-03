@@ -1261,8 +1261,7 @@ public final class BxmlOperationsTranslator {
             String trAttr = e.getAttribute("typref");
             if (trAttr == null || trAttr.isBlank()) continue;
             try {
-                int tr = Integer.parseInt(trAttr.trim());
-                String rawType = ctx.types().getRawType(tr);
+                String rawType = ctx.types().rawTypeOf(e);
                 // POW(X*Y) representa uma função ou relação B → output é array em C
                 if (rawType != null && rawType.startsWith("POW(") && rawType.contains("*")) {
                     out.add(name.trim());
@@ -1445,7 +1444,7 @@ public final class BxmlOperationsTranslator {
             String tr = e.getAttribute("typref");
             if (tr == null || tr.isBlank()) continue;
             try {
-                String raw = ctx.types().getRawType(Integer.parseInt(tr.trim()));
+                String raw = ctx.types().rawTypeOf(e);
                 if (raw != null && raw.startsWith("POW(") && raw.replace(" ", "").endsWith("*BOOL)")) {
                     out.add(e.getAttribute("value").trim());
                 }
@@ -1497,8 +1496,7 @@ public final class BxmlOperationsTranslator {
                 continue;
             }
             try {
-                int tr = Integer.parseInt(trAttr.trim());
-                if ("BOOL".equals(ctx.types().getRawType(tr))) {
+                if ("BOOL".equals(ctx.types().rawTypeOf(e))) {
                     out.add(name.trim());
                 }
             } catch (NumberFormatException ignored) {

@@ -678,11 +678,10 @@ final class GhostNamespacePrefixer {
             String tr = e.getAttribute("typref");
             if (tr == null || tr.isBlank()) return false;
             try {
-                int id = Integer.parseInt(tr.trim());
                 Element machine = GhostParamTypeResolver.findAncestorMachine(operation);
                 if (machine == null) return false;
                 BxmlTypeRegistry types = BxmlTypeRegistry.fromMachine(machine);
-                String acsl = types.acslVariableLogicTypeFromTypref(id);
+                String acsl = types.variableLogicTypeOf(e);
                 return acsl != null
                         && (acsl.startsWith("Relation_")
                                 || acsl.startsWith("Function_")

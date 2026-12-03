@@ -59,9 +59,7 @@ public final class BxmlConstantsAndProperties {
             String name = e.getAttribute("value");
             if (name == null || name.isBlank()) continue;
             if (excluded.contains(name)) continue;
-            String tr = e.getAttribute("typref");
-            int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-            String logicType = ctx.types().acslVariableLogicTypeFromTypref(typref);
+            String logicType = ctx.types().variableLogicTypeOf(e);
             decls.add("    logic " + logicType + " " + name + ";");
         }
         if (decls.isEmpty()) return "";
@@ -147,9 +145,7 @@ public final class BxmlConstantsAndProperties {
                 // bruto), ver BxmlMachineVariables#inferAbstractConstantsLogicTypesFromProperties.
                 String logicType = ctx.variableLogicTypes().get(name);
                 if (logicType == null) {
-                    String tr = e.getAttribute("typref");
-                    int typref = (tr == null || tr.isBlank()) ? -1 : Integer.parseInt(tr.trim());
-                    logicType = ctx.types().acslVariableLogicTypeFromTypref(typref);
+                    logicType = ctx.types().variableLogicTypeOf(e);
                 }
                 decls.add("    logic " + logicType + " " + name + ";");
             }

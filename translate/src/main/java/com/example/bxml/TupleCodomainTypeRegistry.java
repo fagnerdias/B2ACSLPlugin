@@ -1,8 +1,15 @@
 package com.example.bxml;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 
 /**
  * Tipos {@code Relation<domínio, TuplaAninhada>} de codomínio-tupla (B {@code v : Dom +-> (A*B*...)},
@@ -28,6 +35,12 @@ public final class TupleCodomainTypeRegistry {
 
     private final Map<String, String> needed = new LinkedHashMap<>();
 
+    /** Um {@link BxmlTypeRegistry} por documento BXML, no âmbito desta chamada (ver {@link BxmlTypeRegistry#ofNode}). */
+    private final Map<Document, BxmlTypeRegistry> registriesByDocument = new IdentityHashMap<>();
+
+    /** Elementos {@code <Struct>} indexados pelos sentinelas {@code "struct:<n>"} (ver {@link BxmlTypeRegistry#structSentinelOf}). */
+    private final List<Element> structSentinels = new ArrayList<>();
+
     private static TupleCodomainTypeRegistry current;
 
     public TupleCodomainTypeRegistry() {}
@@ -48,6 +61,34 @@ public final class TupleCodomainTypeRegistry {
      */
     static TupleCodomainTypeRegistry current() {
         return current != null ? current : new TupleCodomainTypeRegistry();
+    }
+
+    BxmlTypeRegistry registryForDocument(Document doc, Function<Document, BxmlTypeRegistry> build) {
+        BxmlTypeRegistry r = registriesByDocument.get(doc);
+        if (r == null) {
+            r = build.apply(doc);
+            registriesByDocument.put(doc, r);
+        }
+        return r;
+    }
+
+    String structSentinel(Element structEl) {
+        int i = structSentinels.indexOf(structEl);
+        if (i < 0) {
+            structSentinels.add(structEl);
+            i = structSentinels.size() - 1;
+        }
+        return "struct:" + i;
+    }
+
+    Element structOfSentinel(String sentinel) {
+        if (sentinel == null || !sentinel.startsWith("struct:")) return null;
+        try {
+            int i = Integer.parseInt(sentinel.substring("struct:".length()).trim());
+            return i >= 0 && i < structSentinels.size() ? structSentinels.get(i) : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

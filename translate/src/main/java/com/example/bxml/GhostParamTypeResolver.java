@@ -41,9 +41,7 @@ final class GhostParamTypeResolver {
                         .collect(java.util.stream.Collectors.joining(", "));
                 result.put(name, "logic boolean " + name + "(" + paramStr + ")");
             } else {
-                String tr = e.getAttribute("typref");
-                int typref = (tr == null || tr.isBlank()) ? -1 : Integer.parseInt(tr.trim());
-                String logicType = ctx.types().acslVariableLogicTypeFromTypref(typref);
+                String logicType = ctx.types().variableLogicTypeOf(e);
                 // Este bloco vive dentro de ghost_operations.ci (front-end isolado, sem os aliases
                 // "type Relation<A,B> = ...;"/"type Function_X = ...;" de types.acsl nem os
                 // ficheiros _tuple_types.acsl gerados só para o lado real) — um tipo achatado
@@ -118,9 +116,8 @@ final class GhostParamTypeResolver {
         String tr = paramId.getAttribute("typref");
         if (tr == null || tr.isBlank()) return "int *";
         try {
-            int id = Integer.parseInt(tr.trim());
             BxmlTypeRegistry types = BxmlTypeRegistry.fromMachine(machine);
-            String raw = types.getRawType(id);
+            String raw = types.rawTypeOf(paramId);
             String rawTrim = raw == null ? "" : raw.trim();
             if ("BOOL".equals(rawTrim)) {
                 return "_Bool *";
@@ -174,7 +171,7 @@ final class GhostParamTypeResolver {
         String tr = paramId.getAttribute("typref");
         if (tr == null || tr.isBlank()) return null;
         try {
-            String raw = BxmlTypeRegistry.fromMachine(machine).getRawType(Integer.parseInt(tr.trim()));
+            String raw = BxmlTypeRegistry.fromMachine(machine).rawTypeOf(paramId);
             return raw == null ? null : cEnumTypeName(machine, raw.trim());
         } catch (NumberFormatException e) {
             return null;
@@ -349,9 +346,8 @@ final class GhostParamTypeResolver {
             return "int";
         }
         try {
-            int id = Integer.parseInt(tr.trim());
             BxmlTypeRegistry types = BxmlTypeRegistry.fromMachine(machine);
-            String acsl = types.acslVariableLogicTypeFromTypref(id);
+            String acsl = types.variableLogicTypeOf(paramId);
             if (acsl != null && acsl.startsWith("Relation_")) {
                 return "int *";
             }

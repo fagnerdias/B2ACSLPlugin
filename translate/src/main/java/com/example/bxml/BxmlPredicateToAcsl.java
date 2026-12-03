@@ -185,15 +185,8 @@ public final class BxmlPredicateToAcsl {
         if (arrow != null) {
             return functionArrowBinaryToAcslFunctionType(arrow, ctx.types());
         }
-        String trAttr = varId.getAttribute("typref");
-        if (trAttr != null && !trAttr.isBlank()) {
-            try {
-                int tr = Integer.parseInt(trAttr.trim());
-                String t = ctx.types().acslVariableLogicTypeFromTypref(tr);
-                return relationOrFallbackQuantifierType(t);
-            } catch (NumberFormatException ignored) {
-                // fall through
-            }
+        if (BxmlTypeRegistry.hasTypref(varId)) {
+            return relationOrFallbackQuantifierType(ctx.types().variableLogicTypeOf(varId));
         }
         return "integer";
     }
