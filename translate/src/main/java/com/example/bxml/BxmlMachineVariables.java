@@ -238,103 +238,14 @@ public final class BxmlMachineVariables {
     }
 
     /**
-     * Verdadeiro quando alguma implementação fundida não declara variáveis próprias e reutiliza o
-     * estado da abstrata (liga {@code logic v = Raiz__v;} no bloco {@code Raiz_variables}).
-     *
-     * <p>Implementações com {@code IMPORTS} ficam excluídas: nesse caso o estado concreto vem de
-     * outra máquina via linking invariant, o que requer ghost abstraction em vez de C globals
-     * da abstrata (ex.: {@code Mult_i} importa {@code Body} → {@code nn} usa {@code reads ghost_nn},
-     * e o invariante {@code loopnn == nn} faz a ligação formal).
+     * Verdadeiro quando alguma implementação fundida não declara variáveis próprias e o estado da
+     * abstrata é todo dela no C (liga {@code logic v = Raiz__v;} no bloco {@code Raiz_variables}):
+     * decidido por variável em {@link VariableStorageResolver}.
      */
     public static boolean anyImplementationUsesAbstractVariablesOnly(
             Element abstractMachineEl, List<Element> mergedMachineElements) {
-        if (abstractMachineEl == null || mergedMachineElements == null || mergedMachineElements.isEmpty()) {
-            return false;
-        }
-        Set<String> ownNames = declaredVariableNames(abstractMachineEl);
-        if (ownNames.isEmpty()) {
-            return false;
-        }
-        // Ligação ESTRUTURAL sólida (variável representada como array/função total em memória —
-        // o invariante da própria abstrata a tipa com "-->", via concreteVariableFunctionArrowElement,
-        // o mesmo mecanismo de implementationRhsTotalFunctionFromArray/array_to_function_int).
-        boolean hasArrayBackedVariable = false;
-        for (String v : ownNames) {
-            if (concreteVariableFunctionArrowElement(abstractMachineEl, v) != null) {
-                hasArrayBackedVariable = true;
-                break;
-            }
-        }
-        for (Element mel : mergedMachineElements) {
-            if (!isImplementationMachine(mel)) {
-                continue;
-            }
-            if (!declaredVariableNames(mel).isEmpty()) {
-                continue;
-            }
-            // Sem variáveis próprias porque HERDA as CONCRETE_VARIABLES de um refinamento
-            // intermediário (P01_Contador: Contador_r1 representa a abstrata "valor" pela concreta
-            // "contagem", com a colagem contagem = valor; Contador_i não declara nada): a variável
-            // abstrata não tem global C Raiz__valor, então fica ghost e a do refinamento é ligada
-            // ao C. Antes saía "logic valor = Contador__valor" (unbound no -acsl-import).
-            if (inheritsRefinementRepresentation(abstractMachineEl, mergedMachineElements, ownNames)) {
-                continue;
-            }
-            // Sem Concrete_Variables próprias: a implementação manipula a variável abstrata
-            // diretamente OU herda o estado de uma máquina importada via invariante de colagem
-            // (ex. "loopnn == nn" em Mult_i, ligando o "nn" de Mult ao "loopnn" de Body). Sem
-            // IMPORTS não há ambiguidade nenhuma (não existe outra máquina para se colar) — qualifica
-            // sempre. Com IMPORTS, só qualifica se houver ligação array-backed sólida OU nenhum
-            // invariante próprio: uma variável cuja única "ligação" é invariante de colagem com
-            // OUTRA máquina não tem representação concreta própria nenhuma — defini-la diretamente
-            // como a variável da outra máquina tornaria essa invariante de colagem uma tautologia
-            // (nn == loopnn == Body__loopnn, nunca prova nada sobre a sincronização real); precisa
-            // continuar ghost, com a colagem verificada como obrigação de prova de verdade. Mas uma
-            // invariante de colagem só pode existir DENTRO do <Invariant> da própria implementação
-            // (é isso que a expressaria) — sem NENHUM invariante próprio (ex.: cv_struct_i, cujo
-            // IMPORTS cv_base existe só para PROMOTES bset, sem relação nenhuma com sv), não há
-            // ambiguidade nenhuma a proteger, mesmo com IMPORTS presente por outra razão. Sem este
-            // caso, "sv" ficava sem ligação C nenhuma ("logic integer sv;" sem "= cv_struct__sv"),
-            // deixando WP sem forma de observar as suas atribuições ("assigns \\nothing" inválido).
-            // Sem invariante próprio, mas importando uma máquina que declara uma variável com o
-            // MESMO nome (lunh: Luhn_i importa Luhn_1, que declara num): no B é colagem implícita
-            // por nome — a variável vive na máquina importada (ghost aqui), não num global C
-            // Raiz__v da implementação.
-            if (hasArrayBackedVariable
-                    || BxmlSetsTranslator.listImportedMachineNames(mel).isEmpty()
-                    || (!hasNonTrivialInvariant(mel) && !importedMachineDeclaresAnyOf(mel, ownNames))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Algum refinamento da cadeia declara CONCRETE_VARIABLES e alguma variável da abstrata não é
-     * concreta (com o mesmo nome) em nenhum componente da cadeia: a implementação usa a
-     * representação do refinamento, não o estado da abstrata.
-     */
-    private static boolean inheritsRefinementRepresentation(
-            Element abstractMachineEl, List<Element> mergedMachineElements, Set<String> ownNames) {
-        Set<String> concrete =
-                new LinkedHashSet<>(GhostOperationsCiGenerator.listConcreteVariableNames(abstractMachineEl));
-        boolean refinementDeclaresConcrete = false;
-        for (Element m : mergedMachineElements) {
-            List<String> cv = GhostOperationsCiGenerator.listConcreteVariableNames(m);
-            concrete.addAll(cv);
-            if (!isImplementationMachine(m) && !cv.isEmpty()) {
-                refinementDeclaresConcrete = true;
-            }
-        }
-        if (!refinementDeclaresConcrete) {
-            return false;
-        }
-        for (String v : ownNames) {
-            if (!concrete.contains(v)) {
-                return true;
-            }
-        }
-        return false;
+        return VariableStorageResolver.abstractionStateIsTheImplementationState(
+                abstractMachineEl, mergedMachineElements);
     }
 
     /**
@@ -375,42 +286,6 @@ public final class BxmlMachineVariables {
             }
         }
         return null;
-    }
-
-    /** Alguma máquina importada por {@code mel} (mesma pasta de .bxml) declara uma variável de {@code names}? */
-    private static boolean importedMachineDeclaresAnyOf(Element mel, Set<String> names) {
-        String uri = mel.getOwnerDocument() == null ? null : mel.getOwnerDocument().getDocumentURI();
-        if (uri == null || uri.isBlank()) return false;
-        java.nio.file.Path dir;
-        try {
-            dir = java.nio.file.Path.of(java.net.URI.create(uri)).getParent();
-        } catch (Exception e) {
-            return false;
-        }
-        if (dir == null) return false;
-        for (String imported : BxmlSetsTranslator.listImportedMachineNames(mel)) {
-            java.nio.file.Path p = dir.resolve(imported + ".bxml");
-            if (!java.nio.file.Files.isRegularFile(p)) continue;
-            try {
-                Set<String> declared = declaredVariableNames(BxmlDocumentLoader.parseMachineElement(p));
-                for (String n : names) {
-                    if (declared.contains(n)) return true;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Verdadeiro se {@code mel} tem um {@code <Invariant>} com predicado real (não ausente).
-     * Uma invariante de colagem entre a variável concreta e uma máquina importada só pode
-     * viver dentro do PRÓPRIO {@code <Invariant>} de {@code mel} — sem nenhum, não há como
-     * existir ambiguidade nenhuma a proteger em {@link #anyImplementationUsesAbstractVariablesOnly}.
-     */
-    private static boolean hasNonTrivialInvariant(Element mel) {
-        Element inv = BxmlDomUtils.firstChildElement(mel, "Invariant");
-        return inv != null && BxmlDomUtils.firstPredChild(inv) != null;
     }
 
     /**
@@ -1199,100 +1074,6 @@ public final class BxmlMachineVariables {
             if (found != null) return found;
         }
         return null;
-    }
-
-    /**
-     * Quando a implementação não tem variáveis próprias mas importa outra máquina que fornece o
-     * estado concreto via linking invariant (ex.: {@code loopnn == nn}), devolve o mapa
-     * {variável-abstrata → nome-C-da-variável-importada} (ex.: {@code "nn" → "Body__loopnn"}).
-     * Usado para substituir a fórmula padrão {@code Raiz__v} no bloco axiomatic de variáveis.
-     */
-    public static Map<String, String> buildAbstractVarRhsOverrides(
-            Element abstractMachineEl,
-            List<Element> mergedMachineElements,
-            List<String> importedMachineNames,
-            Path bxmlDirectory) {
-        if (!anyImplementationUsesAbstractVariablesOnly(abstractMachineEl, mergedMachineElements)
-                || importedMachineNames == null
-                || importedMachineNames.isEmpty()
-                || bxmlDirectory == null) {
-            return Map.of();
-        }
-        Set<String> abstractVarNames = declaredVariableNames(abstractMachineEl);
-        if (abstractVarNames.isEmpty()) return Map.of();
-
-        Element implEl = null;
-        for (Element mel : mergedMachineElements) {
-            if (isImplementationMachine(mel) && declaredVariableNames(mel).isEmpty()) {
-                implEl = mel;
-                break;
-            }
-        }
-        if (implEl == null) return Map.of();
-
-        // importedVar → importedMachineName (abstract vars of the imported machine)
-        Map<String, String> importedVarToMachine = new LinkedHashMap<>();
-        for (String importedName : importedMachineNames) {
-            Path absPath = bxmlDirectory.resolve(importedName + ".bxml");
-            if (!Files.exists(absPath)) continue;
-            try {
-                Element importedAbstractEl = BxmlDocumentLoader.parseMachineElement(absPath);
-                for (String v : declaredVariableNames(importedAbstractEl)) {
-                    importedVarToMachine.put(v, importedName);
-                }
-            } catch (Exception ignored) {}
-        }
-        if (importedVarToMachine.isEmpty()) return Map.of();
-
-        Element invEl = BxmlDomUtils.firstChildElement(implEl, "Invariant");
-        if (invEl == null) return Map.of();
-
-        Map<String, String> result = new LinkedHashMap<>();
-        collectLinkingVarPairs(invEl, abstractVarNames, importedVarToMachine, result);
-        return result;
-    }
-
-    private static void collectLinkingVarPairs(
-            Element node,
-            Set<String> abstractVarNames,
-            Map<String, String> importedVarToMachine,
-            Map<String, String> result) {
-        String localName = node.getLocalName();
-        if ("Exp_Comparison".equals(localName) && "=".equals(node.getAttribute("op"))) {
-            List<Element> ch = nonAttrChildren(node);
-            if (ch.size() == 2) {
-                String lhsId = singleIdValue(ch.get(0));
-                String rhsId = singleIdValue(ch.get(1));
-                if (lhsId != null && rhsId != null) {
-                    if (abstractVarNames.contains(rhsId) && importedVarToMachine.containsKey(lhsId)) {
-                        result.put(rhsId, importedVarToMachine.get(lhsId) + "__" + lhsId);
-                    } else if (abstractVarNames.contains(lhsId) && importedVarToMachine.containsKey(rhsId)) {
-                        result.put(lhsId, importedVarToMachine.get(rhsId) + "__" + rhsId);
-                    }
-                }
-            }
-            return;
-        }
-        for (Element child : nonAttrChildren(node)) {
-            collectLinkingVarPairs(child, abstractVarNames, importedVarToMachine, result);
-        }
-    }
-
-    private static List<Element> nonAttrChildren(Element parent) {
-        List<Element> result = new ArrayList<>();
-        NodeList nl = parent.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() == Node.ELEMENT_NODE) {
-                Element e = (Element) n;
-                if (!"Attr".equals(e.getLocalName())) result.add(e);
-            }
-        }
-        return result;
-    }
-
-    private static String singleIdValue(Element el) {
-        return "Id".equals(el.getLocalName()) ? el.getAttribute("value") : null;
     }
 
     /**

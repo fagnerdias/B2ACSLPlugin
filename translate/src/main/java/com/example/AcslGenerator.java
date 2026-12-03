@@ -276,7 +276,6 @@ public final class AcslGenerator {
         Set<String> invariantSourceMachineNames;
         Map<String, String> refinementChainVariableLogicTypes;
         BxmlTranslateContext ctx;
-        Map<String, String> varRhsOverrides;
         boolean useGhostAbstraction;
         InitialisationAcsl init;
         StringBuilder libScanRemovedBodies;
@@ -409,9 +408,8 @@ public final class AcslGenerator {
         state.importsGraph = importsGraph;
         // IMPORTS é transitivo em B: se esta máquina importa X e X importa Y, esta máquina também
         // depende do invariante e do assigns de Y (X's próprias operações já a chamam
-        // internamente). listImportedMachineNamesFromChain só olha um nível — usado aqui só para
-        // requires/assigns "herdados", não para varRhsOverrides (ligação direta por invariante,
-        // que é sempre com um import direto).
+        // internamente). listImportedMachineNamesFromChain só olha um nível — usado aqui para
+        // requires/assigns "herdados".
         List<String> transitiveImportedMachineNames =
                 com.example.bxml.BxmlSetsTranslator.listImportedMachineNamesTransitive(
                         machineEl, mergedMachineElements, importsGraph);
@@ -489,20 +487,12 @@ public final class AcslGenerator {
 
         List<String> allInvariantPredicateNames =
                 listAllInvariantPredicateNames(machineEl, ctx, mergedMachineElements, gluing);
-        List<String> importedMachineNames =
-                com.example.bxml.BxmlSetsTranslator.listImportedMachineNamesFromChain(
-                        machineEl, mergedMachineElements);
         List<String> importedInvariantPredicateNames =
                 BxmlInvariantTranslator.listImportedMachineInvariantPredicateNames(
                         new ArrayList<>(invariantSourceMachineNames), bxmlDirectory);
-        Map<String, String> varRhsOverrides =
-                BxmlMachineVariables.buildAbstractVarRhsOverrides(
-                        machineEl, mergedMachineElements, importedMachineNames, bxmlDirectory);
-        state.varRhsOverrides = varRhsOverrides;
         List<String> implementationAssignTargets = new java.util.ArrayList<>(
                 com.example.bxml.ConcreteAssignTargetResolver.listInitialisationAssignTargets(
-                        baseName, machineEl, mergedMachineElements, ctx, varRhsOverrides,
-                        bxmlDirectory));
+                        baseName, machineEl, mergedMachineElements, ctx, bxmlDirectory));
         implementationAssignTargets.addAll(
                 BxmlMachineVariables.listImportedMachineConcreteAssigns(
                         transitiveImportedMachineNames, bxmlDirectory));
@@ -608,7 +598,6 @@ public final class AcslGenerator {
                                         useGhostAbstraction,
                                         importedOpAssigns,
                                         importedInvariantPredicateNames,
-                                        varRhsOverrides,
                                         bxmlDirectory,
                                         new ArrayList<>(invariantSourceMachineNames),
                                         collapsedVariableNames))
@@ -812,7 +801,6 @@ public final class AcslGenerator {
         BxmlTranslateContext ctx = state.ctx;
         Set<String> collapsedVariableNames = state.collapsedVariableNames;
         Set<String> abstractVariableNamesForGhost = state.abstractVariableNamesForGhost;
-        Map<String, String> varRhsOverrides = state.varRhsOverrides;
         StringBuilder sb = state.sb;
 
         // 1b) Variáveis em sequência: abstrata → refinamentos → implementação.
@@ -832,7 +820,7 @@ public final class AcslGenerator {
                         ? ""
                         : MachineAxiomaticBlockFormatter.formatAxiomaticBlockWithGhostDummyReads(
                                 machineEl, ctx, concreteLinkRoot, abstractVariableNamesForGhost,
-                                varRhsOverrides, bxmlDirectory, collapsedVariableNames,
+                                bxmlDirectory, collapsedVariableNames,
                                 ownConcreteVariableLinks(machineEl, mergedMachineElements, baseName,
                                         concreteLinkRoot, collapsedVariableNames));
         appendBlockWithSpacing(sb, varsAbstract);

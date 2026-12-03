@@ -170,16 +170,6 @@ public final class ConcreteAssignTargetResolver {
             Element abstractMachineEl,
             List<Element> mergedMachineElements,
             BxmlTranslateContext ctx) {
-        return listLinkedConcreteAssignTargetsForInitialisation(
-                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx, Map.of());
-    }
-
-    public static List<String> listLinkedConcreteAssignTargetsForInitialisation(
-            String abstractMachineName,
-            Element abstractMachineEl,
-            List<Element> mergedMachineElements,
-            BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides) {
         // Duas formas de a máquina abstrata ligar as suas variáveis diretamente ao C, sem camada
         // ghost: uma implementação separada que replica exatamente as variáveis abstratas
         // (anyImplementationUsesAbstractVariablesOnly), OU a máquina abstrata não ter NENHUMA
@@ -204,15 +194,6 @@ public final class ConcreteAssignTargetResolver {
         if (assigned.isEmpty()) {
             return List.of();
         }
-        // Skip vars whose C name comes from an imported machine (covered by importedAssigns)
-        if (varRhsOverrides != null && !varRhsOverrides.isEmpty()) {
-            Set<String> filtered = new LinkedHashSet<>();
-            for (String v : assigned) {
-                if (v != null && !varRhsOverrides.containsKey(v.trim())) filtered.add(v);
-            }
-            assigned = filtered;
-        }
-        if (assigned.isEmpty()) return List.of();
         if (ctx == null) {
             return linkedConcreteAssignTargetsForVariableNames(abstractMachineName, assigned);
         }
@@ -281,55 +262,6 @@ public final class ConcreteAssignTargetResolver {
         return out;
     }
 
-    /**
-     * Como {@link #listLinkedConcreteAssignTargetsForOperation(String, Element, List, Set, BxmlTranslateContext)},
-     * mas omite variáveis cujo estado C real provém de máquina importada (já cobertas por
-     * {@code importedOpAssigns}), conforme indicado pelo mapa {@code varRhsOverrides}.
-     */
-    public static List<String> listLinkedConcreteAssignTargetsForOperation(
-            String abstractMachineName,
-            Element abstractMachineEl,
-            List<Element> mergedMachineElements,
-            Set<String> assignedVariableNames,
-            BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides) {
-        if (varRhsOverrides == null || varRhsOverrides.isEmpty()) {
-            return listLinkedConcreteAssignTargetsForOperation(
-                    abstractMachineName, abstractMachineEl, mergedMachineElements,
-                    assignedVariableNames, ctx);
-        }
-        if (abstractMachineName == null
-                || abstractMachineName.isBlank()
-                || abstractMachineEl == null
-                || assignedVariableNames == null
-                || assignedVariableNames.isEmpty()
-                || !(BxmlMachineVariables.anyImplementationUsesAbstractVariablesOnly(
-                                abstractMachineEl, mergedMachineElements)
-                        || BxmlMachineVariables.abstractMachineIsSelfContainedArrayBacked(
-                                abstractMachineEl, mergedMachineElements))) {
-            return List.of();
-        }
-        Set<String> declared = BxmlMachineVariables.declaredVariableNames(abstractMachineEl);
-        Set<String> filtered = new LinkedHashSet<>();
-        for (String v : assignedVariableNames) {
-            if (v != null && declared.contains(v.trim()) && !varRhsOverrides.containsKey(v.trim())) {
-                filtered.add(v.trim());
-            }
-        }
-        if (filtered.isEmpty()) return List.of();
-        if (ctx == null) {
-            return linkedConcreteAssignTargetsForVariableNames(abstractMachineName, filtered);
-        }
-        String prefix = abstractMachineName.trim() + "__";
-        List<String> out = new ArrayList<>();
-        for (String v : filtered) {
-            String base = prefix + v;
-            String ranged = implementationAssignTargetWithRange(base, v, abstractMachineEl, ctx);
-            out.add(ranged == null ? base : ranged);
-        }
-        return out;
-    }
-
     private static List<String> linkedConcreteAssignTargetsForVariableNames(
             String abstractMachineName, Set<String> variableNames) {
         if (abstractMachineName == null
@@ -359,7 +291,7 @@ public final class ConcreteAssignTargetResolver {
             List<Element> mergedMachineElements,
             BxmlTranslateContext ctx) {
         return listInitialisationAssignTargets(
-                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx, Map.of());
+                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx, null);
     }
 
     public static List<String> listInitialisationAssignTargets(
@@ -367,18 +299,6 @@ public final class ConcreteAssignTargetResolver {
             Element abstractMachineEl,
             List<Element> mergedMachineElements,
             BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides) {
-        return listInitialisationAssignTargets(
-                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx, varRhsOverrides,
-                null);
-    }
-
-    public static List<String> listInitialisationAssignTargets(
-            String abstractMachineName,
-            Element abstractMachineEl,
-            List<Element> mergedMachineElements,
-            BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory) {
         List<String> fromImpl =
                 listImplementationAssignTargets(
@@ -387,13 +307,11 @@ public final class ConcreteAssignTargetResolver {
                 !fromImpl.isEmpty()
                         ? fromImpl
                         : listLinkedConcreteAssignTargetsForInitialisation(
-                                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx,
-                                varRhsOverrides == null ? Map.of() : varRhsOverrides);
+                                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx);
         // CONCRETE_VARIABLES da própria abstração atribuídas na inicialização: são sempre globais
         // C (Raiz__v), mesmo quando a implementação declara variáveis próprias (JogoDados: semente)
         // ou há camada ghost (cv_subst: sq) — antes ficavam fora do assigns.
         Set<String> own = new LinkedHashSet<>(GhostOperationsCiGenerator.listConcreteVariableNames(abstractMachineEl));
-        if (varRhsOverrides != null) own.removeAll(varRhsOverrides.keySet());
         Set<String> assignedOwn = GhostContractPredicates.variablesAssignedInInitialisation(abstractMachineEl, own);
         return mergeAssignTargets(
                 base,

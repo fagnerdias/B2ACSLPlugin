@@ -177,26 +177,7 @@ public final class BxmlOperationsTranslator {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
                 gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
-                Map.of());
-    }
-
-    public static List<OperationAcsl> translateOperations(
-            Element machineEl,
-            BxmlTranslateContext ctx,
-            List<String> invariantPredicateNames,
-            Set<String> abstractVariableNames,
-            StringBuilder libScanGhostOperationBodies,
-            String rootAbstractMachineName,
-            List<Element> mergedRefinementChain,
-            Map<String, String> gluing,
-            boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
-            List<String> requiresOnlyPredicateNames,
-            Map<String, String> varRhsOverrides) {
-        return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
-                libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
-                varRhsOverrides, null);
+                (Path) null);
     }
 
     /**
@@ -217,12 +198,11 @@ public final class BxmlOperationsTranslator {
             boolean useGhostAbstraction,
             Map<String, List<String>> importedOpAssigns,
             List<String> requiresOnlyPredicateNames,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
                 gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
-                varRhsOverrides, bxmlDirectory, List.of());
+                bxmlDirectory, List.of());
     }
 
     /**
@@ -246,13 +226,12 @@ public final class BxmlOperationsTranslator {
             boolean useGhostAbstraction,
             Map<String, List<String>> importedOpAssigns,
             List<String> requiresOnlyPredicateNames,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory,
             List<String> arraySeparationMachineNames) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
                 gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
-                varRhsOverrides, bxmlDirectory, arraySeparationMachineNames, Set.of());
+                bxmlDirectory, arraySeparationMachineNames, Set.of());
     }
 
     /**
@@ -276,7 +255,6 @@ public final class BxmlOperationsTranslator {
             boolean useGhostAbstraction,
             Map<String, List<String>> importedOpAssigns,
             List<String> requiresOnlyPredicateNames,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory,
             List<String> arraySeparationMachineNames,
             Set<String> collapsedVariableNames) {
@@ -375,7 +353,7 @@ public final class BxmlOperationsTranslator {
                     resolveConnectionConcreteAssigns(
                             child, opCtx, assignsAbstract, abstractVariableNames, collapsedVariableNames,
                             rootAbstractMachineName, machineEl, mergedRefinementChain, gluing,
-                            useGhostAbstraction, varRhsOverrides, bxmlDirectory);
+                            useGhostAbstraction, bxmlDirectory);
 
             // Nos laços, uma saída escalar é lida e escrita através do ponteiro C: o contexto leva
             // as saídas para que invariant, variant e loop assigns usem *p (BxmlAnnotationScope).
@@ -395,7 +373,7 @@ public final class BxmlOperationsTranslator {
             connectionConcreteAssigns =
                     addOwnConcreteVariableAssigns(
                             connectionConcreteAssigns, child, implOp, rootAbstractMachineName, machineEl,
-                            mergedRefinementChain, opCtx, varRhsOverrides, bxmlDirectory);
+                            mergedRefinementChain, opCtx, bxmlDirectory);
 
             // Becomes_In (v :: S) compila para rand() → Frama-C exige __fc_random_counter no assigns.
             // Apenas o corpo da implementação é compilado para C; a abstrata pode ter Becomes_In
@@ -836,7 +814,6 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory) {
         List<String> connectionConcreteAssigns = List.of();
         // mergedRefinementChain vazio normalmente significa "nada a ligar" (sem refinamento nem
@@ -912,8 +889,7 @@ public final class BxmlOperationsTranslator {
                             machineEl,
                             mergedRefinementChain,
                             assignedAbs,
-                            opCtx,
-                            varRhsOverrides);
+                            opCtx);
         }
         return connectionConcreteAssigns;
     }
@@ -961,13 +937,12 @@ public final class BxmlOperationsTranslator {
     private static List<String> addOwnConcreteVariableAssigns(
             List<String> current, Element absOp, Element implOp, String rootAbstractMachineName,
             Element machineEl, List<Element> mergedRefinementChain, BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides, Path bxmlDirectory) {
+            Path bxmlDirectory) {
         if (rootAbstractMachineName == null || rootAbstractMachineName.isBlank() || machineEl == null) {
             return current;
         }
         List<String> extra = new ArrayList<>();
         Set<String> own = new LinkedHashSet<>(GhostOperationsCiGenerator.listConcreteVariableNames(machineEl));
-        if (varRhsOverrides != null) own.removeAll(varRhsOverrides.keySet());
         extra.addAll(ConcreteAssignTargetResolver.ownConcreteAssignTargets(
                 rootAbstractMachineName, machineEl,
                 GhostContractPredicates.assignedAbstractVariablesInOperation(absOp, own), ctx, bxmlDirectory));

@@ -121,20 +121,20 @@ public final class BxmlInitialisationTranslator {
     private record InitSource(Element initSource, Element initOwnerMachine) {}
 
     /**
-     * Seleciona a fonte do {@code <Initialisation>} a traduzir: prefere a da implementação fundida
-     * (o código C deriva dela) e só cai para a da máquina abstrata se nenhuma implementação tiver
-     * uma substituição própria não-trivial.
+     * Fonte dos laços C da inicialização: a {@code INITIALISATION} da implementação fundida, de
+     * onde sai a função C — {@code skip} ou ausente, a função C não tem laço nenhum. Só sem
+     * implementação na cadeia (C escrito à mão, ex. cv_rel) vale a da abstrata.
+     *
+     * <p>Antes uma implementação com {@code skip} caía para a da abstrata, e um {@code ARRAY :=
+     * D*{V}} dela virava laço C com {@code at loop} sobre {@code Raiz__ARRAY}, que não existe: o
+     * estado vive numa máquina importada (P27 {@code Contas}/{@code Banco}, P29 {@code Painel}).
      */
     private static InitSource selectInitialisationSource(
             Element machineEl, List<Element> mergedMachineElements) {
         if (mergedMachineElements != null) {
             for (Element mel : mergedMachineElements) {
                 if ("implementation".equals(mel.getAttribute("type"))) {
-                    Element implInit = BxmlDomUtils.firstChildElement(mel, "Initialisation");
-                    if (implInit != null && BxmlDomUtils.firstSubChild(implInit) != null
-                            && !"Skip".equals(BxmlDomUtils.firstSubChild(implInit).getLocalName())) {
-                        return new InitSource(implInit, mel);
-                    }
+                    return new InitSource(BxmlDomUtils.firstChildElement(mel, "Initialisation"), mel);
                 }
             }
         }
