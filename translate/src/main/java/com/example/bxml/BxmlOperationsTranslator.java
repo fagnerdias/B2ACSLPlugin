@@ -1508,16 +1508,8 @@ public final class BxmlOperationsTranslator {
             if (name == null || name.isBlank()) {
                 continue;
             }
-            String trAttr = e.getAttribute("typref");
-            if (trAttr.isBlank()) {
-                continue;
-            }
-            try {
-                if ("BOOL".equals(ctx.types().rawTypeOf(e))) {
-                    out.add(name.trim());
-                }
-            } catch (NumberFormatException ignored) {
-                // skip
+            if (CValueToLogic.isBool(e, ctx)) {
+                out.add(name.trim());
             }
         }
         return out;
@@ -1751,7 +1743,7 @@ public final class BxmlOperationsTranslator {
                     String p = pair[0].getAttribute("value");
                     String len = arrayDomainCardinalityAcsl(pair[1], ctx);
                     if (p != null && !p.isBlank() && len != null && !len.isBlank()) {
-                        out.put(p.trim(), new ArrayFunctionParamInfo(len, arrowCodomainIsBool(pair[1])));
+                        out.put(p.trim(), new ArrayFunctionParamInfo(len, arrowCodomainIsBool(pair[1], ctx)));
                     }
                 }
             }
@@ -1767,12 +1759,11 @@ public final class BxmlOperationsTranslator {
     }
 
     /** Verdadeiro se o codomínio da seta {@code -->} for {@code BOOL}. */
-    private static boolean arrowCodomainIsBool(Element arrowEl) {
+    /** Codomínio {@code BOOL} da seta, pelo tipo B do nó ({@link CValueToLogic#isBoolSet}). */
+    private static boolean arrowCodomainIsBool(Element arrowEl, BxmlTranslateContext ctx) {
         if (arrowEl == null) return false;
         Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(arrowEl);
-        if (domRng[1] == null) return false;
-        Element codomain = domRng[1];
-        return "Id".equals(codomain.getLocalName()) && "BOOL".equals(codomain.getAttribute("value"));
+        return CValueToLogic.isBoolSet(domRng[1], ctx == null ? null : ctx.types().ofNode(arrowEl));
     }
 
     private static String arrayDomainCardinalityAcsl(Element arrowEl, BxmlTranslateContext ctx) {

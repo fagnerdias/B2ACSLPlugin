@@ -166,8 +166,8 @@ public final class BxmlExpressionToAcsl {
             return null;
         }
         String f = translate(pair[0], ctx);
-        String x = castCVariableInConstructor(pair[1], translate(pair[1], ctx), ctx);
-        String y = castCVariableInConstructor(rightExp, translate(rightExp, ctx), ctx);
+        String x = CValueToLogic.coerce(pair[1], translate(pair[1], ctx), ctx);
+        String y = CValueToLogic.coerce(rightExp, translate(rightExp, ctx), ctx);
         return "equals(" + f + ", overwrite(" + f + ", singleton(couple(" + x + ", " + y + "))))";
     }
 
@@ -525,48 +525,7 @@ public final class BxmlExpressionToAcsl {
     }
 
     /**
-     * {@code (integer)} num elemento de construtor genérico ({@code couple}, {@code singleton},
-     * {@code [| |]}) que é parâmetro de entrada ou local C da operação, a mesma política do rules
-     * (idKind 'cast'): o tipo C (ex. {@code int32_t}, ou o {@code enum} de um parâmetro tipado por
-     * conjunto diferido) nunca é ACSL {@code integer} na INSTANCIAÇÃO GENÉRICA, ao contrário de uma
-     * comparação ou de um {@code belongs} (onde o Frama-C promove) — "invalid cast from
-     * Tuple<integer, int32_t> to Tuple<integer, integer>", "invalid cast from Set<Biblioteca__BOOK>
-     * to Set<integer>". Variável de estado, saída ({@code *p}), {@code \old(...)} e Id não escalar
-     * ficam sem cast.
-     */
-    private static String castCVariableInConstructor(
-            Element component, String translated, BxmlTranslateContext ctx) {
-        if (component == null || translated == null || !"Id".equals(component.getLocalName())) {
-            return translated;
-        }
-        // corpo de helper (compreensão, SIGMA, lambda): o parâmetro já é integer lógico
-        if (ctx.annotationScope().kind() == BxmlAnnotationScope.Kind.HELPER_BODY) {
-            return translated;
-        }
-        if (isNonScalarTypedId(component, ctx)) {
-            return translated;
-        }
-        // Saída escalar não BOOL (P10/P12/P17: couple((integer)ii, *vv) com vv int32_t): também
-        // (integer), como a entrada; senão "invalid cast from Tuple<integer, int32_t>". No contrato
-        // o * entra depois (applyStarPrefixToEnsures dá (integer)*vv); no laço já vem *vv.
-        if (isCOutputParam(component) && !isBoolTypedId(component, ctx)) {
-            return translated.startsWith("(integer)") ? translated : "(integer)" + translated;
-        }
-        if (!isCParameterOrLocal(component)) {
-            return translated;
-        }
-        if (translated.startsWith("(integer)")
-                || translated.startsWith("(boolean)")
-                || translated.startsWith("*")
-                || translated.startsWith("\\old(")
-                || translated.startsWith("\\at(")) {
-            return translated;
-        }
-        return "(integer)" + translated;
-    }
-
-    /**
-     * Como {@link #castCVariableInConstructor}, para um {@code Id} lido fora do construtor (argumento
+     * Como {@link CValueToLogic#coerce}, para um {@code Id} lido fora do construtor (argumento
      * da chamada de uma compreensão): cast se o pai do {@code Id} no B é um construtor
      * ({@code |->}, {@code <-}, {@code ->}, {@code {..}}, {@code [..]}), como o rules, que traduz
      * esse mesmo {@code Id}.
@@ -578,53 +537,12 @@ public final class BxmlExpressionToAcsl {
         boolean constructor =
                 ("Binary_Exp".equals(ln) && (isMapletOp(op) || isSequenceAppendOp(op) || isSequencePrependOp(op)))
                         || ("Nary_Exp".equals(ln) && ("{".equals(op) || "[".equals(op)));
-        return constructor ? castCVariableInConstructor(id, translated, ctx) : translated;
+        return constructor ? CValueToLogic.coerce(id, translated, ctx) : translated;
     }
 
-    /**
-     * {@code id} é parâmetro de entrada da operação que o envolve, ou local de um {@code VAR ... IN}
-     * que o envolve (variável C da função); uma variável de estado, uma constante ou uma variável
-     * ligada por quantificador não é.
-     */
-    static boolean isCParameterOrLocal(Element id) {
-        String name = id.getAttribute("value");
-        for (Node p = id.getParentNode(); p != null && p.getNodeType() == Node.ELEMENT_NODE; p = p.getParentNode()) {
-            Element e = (Element) p;
-            String ln = e.getLocalName();
-            if ("VAR_IN".equals(ln) && declaresId(BxmlDomUtils.firstChildElement(e, "Variables"), name)) {
-                return true;
-            }
-            if ("Operation".equals(ln)) {
-                return declaresId(BxmlDomUtils.firstChildElement(e, "Input_Parameters"), name);
-            }
-        }
-        return false;
-    }
 
-    /** Parâmetro de saída da operação que contém {@code id}. */
-    static boolean isCOutputParam(Element id) {
-        String name = id.getAttribute("value");
-        for (Node p = id.getParentNode(); p != null && p.getNodeType() == Node.ELEMENT_NODE; p = p.getParentNode()) {
-            Element e = (Element) p;
-            if ("Operation".equals(e.getLocalName())) {
-                return declaresId(BxmlDomUtils.firstChildElement(e, "Output_Parameters"), name);
-            }
-        }
-        return false;
-    }
 
-    private static boolean isBoolTypedId(Element id, BxmlTranslateContext ctx) {
-        if (ctx == null || !BxmlTypeRegistry.hasTypref(id)) return false;
-        return "BOOL".equals(ctx.types().rawTypeOf(id));
-    }
 
-    private static boolean declaresId(Element list, String name) {
-        if (list == null) return false;
-        for (Element d : BxmlDomUtils.directExpChildren(list)) {
-            if ("Id".equals(d.getLocalName()) && name.equals(d.getAttribute("value"))) return true;
-        }
-        return false;
-    }
 
     /**
      * Desfaz a normalização B de chamada multi-argumento {@code f(a,b,c)} → {@code f(a |-> b |->
@@ -903,7 +821,7 @@ public final class BxmlExpressionToAcsl {
                 if (setRenamed != null) yield setRenamed;
                 // Variável/parâmetro C (int, enum) sai sem cast: o Frama-C promove o valor para
                 // integer na comparação e no belongs. O cast só entra onde a tipagem exige, nos
-                // construtores genéricos (castCVariableInConstructor), como no rules.
+                // construtores genéricos (CValueToLogic), como no rules.
                 String base = translateBNamedConstant(idVal);
                 yield ctx.annotationScope().render(idVal, base, isPreState);
             }
@@ -1171,8 +1089,8 @@ public final class BxmlExpressionToAcsl {
             return "range_subtraction(" + rel + ", " + setRef + ")";
         }
         if (isMapletOp(op)) {
-            String left = castCVariableInConstructor(pair[0], translate(pair[0], ctx), ctx);
-            String right = castCVariableInConstructor(pair[1], translate(pair[1], ctx), ctx);
+            String left = CValueToLogic.coerce(pair[0], translate(pair[0], ctx), ctx);
+            String right = CValueToLogic.coerce(pair[1], translate(pair[1], ctx), ctx);
             return "couple(" + left + ", " + right + ")";
         }
         if (isFunctionApplicationOp(op)) {
@@ -1248,10 +1166,10 @@ public final class BxmlExpressionToAcsl {
             return "interval_set(" + left + ", " + right + ")";
         }
         if (isSequenceAppendOp(op)) {
-            return "(" + "\\concat(" + left + ", [| " + castCVariableInConstructor(pair[1], right, ctx) + " |])" + ")";
+            return "(" + "\\concat(" + left + ", [| " + CValueToLogic.coerce(pair[1], right, ctx) + " |])" + ")";
         }
         if (isSequencePrependOp(op)) {
-            return "\\concat([| " + castCVariableInConstructor(pair[0], left, ctx) + " |], " + right + ")";
+            return "\\concat([| " + CValueToLogic.coerce(pair[0], left, ctx) + " |], " + right + ")";
         }
         if (isSequenceConcatOp(op)) {
             return "\\concat(" + left + ", " + right + ")";
@@ -1360,7 +1278,7 @@ public final class BxmlExpressionToAcsl {
                     String bv = e.getAttribute("value");
                     parts.add("TRUE".equalsIgnoreCase(bv == null ? "" : bv.trim()) ? "\\true" : "\\false");
                 } else {
-                    parts.add(castCVariableInConstructor(e, translate(e, ctx), ctx));
+                    parts.add(CValueToLogic.coerce(e, translate(e, ctx), ctx));
                 }
             }
             if (parts.size() == 1) return "singleton(" + parts.get(0) + ")";
@@ -1386,7 +1304,7 @@ public final class BxmlExpressionToAcsl {
                 if (node.getNodeType() != Node.ELEMENT_NODE) continue;
                 Element e = (Element) node;
                 if ("Attr".equals(e.getLocalName())) continue;
-                parts.add(castCVariableInConstructor(e, translate(e, ctx), ctx));
+                parts.add(CValueToLogic.coerce(e, translate(e, ctx), ctx));
             }
             return "[| " + String.join(", ", parts) + " |]";
         }

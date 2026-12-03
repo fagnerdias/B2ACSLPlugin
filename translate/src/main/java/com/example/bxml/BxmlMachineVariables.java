@@ -999,7 +999,7 @@ public final class BxmlMachineVariables {
             BxmlTranslateContext ctx,
             Path bxmlDirectory) {
         Element arrow = concreteVariableFunctionArrowElement(implMachineEl, varName);
-        boolean boolCodomain = arrow != null && arrowCodomainIsBool(arrow);
+        boolean boolCodomain = arrow != null && arrowCodomainIsBool(arrow, ctx);
         String cast = boolCodomain ? "(_Bool*)(" : "(int*)(";
         String q = rootAbstractName + "__" + varName;
         Element domain = arrow != null ? BxmlExpressionToAcsl.twoDirectExpChildren(arrow)[0] : null;
@@ -1138,12 +1138,11 @@ public final class BxmlMachineVariables {
     }
 
     /** Verdadeiro se o codomínio da seta {@code -->} for {@code BOOL}. */
-    private static boolean arrowCodomainIsBool(Element arrowEl) {
+    /** Codomínio {@code BOOL} da seta, pelo tipo B do nó ({@link CValueToLogic#isBoolSet}). */
+    private static boolean arrowCodomainIsBool(Element arrowEl, BxmlTranslateContext ctx) {
         if (arrowEl == null) return false;
         Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(arrowEl);
-        if (domRng[1] == null) return false;
-        Element codomain = domRng[1];
-        return "Id".equals(codomain.getLocalName()) && "BOOL".equals(codomain.getAttribute("value"));
+        return CValueToLogic.isBoolSet(domRng[1], ctx == null ? null : ctx.types().ofNode(arrowEl));
     }
 
     /** Procura {@code <Valuation ident='setName'>} só na {@code <Values>} da própria {@code machineEl}. */
