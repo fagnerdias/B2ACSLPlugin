@@ -461,7 +461,7 @@ public final class AcslGenerator {
                         .withCrossMachineVariableLogicTypes(
                                 BxmlMachineVariables.transitiveCrossMachineVariableLogicTypes(
                                         invariantSourceMachineNames, bxmlDirectory))
-                        .withAdditionalVariableLogicTypes(refinementChainVariableLogicTypes)
+                        .withRefinementChainVariableLogicTypes(refinementChainVariableLogicTypes, machineEl)
                         .withSeenGlobalLogicNames(
                                 BxmlSetsTranslator.listDependencyGlobalLogicNames(
                                         machineEl, mergedMachineElements, bxmlDirectory,
@@ -800,7 +800,7 @@ public final class AcslGenerator {
                 .withUnionInterRegistry(ctx.unionInterRegistry())
                 .withCrossMachineVariableNames(ctx.crossMachineVariableNames())
                 .withCrossMachineVariableLogicTypes(ctx.crossMachineVariableLogicTypes())
-                .withAdditionalVariableLogicTypes(refinementChainVariableLogicTypes)
+                .withRefinementChainVariableLogicTypes(refinementChainVariableLogicTypes, mel)
                 .withSeenGlobalLogicNames(ctx.seenGlobalLogicNames());
     }
 
@@ -1511,26 +1511,17 @@ public final class AcslGenerator {
      * ({@code machineEl} abstrata + cada elemento de {@code mergedMachineElements}, ex. {@code _r},
      * {@code _i}) — ao contrário de {@link BxmlTranslateContext#variableLogicTypes()} normal, que só
      * cobre a própria máquina sendo traduzida (mais a abstrata raiz, quando fundida via {@code
-     * forMachineWithSharedComprehensions}). Primeira camada a declarar um nome vence (nomes não
-     * deviam colidir entre camadas sem já terem sido renomeados por {@code AcslGenerator}).
+     * forMachineWithSharedComprehensions}). O tipo dado pelo invariante de alguma camada vence o
+     * {@code typref} cru (ver {@link BxmlMachineVariables#chainVariableLogicTypes}).
      */
     private static Map<String, String> refinementChainVariableLogicTypes(
             Element machineEl, List<Element> mergedMachineElements) {
-        LinkedHashMap<String, String> out = new LinkedHashMap<>();
         List<Element> chain = new ArrayList<>();
         chain.add(machineEl);
         if (mergedMachineElements != null) {
             chain.addAll(mergedMachineElements);
         }
-        for (Element m : chain) {
-            BxmlTypeRegistry types = BxmlTypeRegistry.fromMachine(m);
-            BxmlTranslateContext tmp =
-                    new BxmlTranslateContext(types, BxmlComprehensionRegistry.emptyForFingerprinting());
-            for (Map.Entry<String, String> e : BxmlMachineVariables.inferVariableLogicTypes(m, tmp).entrySet()) {
-                out.putIfAbsent(e.getKey(), e.getValue());
-            }
-        }
-        return out;
+        return BxmlMachineVariables.chainVariableLogicTypes(chain);
     }
 
     /**
@@ -1572,7 +1563,7 @@ public final class AcslGenerator {
                     .withUnionInterRegistry(unionInterRegistry)
                     .withCrossMachineVariableNames(crossMachineVariableNames)
                     .withCrossMachineVariableLogicTypes(crossMachineVariableLogicTypes)
-                    .withAdditionalVariableLogicTypes(refinementChainVariableLogicTypes)
+                    .withRefinementChainVariableLogicTypes(refinementChainVariableLogicTypes, mel)
                     .withSeenGlobalLogicNames(seenGlobalLogicNames);
             String inv = BxmlInvariantTranslator.formatInvariantPredicates(mel, ctx);
             if (inv.isBlank()) continue;

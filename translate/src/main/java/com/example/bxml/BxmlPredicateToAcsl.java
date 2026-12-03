@@ -181,6 +181,13 @@ public final class BxmlPredicateToAcsl {
         name = name.trim();
         // predParent nulo: variável sem predicado de tipagem (ex. a de um LET); só o typref conta.
         Element p0 = predParent == null ? null : BxmlDomUtils.firstPredChild(predParent);
+        // x : seq(T) no predicado: o ligador é uma \list<T>, como o corpo o trata (BxmlOperandShapes)
+        String sequenceType = p0 == null
+                ? null
+                : BxmlMachineVariables.sequenceTypedNames(p0, List.of(name), ctx.types()).get(name);
+        if (sequenceType != null) {
+            return sequenceType;
+        }
         Element arrow = p0 != null ? findFunctionArrowRhsForVariable(p0, name) : null;
         if (arrow != null) {
             return functionArrowBinaryToAcslFunctionType(arrow, ctx.types());
@@ -324,6 +331,11 @@ public final class BxmlPredicateToAcsl {
         }
         String left = BxmlExpressionToAcsl.translate(leftEl, ctx);
         String right = BxmlExpressionToAcsl.translate(rightEl, ctx);
+        if (java.util.Set.of("<:", "/<:", "<<:", "/<<:").contains(op)) {
+            // inclusão entre conjuntos de pares: uma sequência entra como a sua relação
+            left = BxmlOperandShapes.asRelation(leftEl, left, ctx);
+            right = BxmlOperandShapes.asRelation(rightEl, right, ctx);
+        }
         if ("<:".equals(op)) {
             return "inclusion(" + left + ", " + right + ")";
         }
@@ -347,6 +359,10 @@ public final class BxmlPredicateToAcsl {
             return translateEqualityComparison(leftEl, rightEl, left, right, ctx);
         }
         if ("!=".equals(op)) {
+            String listRelation = BxmlOperandShapes.listRelationEquality(leftEl, left, rightEl, right, ctx);
+            if (listRelation != null) {
+                return "!" + listRelation;
+            }
             if (BxmlExpressionToAcsl.isSetValued(leftEl, ctx)
                     && BxmlExpressionToAcsl.isSetValued(rightEl, ctx)) {
                 return "!equals(" + left + ", " + right + ")";
@@ -361,10 +377,7 @@ public final class BxmlPredicateToAcsl {
     private static String translateNotBelongsComparison(
             Element leftEl, Element rightEl, BxmlTranslateContext ctx) {
         String left = BxmlExpressionToAcsl.translate(leftEl, ctx);
-        String right = BxmlExpressionToAcsl.translate(rightEl, ctx);
-        if (BxmlExpressionToAcsl.isListValued(rightEl, ctx)) {
-            return "not_belongs(" + left + ", list_to_function(" + right + "))";
-        }
+        String right = BxmlOperandShapes.asRelation(rightEl, BxmlExpressionToAcsl.translate(rightEl, ctx), ctx);
         return "not_belongs(" + left + ", " + right + ")";
     }
 
@@ -461,7 +474,7 @@ public final class BxmlPredicateToAcsl {
         if (BxmlExpressionToAcsl.isRelationArrowType(rightEl)) {
             Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(rightEl);
             if (domRng[0] == null || domRng[1] == null) return "";
-            String rel = BxmlExpressionToAcsl.translate(leftEl, ctx);
+            String rel = BxmlOperandShapes.asRelation(leftEl, BxmlExpressionToAcsl.translate(leftEl, ctx), ctx);
             String domainSet = BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx);
             String rangeSet = functionArrowRangeSet(domRng[1], ctx);
             return "is_relation(" + rel + ", " + domainSet + ", " + rangeSet + ")";
@@ -470,7 +483,7 @@ public final class BxmlPredicateToAcsl {
         if (BxmlExpressionToAcsl.isFunctionArrowType(rightEl)) {
             Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(rightEl);
             if (domRng[0] == null || domRng[1] == null) return "";
-            String fun = BxmlExpressionToAcsl.translate(leftEl, ctx);
+            String fun = BxmlOperandShapes.asRelation(leftEl, BxmlExpressionToAcsl.translate(leftEl, ctx), ctx);
             String domainSet = BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx);
             String rangeSet = functionArrowRangeSet(domRng[1], ctx);
             return "is_total_function(" + fun + ", " + domainSet + ", " + rangeSet + ")";
@@ -483,7 +496,7 @@ public final class BxmlPredicateToAcsl {
         if (BxmlExpressionToAcsl.isPartialFunctionArrowType(rightEl)) {
             Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(rightEl);
             if (domRng[0] == null || domRng[1] == null) return "";
-            String fun = BxmlExpressionToAcsl.translate(leftEl, ctx);
+            String fun = BxmlOperandShapes.asRelation(leftEl, BxmlExpressionToAcsl.translate(leftEl, ctx), ctx);
             String domainSet = BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx);
             String rangeSet = functionArrowRangeSet(domRng[1], ctx);
             return "is_partial_function(" + fun + ", " + domainSet + ", " + rangeSet + ")";
@@ -492,7 +505,7 @@ public final class BxmlPredicateToAcsl {
         if (BxmlExpressionToAcsl.isTotalSurjectionArrowType(rightEl)) {
             Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(rightEl);
             if (domRng[0] == null || domRng[1] == null) return "";
-            String fun = BxmlExpressionToAcsl.translate(leftEl, ctx);
+            String fun = BxmlOperandShapes.asRelation(leftEl, BxmlExpressionToAcsl.translate(leftEl, ctx), ctx);
             String domainSet = BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx);
             String rangeSet = functionArrowRangeSet(domRng[1], ctx);
             return "is_total_function(" + fun + ", " + domainSet + ", " + rangeSet + ")"
@@ -504,7 +517,7 @@ public final class BxmlPredicateToAcsl {
         if (BxmlExpressionToAcsl.isPartialInjectionArrowType(rightEl)) {
             Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(rightEl);
             if (domRng[0] == null || domRng[1] == null) return "";
-            String fun = BxmlExpressionToAcsl.translate(leftEl, ctx);
+            String fun = BxmlOperandShapes.asRelation(leftEl, BxmlExpressionToAcsl.translate(leftEl, ctx), ctx);
             String domainSet = BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx);
             String rangeSet = functionArrowRangeSet(domRng[1], ctx);
             return "is_partial_function(" + fun + ", " + domainSet + ", " + rangeSet + ")"
@@ -514,7 +527,7 @@ public final class BxmlPredicateToAcsl {
         if (BxmlExpressionToAcsl.isTotalInjectionArrowType(rightEl)) {
             Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(rightEl);
             if (domRng[0] == null || domRng[1] == null) return "";
-            String fun = BxmlExpressionToAcsl.translate(leftEl, ctx);
+            String fun = BxmlOperandShapes.asRelation(leftEl, BxmlExpressionToAcsl.translate(leftEl, ctx), ctx);
             String domainSet = BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx);
             String rangeSet = functionArrowRangeSet(domRng[1], ctx);
             return "is_total_function(" + fun + ", " + domainSet + ", " + rangeSet + ")"
@@ -524,7 +537,7 @@ public final class BxmlPredicateToAcsl {
         if (BxmlExpressionToAcsl.isPartialSurjectionArrowType(rightEl)) {
             Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(rightEl);
             if (domRng[0] == null || domRng[1] == null) return "";
-            String fun = BxmlExpressionToAcsl.translate(leftEl, ctx);
+            String fun = BxmlOperandShapes.asRelation(leftEl, BxmlExpressionToAcsl.translate(leftEl, ctx), ctx);
             String domainSet = BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx);
             String rangeSet = functionArrowRangeSet(domRng[1], ctx);
             return "is_partial_function(" + fun + ", " + domainSet + ", " + rangeSet + ")"
@@ -535,7 +548,7 @@ public final class BxmlPredicateToAcsl {
         if (BxmlExpressionToAcsl.isTotalBijectionArrowType(rightEl)) {
             Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(rightEl);
             if (domRng[0] == null || domRng[1] == null) return "";
-            String fun = BxmlExpressionToAcsl.translate(leftEl, ctx);
+            String fun = BxmlOperandShapes.asRelation(leftEl, BxmlExpressionToAcsl.translate(leftEl, ctx), ctx);
             String domainSet = BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx);
             String rangeSet = functionArrowRangeSet(domRng[1], ctx);
             return "is_total_function(" + fun + ", " + domainSet + ", " + rangeSet + ")"
@@ -556,8 +569,8 @@ public final class BxmlPredicateToAcsl {
         }
         // x : s com s sequência: em B s é o conjunto de pares (i |-> s(i)); em ACSL é \list
         // (P10/P11/P17: vv : (vv : INT & (ii |-> vv) : lista)). Pertença à função equivalente.
-        if (BxmlExpressionToAcsl.isListValued(rightEl, ctx)) {
-            return "belongs(" + left + ", list_to_function(" + right + "))";
+        if (BxmlOperandShapes.isListValued(rightEl, ctx)) {
+            return "belongs(" + left + ", " + BxmlOperandShapes.asRelation(rightEl, right, ctx) + ")";
         }
         return "belongs(" + left + ", " + right + ")";
     }
@@ -646,13 +659,9 @@ public final class BxmlPredicateToAcsl {
                             rightEl, leftEl.getAttribute("value"), ctx)
                     + ")";
         }
-        if (BxmlExpressionToAcsl.isListValued(leftEl, ctx)
-                && BxmlExpressionToAcsl.isRelationOrFunctionValued(rightEl, ctx)) {
-            return "equals(" + right + ", list_to_function(" + left + "))";
-        }
-        if (BxmlExpressionToAcsl.isListValued(rightEl, ctx)
-                && BxmlExpressionToAcsl.isRelationOrFunctionValued(leftEl, ctx)) {
-            return "equals(" + left + ", list_to_function(" + right + "))";
+        String listRelation = BxmlOperandShapes.listRelationEquality(leftEl, left, rightEl, right, ctx);
+        if (listRelation != null) {
+            return listRelation;
         }
         // V = %x.(x:D | {y|Q}) — lambda "mapa" valorado-em-conjunto (ver
         // BxmlExpressionToAcsl#setValuedMapLambdaPointwiseEquality): V é a relação inteira, o
@@ -910,6 +919,7 @@ public final class BxmlPredicateToAcsl {
         if (bodyEl == null) return Unsupported.marker("quantificador sem variaveis ou corpo");
         Element bodyPred = BxmlDomUtils.firstPredChild(bodyEl);
         if (bodyPred == null) return Unsupported.marker("quantificador sem variaveis ou corpo");
+        ctx = ctx.withLocalSequenceTypes(bodyPred, varNames);
 
         if ("#".equals(type) && varNames.size() == 1) {
             String letForm = tryExistsLetElimination(varNames.get(0), bodyPred, ctx);

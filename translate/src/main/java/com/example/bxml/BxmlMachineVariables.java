@@ -115,6 +115,51 @@ public final class BxmlMachineVariables {
         return out;
     }
 
+    /**
+     * Variáveis que {@code machineEl} declara sem as tipar no próprio invariante: o tipo vem só do
+     * {@code typref}, que não distingue {@code \\list} de relação (uma sequência B tem o tipo bruto
+     * {@code POW(INTEGER*T)}). É o caso de um refinamento ou implementação que redeclara uma
+     * variável herdada (mesmo nome = mesma variável, como no B) sem a retipar.
+     */
+    public static Set<String> variablesTypedOnlyByTypref(Element machineEl, BxmlTypeRegistry types) {
+        Set<String> explicit = inferTypesFromInvariants(machineEl, types).keySet();
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (String name : declaredVariableNames(machineEl)) {
+            if (!explicit.contains(name)) out.add(name);
+        }
+        return out;
+    }
+
+    /**
+     * Tipos {@code logic} das variáveis de uma cadeia (abstrata → refinamentos → implementação),
+     * pela ordem da primeira declaração. O tipo de uma variável é o que lhe dá o invariante de
+     * alguma camada (a primeira que a tipa); o {@code typref} cru só vale quando nenhuma camada a
+     * tipa. Assim uma variável introduzida numa camada intermédia ({@code nr_v__x : seq(T)} em
+     * {@code _2r}) e redeclarada sem tipo noutra ({@code _3r}) continua {@code \\list} na cadeia.
+     */
+    public static Map<String, String> chainVariableLogicTypes(List<Element> chain) {
+        LinkedHashMap<String, String> fromInvariant = new LinkedHashMap<>();
+        LinkedHashMap<String, String> fromTypref = new LinkedHashMap<>();
+        List<String> order = new ArrayList<>();
+        for (Element m : chain) {
+            if (m == null) continue;
+            BxmlTypeRegistry types = BxmlTypeRegistry.fromMachine(m);
+            BxmlTranslateContext tmp =
+                    new BxmlTranslateContext(types, BxmlComprehensionRegistry.emptyForFingerprinting());
+            Set<String> typrefOnly = variablesTypedOnlyByTypref(m, types);
+            for (Map.Entry<String, String> e : inferVariableLogicTypes(m, tmp).entrySet()) {
+                order.add(e.getKey());
+                (typrefOnly.contains(e.getKey()) ? fromTypref : fromInvariant)
+                        .putIfAbsent(e.getKey(), e.getValue());
+            }
+        }
+        LinkedHashMap<String, String> out = new LinkedHashMap<>();
+        for (String name : order) {
+            out.putIfAbsent(name, fromInvariant.containsKey(name) ? fromInvariant.get(name) : fromTypref.get(name));
+        }
+        return out;
+    }
+
     /** Nomes de variáveis declaradas ({@code Abstract_Variables} / {@code Concrete_Variables}). */
     public static Set<String> declaredVariableNames(Element machineEl) {
         LinkedHashSet<String> names = new LinkedHashSet<>();
@@ -600,6 +645,26 @@ public final class BxmlMachineVariables {
         Element pred = BxmlDomUtils.firstPredChild(propsEl);
         if (pred != null) walkPredForVariableTypes(pred, types, acc);
         return acc;
+    }
+
+    /**
+     * Ligadores locais tipados como sequência ({@code x : seq(T)}, {@code iseq}, {@code seq1},
+     * {@code iseq1}, {@code perm}) em {@code typingPred}: nome → {@code \\list<T>}. Só os nomes de
+     * {@code names} (parâmetros de uma operação no PRE, variáveis de um ANY no WHERE, de um
+     * ∀/∃ no corpo). Uma sequência B tem o tipo bruto de uma relação, por isso só esta tipagem
+     * explícita diz que o ligador é uma {@code \\list} (ver {@link BxmlOperandShapes}).
+     */
+    public static Map<String, String> sequenceTypedNames(
+            Element typingPred, java.util.Collection<String> names, BxmlTypeRegistry types) {
+        LinkedHashMap<String, String> out = new LinkedHashMap<>();
+        if (typingPred == null || names == null || names.isEmpty()) return out;
+        LinkedHashMap<String, String> acc = new LinkedHashMap<>();
+        walkPredForVariableTypes(typingPred, types, acc);
+        for (String n : names) {
+            String t = acc.get(n);
+            if (t != null && t.startsWith("\\list")) out.put(n, t);
+        }
+        return out;
     }
 
     private static void walkPredForVariableTypes(

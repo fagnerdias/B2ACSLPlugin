@@ -314,8 +314,12 @@ public final class BxmlOperationsTranslator {
             // BxmlMachineVariables#deferredSetTypedOperationParameterNames.
             BxmlTranslateContext opCtx =
                     ctx.withDeferredSetTypedParameterNames(
-                            BxmlMachineVariables.deferredSetTypedOperationParameterNames(
-                                    pre, declaredSetNamesForParams));
+                                    BxmlMachineVariables.deferredSetTypedOperationParameterNames(
+                                            pre, declaredSetNamesForParams))
+                            // pp : seq(T) no PRE: o parâmetro é uma \list<T> (BxmlOperandShapes)
+                            .withLocalSequenceTypes(
+                                    pre == null ? null : BxmlDomUtils.firstPredChild(pre),
+                                    inputParameterBNames(child));
             List<String> outputParams = parseOutputParameterNames(child);
             Map<String, ArrayFunctionParamInfo> arrayParamLens = inferArrayFunctionParamLengths(child, opCtx);
 
@@ -1145,6 +1149,19 @@ public final class BxmlOperationsTranslator {
             }
         }
         return out;
+    }
+
+    /** Nomes B dos {@code Id} em {@code Input_Parameters} (ordem do BXML). */
+    private static List<String> inputParameterBNames(Element operation) {
+        List<String> names = new ArrayList<>();
+        Element inEl = BxmlDomUtils.firstChildElement(operation, "Input_Parameters");
+        if (inEl == null) return names;
+        for (Element e : BxmlDomUtils.directExpChildren(inEl)) {
+            if ("Id".equals(e.getLocalName()) && !e.getAttribute("value").isBlank()) {
+                names.add(e.getAttribute("value").trim());
+            }
+        }
+        return names;
     }
 
     /** Nomes dos {@code Id} em {@code Input_Parameters} (ordem do BXML), identificadores C-sanitizados. */

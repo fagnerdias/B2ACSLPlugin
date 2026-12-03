@@ -329,22 +329,30 @@ public record BxmlTranslateContext(
     }
 
     /**
-     * Retorna uma cópia deste contexto com {@code extra} mesclado em {@link #variableLogicTypes()}
-     * como fallback (entradas já presentes têm prioridade) — usado para que o invariante de uma
-     * camada da cadeia de refinamento (ex.: {@code _i}) veja o tipo de uma variável declarada só
-     * numa camada intermédia (ex.: {@code ss_r} em {@code _r}), que {@link #variableLogicTypes()}
-     * só cobre para a PRÓPRIA máquina (e a abstrata raiz) sem isto — sem o tipo autoritativo,
-     * {@code isListValued} cai no fallback por {@code typref} cru, que não distingue sequência de
-     * relação genérica (ambas {@code POW(INTEGER*T)} em B), gerando {@code sequence_ran}/{@code
-     * relation_ran} trocados.
+     * Cópia com os tipos da cadeia de refinamento ({@link BxmlMachineVariables#chainVariableLogicTypes})
+     * mesclados em {@link #variableLogicTypes()}: o invariante de uma camada ({@code _r}, {@code _2r},
+     * {@code _i}) vê o tipo de uma variável declarada noutra camada. Os tipos desta camada têm
+     * prioridade, salvo os de variáveis que {@code ownMachineEl} declara sem as tipar no próprio
+     * invariante ({@link BxmlMachineVariables#variablesTypedOnlyByTypref}): esses vêm da cadeia, que
+     * os tem do invariante da camada que os tipa (sem isso, uma {@code \\list} redeclarada num
+     * refinamento virava relação e {@code size}/{@code dom}/{@code ran} saíam trocados).
      */
-    public BxmlTranslateContext withAdditionalVariableLogicTypes(Map<String, String> extra) {
-        if (extra == null || extra.isEmpty()) return this;
-        Map<String, String> merged = new LinkedHashMap<>(extra);
-        merged.putAll(variableLogicTypes);
-        // extra são variáveis da cadeia de refinamento: também são estado (ver stateVariableNames)
+    public BxmlTranslateContext withRefinementChainVariableLogicTypes(
+            Map<String, String> chainTypes, Element ownMachineEl) {
+        if (chainTypes == null || chainTypes.isEmpty()) return this;
+        Set<String> typrefOnly =
+                ownMachineEl == null
+                        ? Set.of()
+                        : BxmlMachineVariables.variablesTypedOnlyByTypref(ownMachineEl, types);
+        Map<String, String> merged = new LinkedHashMap<>(chainTypes);
+        for (Map.Entry<String, String> e : variableLogicTypes.entrySet()) {
+            if (!(typrefOnly.contains(e.getKey()) && chainTypes.containsKey(e.getKey()))) {
+                merged.put(e.getKey(), e.getValue());
+            }
+        }
+        // as variáveis da cadeia de refinamento também são estado (ver stateVariableNames)
         java.util.LinkedHashSet<String> state = new java.util.LinkedHashSet<>(stateVariableNames);
-        state.addAll(extra.keySet());
+        state.addAll(chainTypes.keySet());
         return new BxmlTranslateContext(
                 types,
                 comprehensions,
@@ -363,6 +371,39 @@ public record BxmlTranslateContext(
                 deferredSetTypedParameterNames,
                 annotationScope,
                 state,
+                seenGlobalLogicNames);
+    }
+
+    /**
+     * Cópia em que os ligadores de {@code names} tipados como sequência em {@code typingPred}
+     * ({@code x : seq(T)}, ver {@link BxmlMachineVariables#sequenceTypedNames}) passam a ter o tipo
+     * {@code \\list<T>} em {@link #variableLogicTypes()}, sobrepondo um nome externo homónimo (o
+     * ligador esconde-o). É o que faz {@link BxmlOperandShapes} tratar um parâmetro, uma variável
+     * de ANY ou de um ∀/∃ como lista — antes só as variáveis de estado o eram.
+     */
+    public BxmlTranslateContext withLocalSequenceTypes(Element typingPred, java.util.Collection<String> names) {
+        Map<String, String> local = BxmlMachineVariables.sequenceTypedNames(typingPred, names, types);
+        if (local.isEmpty()) return this;
+        Map<String, String> merged = new LinkedHashMap<>(variableLogicTypes);
+        merged.putAll(local);
+        return new BxmlTranslateContext(
+                types,
+                comprehensions,
+                merged,
+                lambdaRegistry,
+                enumValueRenames,
+                enumeratedSetRenames,
+                enumeratedSetNames,
+                multiArgLambdaConstantNames,
+                machineName,
+                crossMachineVariableNames,
+                crossMachineVariableLogicTypes,
+                declaredSetNames,
+                sigmaRegistry,
+                unionInterRegistry,
+                deferredSetTypedParameterNames,
+                annotationScope,
+                stateVariableNames,
                 seenGlobalLogicNames);
     }
 
@@ -571,20 +612,17 @@ public record BxmlTranslateContext(
                             abstractMachineElForSharedVariableTypes).keySet());
         }
         Map<String, String> variableTypes = BxmlMachineVariables.inferVariableLogicTypes(machineEl, tmp);
-        // Refinamento que redeclara uma variável da abstração (mesmo nome = mesma variável, como no
-        // B) sem tipá-la no próprio invariante: o tipo vem do typref cru, que não distingue \list
-        // de relação (lunh Luhn_sum num : seq(DIGIT) virava Relation<integer,integer> e size(num)
-        // ficava sem tradução). Mantém o tipo inferido na abstração.
-        Set<String> keepAbstractType = Set.of();
-        if (abstractMachineElForSharedVariableTypes != null
-                && "refinement".equalsIgnoreCase(machineEl.getAttribute("type").trim())) {
-            Set<String> explicit =
-                    BxmlMachineVariables.inferTypesFromInvariants(machineEl, types).keySet();
-            keepAbstractType = new java.util.HashSet<>(variableTypes.keySet());
-            keepAbstractType.removeIf(n -> explicit.contains(n) || !merged.containsKey(n));
-        }
+        // Variável redeclarada sem tipo no próprio invariante (só typref, que não distingue \list
+        // de relação): mantém o tipo da abstração, como withRefinementChainVariableLogicTypes faz
+        // para a cadeia inteira (lunh Luhn_sum num : seq(DIGIT)).
+        Set<String> typrefOnly =
+                abstractMachineElForSharedVariableTypes == null
+                        ? Set.of()
+                        : BxmlMachineVariables.variablesTypedOnlyByTypref(machineEl, types);
         for (Map.Entry<String, String> e : variableTypes.entrySet()) {
-            if (!keepAbstractType.contains(e.getKey())) merged.put(e.getKey(), e.getValue());
+            if (!(typrefOnly.contains(e.getKey()) && merged.containsKey(e.getKey()))) {
+                merged.put(e.getKey(), e.getValue());
+            }
         }
         stateNames.addAll(variableTypes.keySet());
         return new BxmlTranslateContext(

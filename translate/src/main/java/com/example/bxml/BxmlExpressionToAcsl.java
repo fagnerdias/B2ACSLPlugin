@@ -44,19 +44,11 @@ public final class BxmlExpressionToAcsl {
         if (overwriteWithLambda != null) {
             return overwriteWithLambda;
         }
-        // sequência (\\list) de um lado e relação/função do outro: equals(R, list_to_function(L)),
-        // como o B2ACSLRules
-        if (isListValued(leftExp, ctx) && isRelationOrFunctionValued(rightExp, ctx)) {
-            return "equals(" + translate(rightExp, ctx)
-                    + ", list_to_function("
-                    + translate(leftExp, ctx)
-                    + "))";
-        }
-        if (isListValued(rightExp, ctx) && isRelationOrFunctionValued(leftExp, ctx)) {
-            return "equals(" + translate(leftExp, ctx)
-                    + ", list_to_function("
-                    + translate(rightExp, ctx)
-                    + "))";
+        // sequência (\\list) de um lado e relação/conjunto de pares do outro:
+        // equals(R, list_to_function(L)), como o B2ACSLRules
+        String listRelation = BxmlOperandShapes.listRelationEquality(leftExp, rightExp, ctx);
+        if (listRelation != null) {
+            return listRelation;
         }
         String l = translate(leftExp, ctx);
         String r = translate(rightExp, ctx);
@@ -403,155 +395,6 @@ public final class BxmlExpressionToAcsl {
                 || t.startsWith("Function_") || t.startsWith("Function<");
     }
 
-    /**
-     * Expressão cuja sorte em ACSL é lista ({@code \\list<…>}) — para {@code Unary_Exp size} →
-     * {@code \\length(expr)} (invariantes, pré/pós-condições, etc.).
-     */
-    public static boolean isListValued(Element exp, BxmlTranslateContext ctx) {
-        if (exp == null || ctx == null) {
-            return false;
-        }
-        String ln = exp.getLocalName();
-        return switch (ln) {
-            case "Id" -> isListValuedId(exp, ctx);
-            case "EmptySeq" -> true;
-            case "Binary_Exp" -> {
-                String bOp = exp.getAttribute("op");
-                // restrict_front/restrict_tail devolvem \list mesmo sobre uma relação (ponte
-                // function_to_list); ^ só existe entre sequências em B
-                yield isSequenceAppendOp(bOp) || isSequencePrependOp(bOp) || isSequenceConcatOp(bOp)
-                        || isSequenceRestrictFrontOp(bOp) || isSequenceRestrictTailOp(bOp);
-            }
-            // front/tail/rev/conc viram as funções de \list da biblioteca (caso default de translateUnary)
-            case "Unary_Exp" -> java.util.Set.of("front", "tail", "rev", "conc")
-                    .contains(exp.getAttribute("op").trim());
-            // extensão de sequência [a, b, ...]
-            case "Nary_Exp" -> "[".equals(exp.getAttribute("op").trim());
-            default -> false;
-        };
-    }
-
-    /**
-     * Como {@link #isListValued}, mas um {@code Id} só conta pelo tipo lógico conhecido (desta ou
-     * de outra máquina), sem o fallback por {@code typref}. Esse fallback nunca responde {@code
-     * \\list} (uma sequência B tem tipo bruto de relação), mas converter o {@code typref} de uma
-     * relação com domínio tupla registra um tipo de tupla para a máquina como efeito colateral; a
-     * aplicação {@code f(x)}, que consulta isto para TODA função, não pode disparar esse registro.
-     */
-    static boolean isKnownListValued(Element exp, BxmlTranslateContext ctx) {
-        if (exp == null || ctx == null) {
-            return false;
-        }
-        if ("Id".equals(exp.getLocalName())) {
-            String name = exp.getAttribute("value");
-            String t = ctx.variableLogicTypes().get(name);
-            if (t == null) {
-                t = ctx.crossMachineVariableLogicTypes().get(name);
-            }
-            return t != null && t.startsWith("\\list");
-        }
-        return isListValued(exp, ctx);
-    }
-
-    private static boolean isListValuedId(Element idEl, BxmlTranslateContext ctx) {
-        String name = idEl.getAttribute("value");
-        String t = ctx.variableLogicTypes().get(name);
-        if (t == null) {
-            // Variável de OUTRA máquina (ex.: "contents" de Fifo, referenciada num invariante de
-            // colagem de RobustFifo): variableLogicTypes() só cobre a própria máquina + cadeia de
-            // refinamento; sem este fallback, uma \list cross-machine caía sempre no ramo typref
-            // abaixo (tipo B cru POW(INTEGER*T), indistinguível de relação) e o "=" gerava
-            // list_to_function(...) ao contrário, produzindo "incompatible types" no Frama-C.
-            t = ctx.crossMachineVariableLogicTypes().get(name);
-        }
-        // t != null é uma resposta AUTORITATIVA (inclui a deteção de "v : seq(T)"/"v : iseq(T)" do
-        // invariante, que o fallback por typref abaixo NÃO conhece — esse fallback só olha o tipo B
-        // cru, onde uma sequência é POW(INTEGER*T), indistinguível de uma relação genérica). Confiar
-        // nela SEMPRE que presente (mesmo quando diz "não é lista") evita cair no fallback errado.
-        if (t != null) {
-            return t.startsWith("\\list");
-        }
-        if (!BxmlTypeRegistry.hasTypref(idEl)) {
-            return false;
-        }
-        String inferred = ctx.types().variableLogicTypeOf(idEl);
-        return inferred != null && inferred.startsWith("\\list");
-    }
-
-    /**
-     * Valor relação/função parcial em ACSL ({@code Relation_*}, {@code Function_*}) ou restrição de
-     * domínio B {@code <|} — para igualdade com {@code \\list} via {@code list_to_function}.
-     */
-    public static boolean isRelationOrFunctionValued(Element exp, BxmlTranslateContext ctx) {
-        if (exp == null || ctx == null) {
-            return false;
-        }
-        String ln = exp.getLocalName();
-        return switch (ln) {
-            case "Id" -> isRelationOrFunctionValuedId(exp, ctx);
-            case "Binary_Exp" -> {
-                String bOp = exp.getAttribute("op");
-                // ";" (relation_composition) faltava aqui: "pred ; p_trame" (composição relacional)
-                // produz uma Relation/Function tal como "<|" (domain_restriction) já reconhecido —
-                // sem este caso, "(pred ; p_trame) /|\ n" (B front-restriction sobre uma relação
-                // composta, ver isSequenceRestrictFrontOp) não sabia que precisava de
-                // function_to_list(...) antes de restrict_front (esse só aceita \list<A>), e o
-                // -acsl-import rejeitava com "incompatible types Relation<integer,integer> and
-                // \list<A>".
-                yield isDomainRestrictionOp(bOp) || ";".equals(bOp == null ? "" : bOp.trim())
-                        || isParallelProductOp(bOp);
-            }
-            default -> false;
-        };
-    }
-
-    private static boolean isRelationLikeVariableType(String t) {
-        if (t == null || t.isBlank()) {
-            return false;
-        }
-        return t.startsWith("Relation_") || t.startsWith("Function_");
-    }
-
-    /**
-     * Como {@link #isRelationLikeVariableType}, aceitando também os tipos genéricos de hoje
-     * ({@code Relation<A,B>}, {@code Function<A,B>}, {@code Set<Tuple<A,B> >}). Só para o tipo
-     * DECLARADO da variável: sem isto, "sq : (1..3) --> 0..255" não era vista como relação e
-     * "sq := [1, 2, 3]" saía "sq == [| 1, 2, 3 |]" (tipos incompatíveis). O tipo inferido pelo
-     * typref não pode usá-lo: uma sequência B tem typref POW(INTEGER*INTEGER), que dá Relation<…>
-     * (ex. o \\let aseq de RobustFifo, uma \\list).
-     */
-    private static boolean isRelationLikeDeclaredType(String t) {
-        if (t == null || t.isBlank()) {
-            return false;
-        }
-        String s = t.trim();
-        return isRelationLikeVariableType(s)
-                || s.startsWith("Relation<") || s.startsWith("Function<")
-                || s.replace(" ", "").startsWith("Set<Tuple<");
-    }
-
-    private static boolean isRelationOrFunctionValuedId(Element idEl, BxmlTranslateContext ctx) {
-        String name = idEl.getAttribute("value");
-        String t = ctx.variableLogicTypes().get(name);
-        if (t == null) {
-            // Variável de OUTRA máquina — ver comentário análogo em isListValuedId.
-            t = ctx.crossMachineVariableLogicTypes().get(name);
-        }
-        // t != null é uma resposta AUTORITATIVA (ver comentário análogo em isListValuedId) — sem
-        // isto, uma variável \list<...> conhecida (ex.: "queue : seq(ELEM)") caía no fallback por
-        // typref, que via o tipo B cru POW(INTEGER*INTEGER) (a codificação de "seq" em B) e
-        // classificava erradamente "queue" como relação — acionando o wrap list_to_function(...)
-        // errado em "queue == queue <- ee" e gerando "incompatible types DRelation<...> and
-        // \list<integer>" no Frama-C.
-        if (t != null) {
-            return isRelationLikeDeclaredType(t);
-        }
-        if (!BxmlTypeRegistry.hasTypref(idEl)) {
-            return false;
-        }
-        return isRelationLikeVariableType(ctx.types().variableLogicTypeOf(idEl));
-    }
-
     /** Intervalo B {@code a..b} em {@code Binary_Exp} (conjunto de inteiros). */
     public static boolean isIntervalBinaryExp(Element e) {
         if (e == null || !"Binary_Exp".equals(e.getLocalName())) {
@@ -828,7 +671,7 @@ public final class BxmlExpressionToAcsl {
         return "|>".equals(o) || "|&gt;".equals(o);
     }
 
-    private static boolean isDomainRestrictionOp(String op) {
+    static boolean isDomainRestrictionOp(String op) {
         if (op == null) {
             return false;
         }
@@ -913,7 +756,7 @@ public final class BxmlExpressionToAcsl {
      * B produto paralelo de relações {@code R1 || R2} (numa expressão; não a substituição paralela)
      * → {@code parallel_product(R1, R2)} (ACSL_Lib/relation_functions/parallel_product.acsl).
      */
-    private static boolean isParallelProductOp(String op) {
+    static boolean isParallelProductOp(String op) {
         return op != null && "||".equals(op.trim());
     }
 
@@ -924,7 +767,7 @@ public final class BxmlExpressionToAcsl {
     }
 
     /** B append à sequência {@code s <- x} → {@code \\concat(s, [| x |])} (E-ACSL / listas). */
-    private static boolean isSequenceAppendOp(String op) {
+    static boolean isSequenceAppendOp(String op) {
         if (op == null) {
             return false;
         }
@@ -936,7 +779,7 @@ public final class BxmlExpressionToAcsl {
      * B cons à sequência {@code x -> s} → {@code \\concat([| x |], s)}. Não confundir com
      * {@code --&gt;} / {@code -->} (tipo conjunto de funções).
      */
-    private static boolean isSequencePrependOp(String op) {
+    static boolean isSequencePrependOp(String op) {
         if (op == null) {
             return false;
         }
@@ -945,7 +788,7 @@ public final class BxmlExpressionToAcsl {
     }
 
     /** B concatenação de sequências {@code s1 ^ s2} → {@code \\concat(s1, s2)} (E-ACSL / listas). */
-    private static boolean isSequenceConcatOp(String op) {
+    static boolean isSequenceConcatOp(String op) {
         if (op == null) {
             return false;
         }
@@ -953,7 +796,7 @@ public final class BxmlExpressionToAcsl {
     }
 
     /** B restrição de frente {@code s /|\ n} (mantém os primeiros n) → {@code restrict_front(s, n)}. */
-    private static boolean isSequenceRestrictFrontOp(String op) {
+    static boolean isSequenceRestrictFrontOp(String op) {
         if (op == null) {
             return false;
         }
@@ -961,7 +804,7 @@ public final class BxmlExpressionToAcsl {
     }
 
     /** B restrição de cauda {@code s \|/ n} (descarta os primeiros n) → {@code restrict_tail(s, n)}. */
-    private static boolean isSequenceRestrictTailOp(String op) {
+    static boolean isSequenceRestrictTailOp(String op) {
         if (op == null) {
             return false;
         }
@@ -1234,21 +1077,21 @@ public final class BxmlExpressionToAcsl {
         if ("card".equals(op) && "Quantified_Set".equals(arg.getLocalName())) {
             return "card(" + translateQuantifiedSet(arg, ctx) + ")"; // card.acsl
         }
-        String a = translate(arg, ctx);
         String opTrim = op == null ? "" : op.trim();
+        String a = BxmlOperandShapes.coerce(arg, translate(arg, ctx), BxmlOperandShapes.unaryPosition(opTrim), ctx);
         return switch (opTrim) {
             case "card" ->
-                    isListValued(arg, ctx) ? "\\length(" + a + ")" : "card(" + a + ")";
+                    BxmlOperandShapes.isListValued(arg, ctx) ? "\\length(" + a + ")" : "card(" + a + ")";
             // size sobre o que não é reconhecido como sequência fica cru: o reconhecimento depende do
             // contexto (os contextos auxiliares de nomes não sabem que uma variável abstrata é
             // \list), e um marcador aqui mudaria a numeração _invariant_k só nesses contextos.
             case "size" ->
-                    isListValued(arg, ctx) ? "\\length(" + a + ")" : opTrim + "(" + a + ")";
+                    BxmlOperandShapes.isListValued(arg, ctx) ? "\\length(" + a + ")" : opTrim + "(" + a + ")";
             // B ran: sequence_ran (\list, ACSL_Lib/sequence_functions/range.acsl) vs
             // relation_ran (Relation<A,B>, ACSL_Lib/relation_functions/range.acsl) — "ran" sozinho
             // não existe mais na lib (ambíguo entre os dois tipos).
             case "ran" ->
-                    (isListValued(arg, ctx) ? "sequence_ran" : "relation_ran") + "(" + a + ")";
+                    (BxmlOperandShapes.isListValued(arg, ctx) ? "sequence_ran" : "relation_ran") + "(" + a + ")";
             case "imax" -> "set_max(" + a + ")";
             case "imin" -> "set_min(" + a + ")";
             case "~" -> "relation_inverse(" + a + ")";
@@ -1295,27 +1138,33 @@ public final class BxmlExpressionToAcsl {
         return !m.isLoaded() || m.allKnownSymbols().contains(name);
     }
 
+    /** Operando {@code index} de um {@code Binary_Exp op}, traduzido e coagido à forma da sua posição (ver {@link BxmlOperandShapes}). */
+    private static String operand(Element[] pair, int index, String op, BxmlTranslateContext ctx) {
+        return BxmlOperandShapes.coerce(
+                pair[index], translate(pair[index], ctx), BxmlOperandShapes.binaryPosition(op, index), ctx);
+    }
+
     private static String translateBinary(Element b, BxmlTranslateContext ctx) {
         String op = b.getAttribute("op");
         Element[] pair = twoDirectExpChildren(b);
         if (pair[0] == null || pair[1] == null) return Unsupported.marker("Binary_Exp sem operando");
         if (isDomainRestrictionOp(op)) {
             String setRef = intervalOrSetComprehensionRef(pair[0], ctx);
-            String rel = translate(pair[1], ctx);
+            String rel = operand(pair, 1, op, ctx);
             return "domain_restriction(" + rel + ", " + setRef + ")";
         }
         if (isRangeRestrictionOp(op)) {
-            String rel = translate(pair[0], ctx);
+            String rel = operand(pair, 0, op, ctx);
             String setRef = intervalOrSetComprehensionRef(pair[1], ctx);
             return "range_restriction(" + rel + ", " + setRef + ")";
         }
         if (isDomainSubtractionOp(op)) {
             String setRef = intervalOrSetComprehensionRef(pair[0], ctx);
-            String rel = translate(pair[1], ctx);
+            String rel = operand(pair, 1, op, ctx);
             return "domain_subtraction(" + rel + ", " + setRef + ")";
         }
         if (isRangeSubtractionOp(op)) {
-            String rel = translate(pair[0], ctx);
+            String rel = operand(pair, 0, op, ctx);
             String setRef = intervalOrSetComprehensionRef(pair[1], ctx);
             return "range_subtraction(" + rel + ", " + setRef + ")";
         }
@@ -1342,7 +1191,7 @@ public final class BxmlExpressionToAcsl {
             // s(i) sobre uma sequência B (1-based) → \nth(s, i - 1) (\list é 0-based). Antes saía
             // sempre function_apply, que só aceita Function<A,B>: "incompatible types \list<integer>
             // and DRelation" (lunh, SIGMA sobre a sequência num).
-            if (isKnownListValued(pair[0], ctx)) {
+            if (BxmlOperandShapes.isKnownListValued(pair[0], ctx)) {
                 return "\\nth(" + left + ", " + minusOne(right) + ")";
             }
             // f(x) em B → function_apply(f, x) em ACSL
@@ -1355,7 +1204,7 @@ public final class BxmlExpressionToAcsl {
         // (ACSL_Lib/relation_functions/{domain_restriction,range}.acsl) — passar E direto a apply
         // como se fosse um elemento causa "incompatible types Set<integer> and integer" no Frama-C.
         if ("[".equals(op == null ? "" : op.trim())) {
-            String rel = translate(pair[0], ctx);
+            String rel = operand(pair, 0, op, ctx);
             Element singletonElem = singletonElementOrNull(pair[1]);
             if (singletonElem != null) {
                 return "apply(" + rel + ", " + translate(singletonElem, ctx) + ")";
@@ -1363,8 +1212,8 @@ public final class BxmlExpressionToAcsl {
             String setRef = intervalOrSetComprehensionRef(pair[1], ctx);
             return "relation_ran(domain_restriction(" + rel + ", " + setRef + "))";
         }
-        String left = translate(pair[0], ctx);
-        String right = translate(pair[1], ctx);
+        String left = operand(pair, 0, op, ctx);
+        String right = operand(pair, 1, op, ctx);
         if (isSetDifferenceOp(op)) {
             return "set_difference(" + left + ", " + right + ")";
         }
@@ -1414,14 +1263,13 @@ public final class BxmlExpressionToAcsl {
             // Function<integer,uint8_t> via array_to_function_int, "pred;p_trame" fica
             // Relation<integer,integer> via relation_composition) — sem a ponte function_to_list,
             // "incompatible types Relation<integer,integer> and \list<A>" no -acsl-import.
-            String seq = isRelationOrFunctionValued(pair[0], ctx) ? "function_to_list(" + left + ")" : left;
-            return "restrict_front(" + seq + ", " + right + ")";
+            // (a ponte function_to_list vem da posição LIST de BxmlOperandShapes)
+            return "restrict_front(" + left + ", " + right + ")";
         }
         if (isSequenceRestrictTailOp(op)) {
             // B: s \|/ n (descarta os primeiros n elementos) → restrict_tail (ACSL_Lib/sequence_functions/restrict_tail.acsl)
             // Mesma ponte function_to_list de restrict_front acima, mesmo motivo.
-            String seq = isRelationOrFunctionValued(pair[0], ctx) ? "function_to_list(" + left + ")" : left;
-            return "restrict_tail(" + seq + ", " + right + ")";
+            return "restrict_tail(" + left + ", " + right + ")";
         }
         if ("mod".equals(op)) return "(" + left + " % " + right + ")";
         if ("**i".equals(op == null ? "" : op.trim())) {

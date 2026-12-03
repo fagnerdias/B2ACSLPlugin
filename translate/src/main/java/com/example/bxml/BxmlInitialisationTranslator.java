@@ -788,6 +788,12 @@ public final class BxmlInitialisationTranslator {
         Map<String, String> aliasRealName = info.aliasRealName();
         Map<String, Element> aliasAssign = info.aliasAssign();
         Set<String> eliminated = info.eliminated();
+        // x : seq(T) no WHERE: o ligador é uma \list<T> na guarda e no THEN (BxmlOperandShapes)
+        List<String> anyVarNames = new ArrayList<>();
+        for (Element vid : varIds) {
+            anyVarNames.add(vid.getAttribute("value").trim());
+        }
+        ctx = ctx.withLocalSequenceTypes(predEl == null ? null : BxmlDomUtils.firstPredChild(predEl), anyVarNames);
 
         // NÃO retorna cedo se binders ficar vazio: um ANY cuja(s) ÚNICA(S) variável(is) ligada(s)
         // é/são eliminada(s) (ex.: "ANY ih WHERE ih = island_happiness <+ %ii.(...) THEN
