@@ -1,24 +1,18 @@
 package com.example.bxml;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-
-import org.w3c.dom.Element;
-
-import com.example.AcslGenerator;
 
 /**
  * Grafo {@code IMPORTS} do projeto B: qual máquina abstrata <em>importa</em> ({@code <Imports>}) quais
  * outras.
  *
- * <p>A cláusula {@code IMPORTS} aparece tipicamente em implementações/refinamentos; as arestas são
- * atribuídas à máquina abstrata raiz da cadeia {@code <Abstraction>}. Máquinas que só são alvo de
+ * <p>Visão de {@link BxmlComponentGraph#importsGraph()}: as arestas são as máquinas instanciadas
+ * ({@code IMPORTS} ∪ {@code EXTENDS} ∪ {@code INCLUDES}) de toda a cadeia, atribuídas à máquina
+ * abstrata raiz da cadeia {@code <Abstraction>}. Máquinas que só são alvo de
  * {@code IMPORTS} não são raízes de importação Frama-C ({@link #importedOnlyMachineNames}); a
  * especificação entra via {@code include "MaquinaImportada.acsl"} no {@code .acsl} da máquina que
  * importa.
@@ -36,50 +30,6 @@ public final class BxmlImportsGraph {
             Map<String, List<String>> importedToImporters) {
         this.importerToImported = Map.copyOf(importerToImported);
         this.importedToImporters = Map.copyOf(importedToImporters);
-    }
-
-    /**
-     * Constrói o grafo a partir de todos os {@code .bxml} numa pasta. Em abstrações, lê {@code
-     * <Imports>} localmente; em refinamentos/implementações, mapeia para a raiz abstrata via {@code
-     * abstractionParentByMachine}.
-     */
-    public static BxmlImportsGraph fromBxmlDirectory(
-            Path bxmlDirectory, Map<String, String> abstractionParentByMachine) {
-        if (bxmlDirectory == null || !Files.isDirectory(bxmlDirectory)) {
-            return empty();
-        }
-        LinkedHashMap<String, List<String>> importerToImported = new LinkedHashMap<>();
-        try (var stream = Files.list(bxmlDirectory)) {
-            List<Path> bxmlFiles =
-                    stream.filter(p -> p.getFileName().toString().endsWith(".bxml")).sorted().toList();
-            for (Path bxml : bxmlFiles) {
-                try {
-                    Element root = BxmlDocumentLoader.parseMachineElement(bxml);
-                    String sourceRaw = root.getAttribute("name");
-                    if (sourceRaw == null || sourceRaw.isBlank()) {
-                        continue;
-                    }
-                    final String source = sourceRaw.trim();
-                    List<String> imported = BxmlSetsTranslator.listImportedMachineNames(root);
-                    if (imported.isEmpty()) {
-                        continue;
-                    }
-                    String importer =
-                            AcslGenerator.getAbstractionReferenceName(root)
-                                    .map(
-                                            ignored ->
-                                                    resolveRootAbstractName(
-                                                            source, abstractionParentByMachine))
-                                    .orElse(source);
-                    mergeImports(importerToImported, importer, imported);
-                } catch (Exception ignored) {
-                    // ignora ficheiro inválido
-                }
-            }
-        } catch (Exception e) {
-            return empty();
-        }
-        return fromImporterToImported(importerToImported);
     }
 
     public static BxmlImportsGraph fromImporterToImported(Map<String, List<String>> importerToImported) {
@@ -109,31 +59,8 @@ public final class BxmlImportsGraph {
         return new BxmlImportsGraph(iti, ito);
     }
 
-    private static void mergeImports(
-            Map<String, List<String>> importerToImported,
-            String importer,
-            List<String> imported) {
-        LinkedHashSet<String> merged =
-                new LinkedHashSet<>(importerToImported.getOrDefault(importer, List.of()));
-        merged.addAll(imported);
-        importerToImported.put(importer, List.copyOf(merged));
-    }
-
     private static BxmlImportsGraph empty() {
         return new BxmlImportsGraph(Map.of(), Map.of());
-    }
-
-    private static String resolveRootAbstractName(
-            String machineName, Map<String, String> parentOf) {
-        String current = machineName;
-        for (int i = 0; i < 256; i++) {
-            String p = parentOf == null ? null : parentOf.get(current);
-            if (p == null || p.isBlank()) {
-                return current;
-            }
-            current = p;
-        }
-        return current;
     }
 
     public List<ImportsRelation> relations() {

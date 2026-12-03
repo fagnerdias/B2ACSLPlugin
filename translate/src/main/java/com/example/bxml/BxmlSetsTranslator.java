@@ -208,14 +208,17 @@ public final class BxmlSetsTranslator {
      *
      * @return mapa (ordem de inserção preservada), vazio se não houver conjuntos enumerados
      */
-    /** Nomes em {@code <Sees>/<Referenced_Machine>/<Name>} (máquinas vistas). */
+    /** Máquinas vistas: {@code SEES} ∪ {@code USES} ({@link BxmlComponentGraph#viewed}). */
     public static List<String> listReferencedMachineNames(Element machineEl) {
-        return listReferencedMachineNamesFromClause(machineEl, "Sees");
+        return BxmlComponentGraph.viewed(machineEl);
     }
 
-    /** Nomes em {@code <Imports>/<Referenced_Machine>/<Name>} (máquinas importadas). */
+    /**
+     * Máquinas instanciadas: {@code IMPORTS} ∪ {@code EXTENDS} ∪ {@code INCLUDES} ({@link
+     * BxmlComponentGraph#instantiated}).
+     */
     public static List<String> listImportedMachineNames(Element machineEl) {
-        return listReferencedMachineNamesFromClause(machineEl, "Imports");
+        return BxmlComponentGraph.instantiated(machineEl);
     }
 
     /**
@@ -316,35 +319,6 @@ public final class BxmlSetsTranslator {
             }
         }
         return List.copyOf(reachable);
-    }
-
-    private static List<String> listReferencedMachineNamesFromClause(
-            Element machineEl, String clauseName) {
-        Element clause = BxmlDomUtils.firstChildElement(machineEl, clauseName);
-        if (clause == null) {
-            return List.of();
-        }
-        List<String> names = new ArrayList<>();
-        NodeList ch = clause.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) {
-                continue;
-            }
-            Element e = (Element) n;
-            if (!"Referenced_Machine".equals(e.getLocalName())) {
-                continue;
-            }
-            Element nameEl = BxmlDomUtils.firstChildElement(e, "Name");
-            if (nameEl == null) {
-                continue;
-            }
-            String name = nameEl.getTextContent();
-            if (name != null && !name.isBlank()) {
-                names.add(name.trim());
-            }
-        }
-        return names;
     }
 
     /**

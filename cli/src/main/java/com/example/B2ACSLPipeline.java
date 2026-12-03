@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 
 import com.example.bxml.BxmlGluingNormalizer;
 import com.example.bxml.BxmlMachineVariables;
+import com.example.bxml.BxmlComponentGraph;
 import com.example.bxml.BxmlImportsGraph;
 import com.example.bxml.BxmlSeesGraph;
 import com.example.bxml.GhostOperationsCiGenerator;
@@ -166,9 +167,9 @@ public final class B2ACSLPipeline {
     public static ProjectStructure loadProjectStructure(Path bdpPath) throws Exception {
         Path bdp = bdpPath.toAbsolutePath().normalize();
         List<Path> bxmlFiles = findBxmlFiles(bdp);
-        BxmlSeesGraph seesGraph = BxmlSeesGraph.fromBxmlDirectory(bdp);
-        BxmlImportsGraph importsGraph =
-                BxmlImportsGraph.fromBxmlDirectory(bdp, buildAbstractionParentMap(bxmlFiles));
+        BxmlComponentGraph componentGraph = BxmlComponentGraph.fromBxmlDirectory(bdp);
+        BxmlSeesGraph seesGraph = componentGraph.seesGraph();
+        BxmlImportsGraph importsGraph = componentGraph.importsGraph();
         List<Element> abstractMachineRoots = new ArrayList<>();
         Set<String> abstractMachineNames = new LinkedHashSet<>();
         for (Path f : bxmlFiles) {
@@ -281,12 +282,12 @@ public final class B2ACSLPipeline {
 
         Map<String, String> invariantGluingSubstitutions = BxmlGluingNormalizer.collectFromAllBxmlFiles(bxmlFiles);
 
-        BxmlSeesGraph seesGraph = BxmlSeesGraph.fromBxmlDirectory(bdp);
-
+        // Composição (IMPORTS/EXTENDS/INCLUDES/SEES/USES e <Abstraction>) lida uma só vez
+        BxmlComponentGraph componentGraph = BxmlComponentGraph.fromBxmlDirectory(bdp);
+        BxmlSeesGraph seesGraph = componentGraph.seesGraph();
         // Mapa máquina -> nome em <Abstraction> (refinamento / implementação)
-        Map<String, String> abstractionParentByMachine = buildAbstractionParentMap(bxmlFiles);
-        BxmlImportsGraph importsGraph =
-                BxmlImportsGraph.fromBxmlDirectory(bdp, abstractionParentByMachine);
+        Map<String, String> abstractionParentByMachine = componentGraph.abstractionParents();
+        BxmlImportsGraph importsGraph = componentGraph.importsGraph();
         logSeesRelations(seesGraph);
         logImportsRelations(importsGraph);
         // Ficheiros BXML de refinamento/implementação a fundir na máquina abstrata raiz
@@ -297,7 +298,7 @@ public final class B2ACSLPipeline {
                 if (AcslGenerator.getAbstractionReferenceName(root).isEmpty()) continue;
                 String source = root.getAttribute("name");
                 if (source == null || source.isBlank()) continue;
-                String rootAbstract = resolveRootAbstractName(source, abstractionParentByMachine);
+                String rootAbstract = componentGraph.rootOf(source);
                 mergePathsByRootAbstract.computeIfAbsent(rootAbstract, k -> new ArrayList<>()).add(f);
             } catch (Exception e) {
                 System.err.println("[B2ACSL] Falha ao indexar merge de " + f + ": " + e.getMessage());
@@ -633,36 +634,6 @@ public final class B2ACSLPipeline {
                     printTranslationWarnings());
         } finally {
         }
-    }
-
-    /** {@code nomeDaMaquina -> nomeEm<Abstraction>} para seguir a cadeia até à abstrata raiz. */
-    private static Map<String, String> buildAbstractionParentMap(List<Path> bxmlFiles) throws Exception {
-        Map<String, String> map = new HashMap<>();
-        for (Path f : bxmlFiles) {
-            try {
-                Element root = AcslGenerator.parseMachineElement(f);
-                String name = root.getAttribute("name");
-                if (name == null || name.isBlank()) continue;
-                AcslGenerator.getAbstractionReferenceName(root)
-                        .ifPresent(parent -> map.put(name.trim(), parent.trim()));
-            } catch (Exception ignored) {
-                // ficheiro ignorado; já reportado ao ler Machine
-            }
-        }
-        return map;
-    }
-
-    /**
-     * Segue {@code <Abstraction>} até à máquina que não referencia outra (raiz da cadeia de refinamento).
-     */
-    private static String resolveRootAbstractName(String machineName, Map<String, String> parentOf) {
-        String current = machineName;
-        for (int i = 0; i < 256; i++) {
-            String p = parentOf.get(current);
-            if (p == null || p.isBlank()) return current;
-            current = p;
-        }
-        return current;
     }
 
     /** Número de saltos até à raiz (refinamento = 1, implementação sobre refinamento = 2, …). */

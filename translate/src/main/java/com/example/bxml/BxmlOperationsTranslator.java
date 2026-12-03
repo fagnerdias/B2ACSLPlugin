@@ -291,7 +291,8 @@ public final class BxmlOperationsTranslator {
         if (ops.getLength() == 0) return out;
         Element operationsEl = (Element) ops.item(0);
 
-        Set<String> promotedOpNames = listPromotedOperationNames(mergedRefinementChain);
+        Set<String> promotedOpNames =
+                BxmlComponentGraph.promotedOperationNames(mergedRefinementChain, bxmlDirectory);
         Set<String> declaredSetNamesForParams = BxmlSetsTranslator.declaredSetNames(machineEl);
 
         NodeList children = operationsEl.getChildNodes();
@@ -303,7 +304,8 @@ public final class BxmlOperationsTranslator {
 
             String opName = child.getAttribute("name");
 
-            // Operações promovidas viram macro #define no header C — sem função C real.
+            // Promovida (PROMOTES/EXTENDS da implementação): #define ou a função da máquina
+            // estendida no header C — sem função C própria.
             if (promotedOpNames.contains(opName)) continue;
             String funcName = machineName + "__" + sanitize(opName);
 
@@ -1131,24 +1133,6 @@ public final class BxmlOperationsTranslator {
             }
         }
         return skipBody;
-    }
-
-    /** Nomes de operações promovidas via {@code <Promotes>} em qualquer elemento da cadeia de refinamento. */
-    private static Set<String> listPromotedOperationNames(List<Element> chain) {
-        Set<String> out = new HashSet<>();
-        if (chain == null || chain.isEmpty()) return out;
-        for (Element el : chain) {
-            NodeList promotes = el.getElementsByTagNameNS("*", "Promotes");
-            for (int p = 0; p < promotes.getLength(); p++) {
-                NodeList promoted = ((Element) promotes.item(p))
-                        .getElementsByTagNameNS("*", "Promoted_Operation");
-                for (int q = 0; q < promoted.getLength(); q++) {
-                    String name = promoted.item(q).getTextContent();
-                    if (name != null && !name.isBlank()) out.add(name.trim());
-                }
-            }
-        }
-        return out;
     }
 
     /** Nomes B dos {@code Id} em {@code Input_Parameters} (ordem do BXML). */

@@ -1,21 +1,16 @@
 package com.example.bxml;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.w3c.dom.Element;
-
-import com.example.AcslGenerator;
-
 /**
  * Grafo {@code SEES} do projeto B: qual máquina abstrata <em>vê</em> ({@code <Sees>}) quais outras.
  *
- * <p>Ex.: {@code Airlock} vê {@code Airlock_pressure_bs}. Máquinas que só aparecem como vistas
+ * <p>Visão de {@link BxmlComponentGraph#seesGraph()} ({@code SEES} ∪ {@code USES} das abstrações).
+ * Ex.: {@code Airlock} vê {@code Airlock_pressure_bs}. Máquinas que só aparecem como vistas
  * noutro {@code SEES} não são raízes de importação Frama-C ({@link #topLevelImportMachineNames});
  * a especificação entra via {@code include "MaquinaVista.acsl"} no {@code .acsl} da máquina que vê.
  */
@@ -31,43 +26,6 @@ public final class BxmlSeesGraph {
             Map<String, List<String>> viewerToSeen, Map<String, List<String>> seenToViewers) {
         this.viewerToSeen = Map.copyOf(viewerToSeen);
         this.seenToViewers = Map.copyOf(seenToViewers);
-    }
-
-    /**
-     * Constrói o grafo a partir de todos os {@code .bxml} numa pasta (máquinas abstratas com
-     * ficheiro próprio; refinamentos com {@code <Abstraction>} são ignorados).
-     */
-    public static BxmlSeesGraph fromBxmlDirectory(Path bxmlDirectory) {
-        if (bxmlDirectory == null || !Files.isDirectory(bxmlDirectory)) {
-            return empty();
-        }
-        LinkedHashMap<String, List<String>> viewerToSeen = new LinkedHashMap<>();
-        try (var stream = Files.list(bxmlDirectory)) {
-            List<Path> bxmlFiles =
-                    stream.filter(p -> p.getFileName().toString().endsWith(".bxml")).sorted().toList();
-            for (Path bxml : bxmlFiles) {
-                try {
-                    Element root = BxmlDocumentLoader.parseMachineElement(bxml);
-                    if (AcslGenerator.getAbstractionReferenceName(root).isPresent()) {
-                        continue;
-                    }
-                    String viewer = root.getAttribute("name");
-                    if (viewer == null || viewer.isBlank()) {
-                        continue;
-                    }
-                    viewer = viewer.trim();
-                    List<String> seen = BxmlSetsTranslator.listReferencedMachineNames(root);
-                    if (!seen.isEmpty()) {
-                        viewerToSeen.put(viewer, List.copyOf(seen));
-                    }
-                } catch (Exception ignored) {
-                    // ignora ficheiro inválido
-                }
-            }
-        } catch (Exception e) {
-            return empty();
-        }
-        return fromViewerToSeen(viewerToSeen);
     }
 
     public static BxmlSeesGraph fromViewerToSeen(Map<String, List<String>> viewerToSeen) {
