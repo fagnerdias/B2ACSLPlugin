@@ -84,8 +84,8 @@ class BxmlOperandShapesTest {
     void sequenceUnderRelationalUnaryOperatorsIsCoerced() throws Exception {
         assertTrue(exp("<Unary_Exp op='~' typref='4'>" + SS + "</Unary_Exp>")
                 .contains("(list_to_function(ss))"));
-        assertTrue(exp("<Unary_Exp op='dom' typref='2'>" + SS + "</Unary_Exp>")
-                .contains("dom(list_to_function(ss))"));
+        assertTrue(exp("<Unary_Exp op='closure' typref='4'>" + SS + "</Unary_Exp>")
+                .contains("closure(list_to_function(ss))"));
     }
 
     @Test
@@ -100,6 +100,14 @@ class BxmlOperandShapesTest {
     }
 
     @Test
+    void sequenceUnaryOperatorsWithADirectListForm() throws Exception {
+        assertEquals("interval_set(1, \\length(ss))", exp("<Unary_Exp op='dom' typref='2'>" + SS + "</Unary_Exp>"));
+        assertEquals("\\length(ss)", exp("<Unary_Exp op='card' typref='1'>" + SS + "</Unary_Exp>"));
+        assertEquals("sequence_ran(ss)", exp("<Unary_Exp op='ran' typref='2'>" + SS + "</Unary_Exp>"));
+        assertEquals("relation_ran(rr)", exp("<Unary_Exp op='ran' typref='2'>" + RR + "</Unary_Exp>"));
+    }
+
+    @Test
     void relationIsNeverCoercedAndSequenceOperatorsKeepTheList() throws Exception {
         assertEquals(-1, exp("<Unary_Exp op='dom' typref='2'>" + RR + "</Unary_Exp>").indexOf("list_to_function"));
         assertEquals(-1, exp("<Unary_Exp op='front' typref='4'>" + SS + "</Unary_Exp>").indexOf("list_to_function"));
@@ -108,9 +116,11 @@ class BxmlOperandShapesTest {
     @Test
     void equalityAndMembershipBetweenSequenceAndRelation() throws Exception {
         String eq = pred("<Exp_Comparison op='='>" + SS + RR + "</Exp_Comparison>");
-        assertEquals("equals(rr, list_to_function(ss))", eq);
+        // ordem do B: o lado sequência é coagido no lugar (o \\old de uma atribuição vai no 2.º argumento)
+        assertEquals("equals(list_to_function(ss), rr)", eq);
+        assertEquals("equals(rr, list_to_function(ss))", pred("<Exp_Comparison op='='>" + RR + SS + "</Exp_Comparison>"));
         String neq = pred("<Exp_Comparison op='/='>" + SS + RR + "</Exp_Comparison>");
-        assertEquals("!equals(rr, list_to_function(ss))", neq);
+        assertEquals("!equals(list_to_function(ss), rr)", neq);
         String incl = pred("<Exp_Comparison op='&lt;:'>" + SS + RR + "</Exp_Comparison>");
         assertTrue(incl.contains("list_to_function(ss)") && !incl.contains("list_to_function(rr)"), incl);
     }
@@ -129,6 +139,6 @@ class BxmlOperandShapesTest {
                         + "</Exp_Comparison>"
                         + "</Binary_Pred></Body></Quantified_Pred>");
         assertTrue(q.contains("\\list<integer> xx"), q);
-        assertTrue(q.contains("dom(list_to_function(xx))"), q);
+        assertTrue(q.contains("interval_set(1, \\length(xx))"), q);
     }
 }

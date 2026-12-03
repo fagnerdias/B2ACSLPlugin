@@ -1078,20 +1078,22 @@ public final class BxmlExpressionToAcsl {
             return "card(" + translateQuantifiedSet(arg, ctx) + ")"; // card.acsl
         }
         String opTrim = op == null ? "" : op.trim();
-        String a = BxmlOperandShapes.coerce(arg, translate(arg, ctx), BxmlOperandShapes.unaryPosition(opTrim), ctx);
+        String raw = translate(arg, ctx);
+        // dom/card/size/ran de uma sequência: tradução direta sobre a \list (BxmlOperandShapes)
+        String listNative = BxmlOperandShapes.listNativeUnary(opTrim, arg, raw, ctx);
+        if (listNative != null) {
+            return listNative;
+        }
+        String a = BxmlOperandShapes.coerce(arg, raw, BxmlOperandShapes.unaryPosition(opTrim), ctx);
         return switch (opTrim) {
-            case "card" ->
-                    BxmlOperandShapes.isListValued(arg, ctx) ? "\\length(" + a + ")" : "card(" + a + ")";
+            case "card" -> "card(" + a + ")";
             // size sobre o que não é reconhecido como sequência fica cru: o reconhecimento depende do
             // contexto (os contextos auxiliares de nomes não sabem que uma variável abstrata é
             // \list), e um marcador aqui mudaria a numeração _invariant_k só nesses contextos.
-            case "size" ->
-                    BxmlOperandShapes.isListValued(arg, ctx) ? "\\length(" + a + ")" : opTrim + "(" + a + ")";
-            // B ran: sequence_ran (\list, ACSL_Lib/sequence_functions/range.acsl) vs
-            // relation_ran (Relation<A,B>, ACSL_Lib/relation_functions/range.acsl) — "ran" sozinho
-            // não existe mais na lib (ambíguo entre os dois tipos).
-            case "ran" ->
-                    (BxmlOperandShapes.isListValued(arg, ctx) ? "sequence_ran" : "relation_ran") + "(" + a + ")";
+            case "size" -> opTrim + "(" + a + ")";
+            // B ran de uma relação: relation_ran (Relation<A,B>, ACSL_Lib/relation_functions/range.acsl);
+            // "ran" sozinho não existe na lib (a de uma sequência é sequence_ran, acima).
+            case "ran" -> "relation_ran(" + a + ")";
             case "imax" -> "set_max(" + a + ")";
             case "imin" -> "set_min(" + a + ")";
             case "~" -> "relation_inverse(" + a + ")";

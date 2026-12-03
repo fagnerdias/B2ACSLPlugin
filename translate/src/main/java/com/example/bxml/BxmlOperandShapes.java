@@ -38,13 +38,11 @@ public final class BxmlOperandShapes {
     private static final Position[] LST = {Position.LIST};
 
     /**
-     * Operadores unários com posição de forma. {@code card}, {@code size} e {@code ran} têm uma
-     * tradução própria para listas ({@code \length}, {@code sequence_ran}) em vez de coerção — ver
-     * {@code BxmlExpressionToAcsl#translateUnary}.
+     * Operadores unários com posição de forma. Os de {@link #LIST_NATIVE_UNARY} ({@code dom},
+     * {@code card}, {@code size}, {@code ran}) têm uma tradução própria sobre uma lista, sem coerção.
      */
     private static final Map<String, Position[]> UNARY = Map.ofEntries(
             Map.entry("~", REL),
-            Map.entry("dom", REL),
             Map.entry("closure", REL),
             Map.entry("closure1", REL),
             Map.entry("fnc", REL),
@@ -74,6 +72,26 @@ public final class BxmlOperandShapes {
             Map.entry("^", new Position[] {Position.LIST, Position.LIST}),
             Map.entry("<-", new Position[] {Position.LIST, Position.ANY}),
             Map.entry("->", new Position[] {Position.ANY, Position.LIST}));
+
+    /**
+     * Tradução direta de um unário sobre uma sequência (sem passar pela relação), como o
+     * B2ACSLRules: {@code dom(s)} → {@code interval_set(1, \length(s))}, {@code card(s)} e {@code
+     * size(s)} → {@code \length(s)}, {@code ran(s)} → {@code sequence_ran(s)}.
+     */
+    private static final Map<String, String> LIST_NATIVE_UNARY = Map.of(
+            "dom", "interval_set(1, \\length(%s))",
+            "card", "\\length(%s)",
+            "size", "\\length(%s)",
+            "ran", "sequence_ran(%s)");
+
+    /**
+     * A tradução direta de {@code op(operand)} quando {@code operand} é uma sequência e {@code op}
+     * tem uma ({@link #LIST_NATIVE_UNARY}); {@code null} caso contrário.
+     */
+    public static String listNativeUnary(String op, Element operand, String translated, BxmlTranslateContext ctx) {
+        String form = LIST_NATIVE_UNARY.get(normalizeOp(op));
+        return form != null && isListValued(operand, ctx) ? form.formatted(translated) : null;
+    }
 
     /** Posição do único operando de um {@code Unary_Exp op}; {@link Position#ANY} se o operador não tem forma. */
     public static Position unaryPosition(String op) {
@@ -110,7 +128,9 @@ public final class BxmlOperandShapes {
 
     /**
      * Igualdade de uma sequência com uma relação/conjunto de pares ({@code L = R}, {@code L := R}):
-     * {@code equals(R, list_to_function(L))}. {@code null} quando não é esse o caso (as duas
+     * {@code equals(list_to_function(L), R)}, na ordem do B (o lado sequência é coagido no lugar;
+     * quem separa os lados do texto, como o {@code \\old} do lado direito de uma atribuição, conta
+     * com o primeiro argumento ser o lado esquerdo). {@code null} quando não é esse o caso (as duas
      * sequências, ou nenhuma, comparam-se como antes).
      */
     public static String listRelationEquality(Element leftEl, Element rightEl, BxmlTranslateContext ctx) {
@@ -126,13 +146,8 @@ public final class BxmlOperandShapes {
     /** Como {@link #listRelationEquality(Element, Element, BxmlTranslateContext)}, com os lados já traduzidos. */
     public static String listRelationEquality(
             Element leftEl, String left, Element rightEl, String right, BxmlTranslateContext ctx) {
-        if (isListRelationPair(leftEl, rightEl, ctx)) {
-            return "equals(" + right + ", list_to_function(" + left + "))";
-        }
-        if (isListRelationPair(rightEl, leftEl, ctx)) {
-            return "equals(" + left + ", list_to_function(" + right + "))";
-        }
-        return null;
+        if (!isListRelationPair(leftEl, rightEl, ctx) && !isListRelationPair(rightEl, leftEl, ctx)) return null;
+        return "equals(" + asRelation(leftEl, left, ctx) + ", " + asRelation(rightEl, right, ctx) + ")";
     }
 
     /** {@code list} é uma sequência e {@code other} uma relação ou conjunto (não sequência). */
@@ -143,32 +158,57 @@ public final class BxmlOperandShapes {
     }
 
     /**
-     * Expressão cuja sorte em ACSL é lista ({@code \\list<…>}) — para {@code Unary_Exp size} →
-     * {@code \\length(expr)} (invariantes, pré/pós-condições, etc.).
+     * Expressão cuja sorte em ACSL é lista ({@code \\list<…>}): {@link #sequenceDepth} pelo menos 1.
      */
     public static boolean isListValued(Element exp, BxmlTranslateContext ctx) {
+        return sequenceDepth(exp, ctx) >= 1;
+    }
+
+    /**
+     * Níveis de sequência da expressão: {@code s : seq(T)} → 1, {@code s : seq(seq(T))} → 2, outra
+     * coisa → 0. Um elemento ({@code s(i)}, {@code first}/{@code last}) tem um nível a menos, por
+     * isso o de uma sequência de sequências ainda é uma lista (railmap: {@code
+     * size(v_rmc_testIds(cycle))} → {@code \\length(\\nth(v_rmc_testIds, cycle - 1))}), como o
+     * {@code seqDepth} do B2ACSLRules.
+     */
+    static int sequenceDepth(Element exp, BxmlTranslateContext ctx) {
         if (exp == null || ctx == null) {
-            return false;
+            return 0;
         }
-        String ln = exp.getLocalName();
-        return switch (ln) {
-            case "Id" -> isListValuedId(exp, ctx);
-            case "EmptySeq" -> true;
+        String op = exp.getAttribute("op").trim();
+        java.util.List<Element> args = BxmlDomUtils.directExpChildren(exp);
+        Element first = args.isEmpty() ? null : args.get(0);
+        return switch (exp.getLocalName()) {
+            case "Id" -> idSequenceDepth(exp, ctx);
+            case "EmptySeq" -> 1;
             case "Binary_Exp" -> {
-                String bOp = exp.getAttribute("op");
+                if ("(".equals(op)) {
+                    int d = sequenceDepth(first, ctx);
+                    yield d >= 2 ? d - 1 : 0;
+                }
                 // restrict_front/restrict_tail devolvem \list mesmo sobre uma relação (ponte
                 // function_to_list); ^ só existe entre sequências em B
-                yield BxmlExpressionToAcsl.isSequenceAppendOp(bOp)
-                        || BxmlExpressionToAcsl.isSequencePrependOp(bOp)
-                        || BxmlExpressionToAcsl.isSequenceConcatOp(bOp)
-                        || BxmlExpressionToAcsl.isSequenceRestrictFrontOp(bOp)
-                        || BxmlExpressionToAcsl.isSequenceRestrictTailOp(bOp);
+                if (BxmlExpressionToAcsl.isSequenceAppendOp(op)
+                        || BxmlExpressionToAcsl.isSequenceConcatOp(op)
+                        || BxmlExpressionToAcsl.isSequenceRestrictFrontOp(op)
+                        || BxmlExpressionToAcsl.isSequenceRestrictTailOp(op)) {
+                    yield Math.max(sequenceDepth(first, ctx), 1);
+                }
+                if (BxmlExpressionToAcsl.isSequencePrependOp(op)) {
+                    yield Math.max(args.size() > 1 ? sequenceDepth(args.get(1), ctx) : 0, 1);
+                }
+                yield 0;
             }
-            // front/tail/rev/conc viram as funções de \list da biblioteca (caso default de translateUnary)
-            case "Unary_Exp" -> Set.of("front", "tail", "rev", "conc").contains(exp.getAttribute("op").trim());
+            case "Unary_Exp" -> switch (op) {
+                // front/tail/rev/conc viram as funções de \list da biblioteca (default de translateUnary)
+                case "front", "tail", "rev" -> Math.max(sequenceDepth(first, ctx), 1);
+                case "conc" -> Math.max(sequenceDepth(first, ctx) - 1, 1);
+                case "first", "last" -> Math.max(sequenceDepth(first, ctx) - 1, 0);
+                default -> 0;
+            };
             // extensão de sequência [a, b, ...]
-            case "Nary_Exp" -> "[".equals(exp.getAttribute("op").trim());
-            default -> false;
+            case "Nary_Exp" -> "[".equals(op) ? 1 + sequenceDepth(first, ctx) : 0;
+            default -> 0;
         };
     }
 
@@ -184,13 +224,13 @@ public final class BxmlOperandShapes {
     }
 
     /**
-     * Um {@code Id} é lista só pelo tipo lógico conhecido: {@code ctx.variableLogicTypes()} (a
-     * máquina, a cadeia de refinamento e os ligadores locais tipados por {@code seq(T)}, ver
-     * {@link BxmlTranslateContext#withLocalSequenceTypes}) ou {@code
+     * Níveis de {@code \\list} do tipo lógico conhecido de um {@code Id}: {@code
+     * ctx.variableLogicTypes()} (a máquina, a cadeia de refinamento e os ligadores locais tipados
+     * por {@code seq(T)}, ver {@link BxmlTranslateContext#withLocalSequenceTypes}) ou {@code
      * ctx.crossMachineVariableLogicTypes()}. Não há fallback por {@code typref}: uma sequência B
-     * tem o tipo bruto de uma relação ({@code POW(INTEGER*T)}), que nunca dá {@code \list}.
+     * tem o tipo bruto de uma relação ({@code POW(INTEGER*T)}), que nunca dá {@code \\list}.
      */
-    private static boolean isListValuedId(Element idEl, BxmlTranslateContext ctx) {
+    private static int idSequenceDepth(Element idEl, BxmlTranslateContext ctx) {
         String name = idEl.getAttribute("value");
         String t = ctx.variableLogicTypes().get(name);
         if (t == null) {
@@ -200,7 +240,13 @@ public final class BxmlOperandShapes {
             // gerava list_to_function(...) ao contrário, produzindo "incompatible types" no Frama-C.
             t = ctx.crossMachineVariableLogicTypes().get(name);
         }
-        return t != null && t.startsWith("\\list");
+        int depth = 0;
+        String rest = t == null ? "" : t.replace(" ", "");
+        while (rest.startsWith("\\list<")) {
+            depth++;
+            rest = rest.substring("\\list<".length());
+        }
+        return depth;
     }
 
     /**
