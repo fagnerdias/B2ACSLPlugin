@@ -34,7 +34,7 @@ public final class BxmlConstantsAndProperties {
      * {@code ABSTRACT_CONSTANTS} (ou já concretizado por uma camada de refinamento anterior) — em B
      * isso é apenas a mesma constante sendo refinada (não uma segunda entidade), então redeclará-la
      * causaria "already declared with the same profile" no Frama-C. Ao contrário de variáveis (ver
-     * {@code BxmlMachineVariables#collapsedIntoImplementationVariableNames}), constantes nunca
+     * {@code VariableStorageResolver#declaredBelowRoot}), constantes nunca
      * precisam de dupla representação ghost/array — omitir a redeclaração é sempre correto, não uma
      * opção sujeita a trade-off de prova.
      */

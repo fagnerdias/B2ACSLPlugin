@@ -37,6 +37,7 @@ import com.example.bxml.BxmlTranslateContext;
 import com.example.bxml.BxmlTypeRegistry;
 import com.example.bxml.LambdaFunctionRegistry;
 import com.example.bxml.MachineAxiomaticBlockFormatter;
+import com.example.bxml.VariableStorageResolver;
 import com.example.bxml.MachineIncludeScanCollector;
 import com.example.bxml.SigmaFunctionRegistry;
 import com.example.bxml.UnionInterFunctionRegistry;
@@ -283,7 +284,6 @@ public final class AcslGenerator {
         StringBuilder sb;
         int headerLen;
         String propertiesBlock;
-        Map<Element, Map<String, String>> mergedVariableRenames;
         /** Elos de colagem dos refinamentos ({@link BxmlConnectionAcsl#plan}); vazio sem {@code connection.acsl}. */
         List<BxmlConnectionAcsl.Link> connectionLinks = List.of();
         /**
@@ -379,15 +379,11 @@ public final class AcslGenerator {
         List<Element> mergedMachineElements = state.mergedMachineElements;
         Map<String, String> gluing = state.gluing;
 
-        // Variáveis com Concrete_Variables de MESMO NOME na implementação, tipada array/função
-        // total nessa camada (ex. "limit" em Customer E Customer_i): não criar duas variáveis ACSL
-        // (ghost abstrata + array-backed concreta) para o que o B já trata como uma só variável
-        // refinada — usar SÓ a definição array-backed da implementação, com o nome original (sem
-        // sufixo _i/_r), preservando as propriedades/invariantes da abstração aplicadas a ela. Ver
-        // BxmlMachineVariables#collapsedIntoImplementationVariableNames.
+        // Variáveis da raiz que uma camada abaixo torna concretas com o MESMO NOME ("limit" em
+        // Customer e Customer_i, "contagem" em Semaforo e Semaforo_r1): são a mesma variável, declarada
+        // uma vez só, pela camada que a liga ao C (VariableStorageResolver).
         Set<String> collapsedVariableNames =
-                BxmlMachineVariables.collapsedIntoImplementationVariableNames(
-                        machineEl, mergedMachineElements);
+                VariableStorageResolver.declaredBelowRoot(machineEl, mergedMachineElements);
         state.collapsedVariableNames = collapsedVariableNames;
 
         Set<String> abstractVariableNamesForGhost =
@@ -803,88 +799,45 @@ public final class AcslGenerator {
         // Cada bloco _r_variables / _i_variables pode referenciar variáveis dos blocos anteriores
         // (e.g. numbers_s usa numbers), por isso todos os blocos de variáveis devem vir ANTES das
         // compreensões e das constantes/propriedades das máquinas fundidas.
-        String concreteLinkRoot =
-                BxmlMachineVariables.anyImplementationUsesAbstractVariablesOnly(
-                                machineEl, mergedMachineElements)
-                        || BxmlMachineVariables.abstractMachineIsSelfContainedArrayBacked(
-                                machineEl, mergedMachineElements)
-                        ? baseName
-                        : null;
         String varsAbstract =
-                BxmlMachineVariables.implementationMirrorsAbstractVariables(
-                                machineEl, mergedMachineElements)
+                VariableStorageResolver.allRootVariablesDeclaredBelowRoot(machineEl, mergedMachineElements)
                         ? ""
                         : MachineAxiomaticBlockFormatter.formatAxiomaticBlockWithGhostDummyReads(
-                                machineEl, ctx, concreteLinkRoot, abstractVariableNamesForGhost,
+                                machineEl, ctx, null, abstractVariableNamesForGhost,
                                 bxmlDirectory, collapsedVariableNames,
-                                ownConcreteVariableLinks(machineEl, mergedMachineElements, baseName,
-                                        concreteLinkRoot, collapsedVariableNames));
+                                rootDeclaredConcreteVariableLinks(machineEl, mergedMachineElements, baseName));
         appendBlockWithSpacing(sb, varsAbstract);
         // Variáveis das máquinas fundidas (r, i) — em ordem de cadeia, antes das compreensões.
         //
-        // Nomes de variáveis já declarados (começa pela abstrata): uma variável de refinamento ou
-        // implementação B pode reusar o MESMO nome da variável abstrata que refina (namespaces B
-        // são por máquina, e.g. "limit" tanto em Customer quanto em Customer_i) — válido em B, mas
-        // ao fundir tudo num único ACSL plano isso declara "limit" duas vezes com o mesmo perfil e
-        // o Frama-C rejeita ("already declared with the same profile"). Deteta-se a colisão e
-        // renomeia-se (sufixo _r/_i) só a declaração dessa camada — a mesma renomeação é depois
-        // aplicada ao invariante dessa camada em appendMergedInvariantPredicatesOnly.
-        // Só semeia com os nomes abstratos se o bloco abstrato foi mesmo emitido: quando a
-        // implementação espelha as variáveis abstratas (varsAbstract == "", acima), esses nomes
-        // NUNCA aparecem no texto gerado — quem declara "is_outdoor_door_openable" bare é o
-        // próprio bloco da máquina fundida (mirroring). Semear aqui mesmo assim faria o loop
-        // abaixo "detetar" uma colisão inexistente e renomear essa declaração para _i/_r sem
-        // necessidade, deixando o nome bare usado nos requires/ensures sem declaração nenhuma.
-        Set<String> declaredVariableNames =
-                varsAbstract.isBlank()
-                        ? new LinkedHashSet<>()
-                        : new LinkedHashSet<>(
-                                BxmlMachineVariables.inferVariableLogicTypes(machineEl, ctx).keySet());
-        // Variáveis colapsadas na implementação (ver acima) nunca são "declaradas" pela camada
-        // abstrata (varsAbstract já as omite) — não semear aqui evita que o loop abaixo detete uma
-        // colisão inexistente e renomeie a declaração da implementação para _i/_r sem necessidade.
-        declaredVariableNames.removeAll(collapsedVariableNames);
-        Map<Element, Map<String, String>> mergedVariableRenames = new LinkedHashMap<>();
+        // Cada variável da cadeia é declarada uma vez só, pela camada que a tabela de identidade
+        // (VariableStorageResolver) indica: um refinamento ou implementação que reusa o nome de uma
+        // variável já declarada fala da MESMA variável (regra do B) e não a declara de novo.
         Element refinementChainParent = machineEl;
         for (Element mel : mergedMachineElements) {
-            appendOneMergedVariableBlock(
-                    state, mel, refinementChainParent, declaredVariableNames, mergedVariableRenames);
+            appendOneMergedVariableBlock(state, mel, refinementChainParent);
             refinementChainParent = mel;
         }
-        state.mergedVariableRenames = mergedVariableRenames;
     }
 
     /**
      * Uma iteração do laço de {@link #appendMachineVariableBlocks}: formata e anexa o bloco
-     * {@code axiomatic Nome_variables} de UM elemento fundido (refinamento/implementação),
-     * detetando e aplicando a renomeação {@code _r}/{@code _i} para colisões com nomes já
-     * declarados (ver comentário original em {@link #appendMachineVariableBlocks}).
+     * {@code axiomatic Nome_variables} de UM elemento fundido (refinamento/implementação), sem as
+     * variáveis que outra camada da cadeia declara.
      */
     private static void appendOneMergedVariableBlock(
-            AcslGenerationState state,
-            Element mel,
-            Element refinementChainParent,
-            Set<String> declaredVariableNames,
-            Map<Element, Map<String, String>> mergedVariableRenames) {
+            AcslGenerationState state, Element mel, Element refinementChainParent) {
         BxmlTranslateContext ctx = state.ctx;
         BxmlTranslateContext mctx =
                 buildMergedElementContext(
                         mel, ctx, state.gluing, state.machineEl, state.refinementChainVariableLogicTypes);
         Set<String> ownNames = BxmlMachineVariables.inferVariableLogicTypes(mel, mctx).keySet();
-        // Com colagem (connection.acsl), um refinamento que redeclara uma variável já declarada na
-        // cadeia com o mesmo nome fala da MESMA variável (como no B e no B2ACSLRules): não a declara
-        // de novo nem a renomeia (_r). Só as variáveis novas ganham return_valid_v(...).
+        // Com colagem (connection.acsl) só as variáveis novas ganham return_valid_v(...).
         boolean withConnection = !state.connectionLinks.isEmpty();
         boolean refinement = "refinement".equalsIgnoreCase(mel.getAttribute("type").trim());
-        // Também sem colagem (P10_Pilha: Pilha_r1 redeclara pilha, sem variável abstrata nova):
-        // antes a redeclarada virava "pilha_r", uma constante lógica solta, e os invariantes do
-        // refinamento falavam de uma variável desconectada da abstrata.
-        Set<String> redeclared = new LinkedHashSet<>();
-        if (refinement) {
-            for (String name : ownNames) {
-                if (declaredVariableNames.contains(name)) redeclared.add(name);
-            }
-        }
+        // Redeclarada (P10_Pilha: Pilha_r1 redeclara pilha): a mesma variável, declarada por outra
+        // camada. Antes virava "pilha_r", uma constante lógica solta.
+        Set<String> redeclared = VariableStorageResolver.declaredElsewhere(
+                mel, ownNames, state.machineEl, state.mergedMachineElements);
         String varsMerged;
         if (withConnection && refinement) {
             Map<String, String> links = new LinkedHashMap<>();
@@ -894,28 +847,13 @@ public final class AcslGenerator {
             varsMerged = MachineAxiomaticBlockFormatter.formatRefinementAxiomaticBlock(
                     mel, mctx, state.baseName, refinementChainParent, state.gluing, state.bxmlDirectory,
                     redeclared, links);
-        } else if (refinement && !redeclared.isEmpty()) {
+        } else if (!redeclared.isEmpty()) {
             varsMerged = MachineAxiomaticBlockFormatter.formatRefinementAxiomaticBlock(
                     mel, mctx, state.baseName, refinementChainParent, state.gluing, state.bxmlDirectory,
                     redeclared, null);
         } else {
             varsMerged = MachineAxiomaticBlockFormatter.formatAxiomaticBlock(
                     mel, mctx, state.baseName, refinementChainParent, state.gluing, state.bxmlDirectory);
-        }
-
-        Map<String, String> renameMap = new LinkedHashMap<>();
-        String suffix = "implementation".equalsIgnoreCase(mel.getAttribute("type")) ? "_i" : "_r";
-        for (String name : ownNames) {
-            if (declaredVariableNames.contains(name) && !redeclared.contains(name)) {
-                renameMap.put(name, name + suffix);
-            }
-        }
-        if (!renameMap.isEmpty()) {
-            varsMerged = renameWholeWordIdentifiers(varsMerged, renameMap);
-            mergedVariableRenames.put(mel, renameMap);
-        }
-        for (String name : ownNames) {
-            declaredVariableNames.add(renameMap.getOrDefault(name, name));
         }
 
         if (withConnection) {
@@ -1022,7 +960,6 @@ public final class AcslGenerator {
         Map<String, String> gluing = state.gluing;
         BxmlTranslateContext ctx = state.ctx;
         Map<String, String> refinementChainVariableLogicTypes = state.refinementChainVariableLogicTypes;
-        Map<Element, Map<String, String>> mergedVariableRenames = state.mergedVariableRenames;
         StringBuilder libScanRemovedBodies = state.libScanRemovedBodies;
         StringBuilder sb = state.sb;
 
@@ -1035,7 +972,7 @@ public final class AcslGenerator {
         StringBuilder mergedInvariantsSb = new StringBuilder();
         appendMergedInvariantPredicatesOnly(
                 mergedInvariantsSb, mergedMachineElements, gluing, ctx.comprehensions(), machineEl,
-                ctx.enumeratedSetRenames(), ctx.enumValueRenames(), mergedVariableRenames, ctx.lambdaRegistry(),
+                ctx.enumeratedSetRenames(), ctx.enumValueRenames(), ctx.lambdaRegistry(),
                 ctx.sigmaRegistry(),
                 ctx.unionInterRegistry(), ctx.crossMachineVariableNames(),
                 ctx.crossMachineVariableLogicTypes(), refinementChainVariableLogicTypes,
@@ -1053,7 +990,7 @@ public final class AcslGenerator {
                             ? ctx
                             : buildMergedElementContext(
                                     m, ctx, gluing, machineEl, refinementChainVariableLogicTypes));
-            connectionFile = BxmlConnectionAcsl.write(outputDir, connectionText);
+            connectionFile = BxmlConnectionAcsl.write(outputDir, state.baseName, connectionText);
             // Escrito direto em disco: os símbolos da lib usados só lá entram na varredura.
             libScanRemovedBodies.append(connectionText).append('\n');
         }
@@ -1372,23 +1309,20 @@ public final class AcslGenerator {
     }
 
     /**
-     * CONCRETE_VARIABLES da abstração ligadas a {@code Raiz__v} uma a uma, quando a ligação geral
-     * ({@code concreteLinkRoot}) não se aplica mas há implementação (código C): elas são sempre
-     * globais C, também quando a implementação declara variáveis próprias (JogoDados: semente) ou há
-     * camada ghost (cv_subst: sq). Antes ficavam "logic integer v;" sem ligação, e o WP não provava
-     * nem "*pp == posicao".
+     * Variáveis da raiz que ela própria declara e que vivem no C (C_OWN, ver {@link
+     * VariableStorageResolver}): cada uma ligada a {@code Raiz__v}. Cobre a implementação sem
+     * variáveis próprias, a raiz sem cadeia que é a sua implementação (cv_rel), as CONCRETE_VARIABLES
+     * da raiz ao lado de variáveis da implementação (JogoDados: semente) ou de camada ghost
+     * (cv_subst: sq), e as da máquina básica cujo {@code .h} declara o global (safetyflasher:
+     * {@code csp_safetyFlasher_register__PORTE}).
      */
-    private static Map<String, String> ownConcreteVariableLinks(
-            Element machineEl, List<Element> mergedMachineElements, String baseName,
-            String concreteLinkRoot, Set<String> collapsedVariableNames) {
-        if (concreteLinkRoot != null || mergedMachineElements == null
-                || mergedMachineElements.stream().noneMatch(m -> "implementation".equals(m.getAttribute("type")))) {
-            return Map.of();
-        }
+    private static Map<String, String> rootDeclaredConcreteVariableLinks(
+            Element machineEl, List<Element> mergedMachineElements, String baseName) {
         Map<String, String> out = new LinkedHashMap<>();
-        for (String v : GhostOperationsCiGenerator.listConcreteVariableNames(machineEl)) {
-            if (collapsedVariableNames == null || !collapsedVariableNames.contains(v)) {
-                out.put(v, baseName);
+        for (VariableStorageResolver.ChainVariable v
+                : VariableStorageResolver.table(machineEl, mergedMachineElements).values()) {
+            if (v.storage() == VariableStorageResolver.Storage.C_OWN && v.declaringLayer() == machineEl) {
+                out.put(v.name(), baseName);
             }
         }
         return out;
@@ -1524,7 +1458,6 @@ public final class AcslGenerator {
             Element rootAbstractMachineEl,
             Map<String, String> enumeratedSetRenames,
             Map<String, String> enumValueRenames,
-            Map<Element, Map<String, String>> variableRenamesByMachine,
             LambdaFunctionRegistry lambdaRegistry,
             SigmaFunctionRegistry sigmaRegistry,
             UnionInterFunctionRegistry unionInterRegistry,
@@ -1551,26 +1484,10 @@ public final class AcslGenerator {
                     .withSeenGlobalLogicNames(seenGlobalLogicNames);
             String inv = BxmlInvariantTranslator.formatInvariantPredicates(mel, ctx);
             if (inv.isBlank()) continue;
-            Map<String, String> renameMap = variableRenamesByMachine.get(mel);
-            if (renameMap != null && !renameMap.isEmpty()) {
-                inv = renameWholeWordIdentifiers(inv, renameMap);
-            }
             sb.append("\n");
             sb.append(inv);
             if (!inv.endsWith("\n")) sb.append("\n");
         }
-    }
-
-    /** Substitui (fronteira de palavra) cada chave de {@code renameMap} pelo respetivo valor em {@code text}. */
-    private static String renameWholeWordIdentifiers(String text, Map<String, String> renameMap) {
-        String result = text;
-        for (Map.Entry<String, String> e : renameMap.entrySet()) {
-            result =
-                    result.replaceAll(
-                            "(?<![A-Za-z0-9_])" + java.util.regex.Pattern.quote(e.getKey()) + "(?![A-Za-z0-9_])",
-                            java.util.regex.Matcher.quoteReplacement(e.getValue()));
-        }
-        return result;
     }
 
     /**

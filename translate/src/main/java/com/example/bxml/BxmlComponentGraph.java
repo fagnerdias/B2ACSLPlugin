@@ -202,6 +202,11 @@ public final class BxmlComponentGraph {
         return out;
     }
 
+    /** Pasta do documento de {@code el} ({@code null} se desconhecida). */
+    public static Path directoryOfElement(Element el) {
+        return el == null ? null : directoryOf(el, null);
+    }
+
     /** {@code bxmlDirectory}, ou a pasta do documento de {@code el}. */
     private static Path directoryOf(Element el, Path bxmlDirectory) {
         if (bxmlDirectory != null) {

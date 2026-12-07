@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.w3c.dom.Element;
@@ -195,40 +196,31 @@ final class CrossMachineBxmlLoader {
                         ConcreteAssignTargetResolver.listImplementationAssignTargets(
                                 machineName, chain, implCtx, bxmlDirectory));
 
-        // Implementação sem Concrete_Variables próprias (usa a variável abstrata diretamente, ex.
-        // "array"/"array_i" — mesmo caso de anyImplementationUsesAbstractVariablesOnly): os alvos
-        // vêm da declaração da ABSTRATA, e a fatia [low..high] (quando a variável é array/função
-        // total) também é resolvida pelo invariante da ABSTRATA — a implementação não tem
-        // <Invariant> ao nível da máquina (o único <Invariant> em array_i.bxml, p.ex., é o de um
-        // loop dentro de <Operations>, não filho direto de <Machine>: firstChildElement não o acha).
-        // SÓ se aplica quando a variável é mesmo array/C-backed: se a máquina precisa de ghost
-        // abstraction (ex.: "contents" de Fifo, \list-valued sem storage C nenhum), "sem
-        // Concrete_Variables" significa GHOST, não "reusa a abstrata como C global" — gerar
-        // "Fifo__contents" aqui produz um alvo de assigns inexistente ("unbound logic variable" no
-        // Frama-C); o alvo correto (bloco abaixo) já é "ghost_contents".
-        if (result.isEmpty()
-                && abstractEl != null
-                && !BxmlMachineVariables.needsGhostAbstraction(abstractEl, chain)) {
+        // Cada variável da abstrata pela tabela de identidade (VariableStorageResolver): C_OWN é o
+        // global M__v (já nos alvos acima quando a implementação ou um refinamento a declara; senão,
+        // a da própria abstrata, como "array" de array_i), GHOST é ghost_<v> ("contents" de Fifo,
+        // \list sem armazenamento C; um ghost_<v>__<campo> por campo de registo). Antes era uma
+        // decisão por máquina (needsGhostAbstraction), que perdia a CONCRETE da abstrata ao lado de
+        // variáveis ghost ou da implementação.
+        if (abstractEl != null) {
+            Map<String, VariableStorageResolver.ChainVariable> table =
+                    VariableStorageResolver.table(abstractEl, chain);
+            List<String> ghost = new ArrayList<>();
             for (String v : BxmlMachineVariables.declaredVariableNames(abstractEl)) {
+                VariableStorageResolver.ChainVariable cv = table.get(v);
+                if (cv == null) continue;
+                if (cv.storage() == VariableStorageResolver.Storage.GHOST) {
+                    ghost.addAll(RecordVariableFields.expand(abstractEl, List.of(v)));
+                    continue;
+                }
                 String base = machineName + "__" + v;
+                if (result.stream().anyMatch(t -> t.equals(base) || t.startsWith(base + "["))) continue;
                 String ranged =
                         ConcreteAssignTargetResolver.implementationAssignTargetWithRange(
-                                base, v, abstractEl, implCtx, bxmlDirectory);
+                                base, v, cv.declaringLayer(), implCtx, bxmlDirectory);
                 result.add(ranged == null ? base : ranged);
             }
-        }
-
-        if (abstractEl != null && BxmlMachineVariables.needsGhostAbstraction(abstractEl, chain)) {
-            // Só as variáveis que ficam ghost: as colapsadas na implementação (mesmo nome, ex.
-            // sum_now de Luhn_1 em Luhn_1_i) são globais C, já nos alvos acima, e não têm
-            // ghost_<v> no ghost_operations.ci.
-            java.util.Set<String> collapsed =
-                    BxmlMachineVariables.collapsedIntoImplementationVariableNames(abstractEl, chain);
-            for (String v : GhostOperationsCiGenerator.listAbstractVariableNames(abstractEl)) {
-                if (collapsed.contains(v)) continue;
-                // registo abstrato: um ghost_<v>__<campo> por campo (RecordVariableFields)
-                for (String g : RecordVariableFields.expand(abstractEl, List.of(v))) result.add("ghost_" + g);
-            }
+            for (String g : ghost) result.add("ghost_" + g);
         }
 
         for (String transitiveImport : BxmlSetsTranslator.listImportedMachineNames(implEl)) {

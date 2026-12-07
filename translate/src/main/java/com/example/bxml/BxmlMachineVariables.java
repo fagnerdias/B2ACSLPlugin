@@ -289,138 +289,17 @@ public final class BxmlMachineVariables {
     }
 
     /**
-     * Verdadeiro quando a máquina abstrata NÃO TEM nenhuma implementação/refinamento fundida (B
-     * clássico: {@code CONCRETE_VARIABLES} declaradas diretamente na própria abstrata, sem
-     * separação em {@code MACHINE}/{@code IMPLEMENTATION} — ex.: {@code cv_rel}, cujo {@code bdp/}
-     * só tem {@code cv_rel.bxml}, sem {@code cv_rel_i.bxml}/{@code cv_rel_r.bxml}) e pelo menos uma
-     * das suas próprias variáveis é array-backed (tipada como {@code v : lo..hi --> T} no seu
-     * próprio {@code <Invariant>}, via {@link #concreteVariableFunctionArrowElement}) — nesse caso a
-     * máquina deve ligar-se A SI PRÓPRIA ({@code logic v = array_to_function_int((int*)(Raiz__v),
-     * tamanho);}) em vez de ficar como variável lógica ghost sem RHS, já que não existe nenhuma
-     * máquina de implementação separada para prover essa ligação (o que dava "unbound logic
-     * variable" no {@code -wp}, mesmo com um {@code .c} escrito à mão fornecendo o array real).
+     * Ghost só quando alguma variável da raiz não vive no C (GHOST na tabela de identidade de
+     * {@link VariableStorageResolver}): uma variável abstrata refinada por colagem com outra camada
+     * ou com uma máquina importada. Se todas são C_OWN (declaradas CONCRETE nalguma camada), o
+     * estado é o do C e não há camada ghost.
      */
-    public static boolean abstractMachineIsSelfContainedArrayBacked(
-            Element abstractMachineEl, List<Element> mergedMachineElements) {
-        if (abstractMachineEl == null) {
-            return false;
-        }
-        if (mergedMachineElements != null && !mergedMachineElements.isEmpty()) {
-            return false;
-        }
-        for (String v : declaredVariableNames(abstractMachineEl)) {
-            if (concreteVariableFunctionArrowElement(abstractMachineEl, v) != null) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Variáveis abstratas cuja implementação declara {@code Concrete_Variables} com o MESMO NOME
-     * (namespaces B são por máquina — reusar o nome é o padrão normal quando a implementação é um
-     * refinamento direto da variável abstrata, ex. {@code limit} tanto em {@code Customer} quanto
-     * em {@code Customer_i}, ou {@code EF11}/{@code KIT_C_911} tanto em {@code logic} quanto em
-     * {@code logic_i}).
-     *
-     * <p>Diferente de {@link #anyImplementationUsesAbstractVariablesOnly} (implementação SEM
-     * {@code Concrete_Variables} próprias — reusa o estado abstrato diretamente) — este caso é o
-     * oposto: a implementação TEM a sua própria variável concreta, mas com o nome idêntico ao da
-     * abstrata (não um nome distinto como {@code price}/{@code price_i}, onde o autor B escolheu
-     * deliberadamente duas identidades ligadas por uma invariante de colagem explícita — nesse caso
-     * mantém-se ghost + camada concreta como duas entidades). Quando o nome é o mesmo, não há
-     * invariante de colagem separada no B fonte (a igualdade é implícita ao partilhar o nome, regra
-     * do B) — só faz sentido UMA variável ACSL: a definição direta a partir da camada da
-     * implementação, sem camada ghost redundante.
-     *
-     * <p>Vale tanto para array/função total ({@code v : lo..hi --> T} no {@code <Invariant>} da
-     * implementação, via {@link #concreteVariableFunctionArrowElement}) quanto para escalar — a
-     * restrição a array-backed de uma versão anterior deixava variáveis ESCALARES de mesmo nome
-     * (ex. {@code EF11}) caírem no caminho antigo: {@code logic integer EF11 reads
-     * dummy_ghost_EF11;} (opaca, nunca escrita por nenhuma função C) + {@code logic integer EF11_i =
-     * logic__EF11;} (a concreta real, nome sufixado) — duas entidades nunca ligadas, cujo efeito é
-     * tornar toda cláusula sobre {@code EF11} improvável (meta vira {@code L_EF11(ghost_EF11_0) =
-     * 1}, sem hipótese) ou vácua (nenhuma função C escreve a variável ghost). A mecânica de colapso
-     * abaixo (remover a declaração ghost/opaca, manter só a definição com o nome B na camada da
-     * implementação, mover o invariante para depois dela) é a mesma para os dois casos — só o RHS da
-     * definição concreta difere (array-backed vs {@code = Raiz__v;}), e isso já é decidido
-     * separadamente por {@link MachineAxiomaticBlockFormatter} para QUALQUER variável concreta,
-     * colapsada ou não.
-     */
-    public static Set<String> collapsedIntoImplementationVariableNames(
-            Element abstractMachineEl, List<Element> mergedMachineElements) {
-        Set<String> out = new LinkedHashSet<>();
-        if (abstractMachineEl == null || mergedMachineElements == null || mergedMachineElements.isEmpty()) {
-            return out;
-        }
-        Set<String> ownNames = declaredVariableNames(abstractMachineEl);
-        if (ownNames.isEmpty()) {
-            return out;
-        }
-        for (Element mel : mergedMachineElements) {
-            if (!isImplementationMachine(mel)) continue;
-            for (String v : declaredVariableNames(mel)) {
-                if (ownNames.contains(v)) {
-                    out.add(v);
-                }
-            }
-        }
-        return out;
-    }
-
-    /**
-     * Verdadeiro quando alguma máquina fundida do tipo {@code implementation} declara exactamente
-     * o mesmo conjunto de variáveis que a abstrata raiz (evita duplicar {@code logic v} no ACSL).
-     */
-    public static boolean implementationMirrorsAbstractVariables(
-            Element abstractMachineEl, List<Element> mergedMachineElements) {
-        if (abstractMachineEl == null || mergedMachineElements == null || mergedMachineElements.isEmpty()) {
-            return false;
-        }
-        Set<String> abstractNames = declaredVariableNames(abstractMachineEl);
-        if (abstractNames.isEmpty()) {
-            return false;
-        }
-        for (Element mel : mergedMachineElements) {
-            if (!isImplementationMachine(mel)) {
-                continue;
-            }
-            if (abstractNames.equals(declaredVariableNames(mel))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Implementação com o mesmo conjunto de variáveis que a abstrata: o estado C é o da especificação
-     * ({@code logic v = Raiz__v;}) e não se usa camada ghost paralela.
-     *
-     * <p>Terceira forma (além das duas que exigem uma implementação SEPARADA em {@code
-     * mergedMachineElements}): a máquina abstrata pode não ter implementação NENHUMA e ligar o seu
-     * próprio array C sozinha ({@link #abstractMachineIsSelfContainedArrayBacked}, ex.: cv_rel).
-     * Sem esta terceira opção, {@code needsGhostAbstraction} concluía (incorretamente) que uma
-     * máquina assim self-contained PRECISAVA de camada ghost — mas nenhuma camada ghost é
-     * gerada para esse caso (nunca foi preciso até cv_rel), então nenhum {@code assigns} concreto
-     * chegava a ser calculado (os resolvers de {@code ConcreteAssignTargetResolver} ficam presos
-     * atrás de {@code !useGhostAbstraction}), e as operações que escrevem o array (ex.
-     * {@code cv_rel__upd}) acabavam com {@code assigns \nothing} — contrato UNSOUND.
-     */
-    public static boolean usesDirectImplementationVariables(
-            Element abstractMachineEl, List<Element> mergedMachineElements) {
-        return implementationMirrorsAbstractVariables(abstractMachineEl, mergedMachineElements)
-                || anyImplementationUsesAbstractVariablesOnly(
-                        abstractMachineEl, mergedMachineElements)
-                || abstractMachineIsSelfContainedArrayBacked(abstractMachineEl, mergedMachineElements);
-    }
-
-    /** Ghost só quando há refinamento/implementação com estado distinto do da abstrata. */
     public static boolean needsGhostAbstraction(
             Element abstractMachineEl, List<Element> mergedMachineElements) {
         if (abstractMachineEl == null || declaredVariableNames(abstractMachineEl).isEmpty()) {
             return false;
         }
-        return !usesDirectImplementationVariables(abstractMachineEl, mergedMachineElements);
+        return !VariableStorageResolver.rootStateIsConcrete(abstractMachineEl, mergedMachineElements);
     }
 
     /** {@code Abstract_Variables} e {@code Concrete_Variables} (filhos diretos de {@code Machine}). */

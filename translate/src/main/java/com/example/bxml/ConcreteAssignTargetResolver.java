@@ -7,7 +7,6 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 import org.w3c.dom.Element;
@@ -77,18 +76,16 @@ public final class ConcreteAssignTargetResolver {
                 || assignedAbstractNames.isEmpty()) {
             return List.of();
         }
-        Map<String, String> g = gluing == null ? Map.of() : gluing;
         Set<String> linked = new LinkedHashSet<>(assignedAbstractNames);
         Element prev = rootMachine;
         LinkedHashSet<String> targets = new LinkedHashSet<>();
         for (Element mel : mergedOrdered) {
             if (BxmlMachineVariables.isRefinementMachine(mel)) {
-                for (String refined : BxmlConnectionAcsl.introducedStateVariableIds(mel)) {
-                    Optional<String> abs =
-                            BxmlConnectionAcsl.linkingAbstractVariableName(prev, mel, refined, g);
-                    if (abs.isPresent() && linked.contains(abs.get())) {
-                        linked.add(refined);
-                    }
+                // as variáveis do refinamento mudam quando muda alguma variável colada a elas
+                // (antes: só a primeira, em ordem alfabética, das citadas no invariante)
+                List<String> glue = BxmlConnectionAcsl.glueVariables(rootMachine, mergedOrdered, mel);
+                if (!Collections.disjoint(glue, linked)) {
+                    linked.addAll(BxmlConnectionAcsl.introducedStateVariableIds(mel));
                 }
                 prev = mel;
             } else if (BxmlMachineVariables.isImplementationMachine(mel)) {
@@ -173,7 +170,7 @@ public final class ConcreteAssignTargetResolver {
         // Duas formas de a máquina abstrata ligar as suas variáveis diretamente ao C, sem camada
         // ghost: uma implementação separada que replica exatamente as variáveis abstratas
         // (anyImplementationUsesAbstractVariablesOnly), OU a máquina abstrata não ter NENHUMA
-        // implementação e ligar o seu próprio array C sozinha (abstractMachineIsSelfContainedArrayBacked,
+        // implementação e ligar o seu próprio array C sozinha (VariableStorageResolver#rootIsItsOwnImplementation,
         // ex.: cv_rel, sem _i.bxml separado). Faltava o segundo caso aqui: sem ele,
         // cv_rel__INITIALISATION (que escreve cv_rel__fmap[0..2]) ficava sem nenhum assigns
         // target, caindo no fallback "assigns \nothing" de InitialisationAcsl — contrato UNSOUND
@@ -183,7 +180,7 @@ public final class ConcreteAssignTargetResolver {
                 || abstractMachineEl == null
                 || !(BxmlMachineVariables.anyImplementationUsesAbstractVariablesOnly(
                                 abstractMachineEl, mergedMachineElements)
-                        || BxmlMachineVariables.abstractMachineIsSelfContainedArrayBacked(
+                        || VariableStorageResolver.rootIsItsOwnImplementation(
                                 abstractMachineEl, mergedMachineElements))) {
             return List.of();
         }
@@ -228,7 +225,7 @@ public final class ConcreteAssignTargetResolver {
             Set<String> assignedVariableNames,
             BxmlTranslateContext ctx) {
         // Ver o mesmo OR em listLinkedConcreteAssignTargetsForInitialisation: sem
-        // abstractMachineIsSelfContainedArrayBacked aqui, uma operação (ex. cv_rel__upd, que
+        // rootIsItsOwnImplementation aqui, uma operação (ex. cv_rel__upd, que
         // escreve cv_rel__fmap[ii]) de uma máquina abstrata sem implementação separada ficava sem
         // assigns target, caindo em "assigns \nothing" — contrato UNSOUND.
         if (abstractMachineName == null
@@ -238,7 +235,7 @@ public final class ConcreteAssignTargetResolver {
                 || assignedVariableNames.isEmpty()
                 || !(BxmlMachineVariables.anyImplementationUsesAbstractVariablesOnly(
                                 abstractMachineEl, mergedMachineElements)
-                        || BxmlMachineVariables.abstractMachineIsSelfContainedArrayBacked(
+                        || VariableStorageResolver.rootIsItsOwnImplementation(
                                 abstractMachineEl, mergedMachineElements))) {
             return List.of();
         }

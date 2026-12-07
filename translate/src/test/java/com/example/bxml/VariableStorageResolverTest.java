@@ -18,9 +18,10 @@ import org.xml.sax.InputSource;
 import com.example.bxml.VariableStorageResolver.Storage;
 
 /**
- * {@link VariableStorageResolver}: o estado de uma variável é do C do componente só quando a
- * cadeia a declara CONCRETE (abstração ou mesmo nome na implementação); colada a uma variável de
- * máquina importada (P27 {@code ab = flag_a}) é ghost, com ou sem {@code -->}.
+ * {@link VariableStorageResolver}: o mesmo nome na cadeia é a mesma variável; o estado é do C do
+ * componente quando alguma camada a declara CONCRETE (abstração, refinamento ou implementação), e
+ * ela é declarada pela primeira camada que a torna concreta; colada a uma variável de máquina
+ * importada (P27 {@code ab = flag_a}) é ghost, com ou sem {@code -->}.
  */
 class VariableStorageResolverTest {
 
@@ -92,5 +93,54 @@ class VariableStorageResolverTest {
         Element i = machine("Contador_i", "implementation", "<Abstraction>Contador_r1</Abstraction>");
         assertEquals(Map.of("valor", Storage.GHOST), VariableStorageResolver.resolve(c, List.of(r, i)));
         assertFalse(VariableStorageResolver.abstractionStateIsTheImplementationState(c, List.of(r, i)));
+    }
+
+    /** P31: {@code contagem} abstrata na raiz e CONCRETE no refinamento: C_OWN, declarada pelo refinamento. */
+    @Test
+    void abstractAtRootConcreteInARefinementIsCOwnDeclaredByTheRefinement() throws Exception {
+        Element s0 = machine("Semaforo", "abstraction", vars("Abstract_Variables", "contagem"));
+        Element r1 = machine("Semaforo_r1", "refinement", "<Abstraction>Semaforo</Abstraction>"
+                + vars("Concrete_Variables", "contagem", "fase"));
+        Element i = machine("Semaforo_i", "implementation", "<Abstraction>Semaforo_r1</Abstraction>"
+                + vars("Concrete_Variables", "modo"));
+        Map<String, VariableStorageResolver.ChainVariable> t = VariableStorageResolver.table(s0, List.of(r1, i));
+        assertEquals(Storage.C_OWN, t.get("contagem").storage());
+        assertTrue(t.get("contagem").declaringLayer() == r1);
+        assertTrue(t.get("modo").declaringLayer() == i);
+        assertEquals(java.util.Set.of("contagem"), VariableStorageResolver.declaredBelowRoot(s0, List.of(r1, i)));
+        assertTrue(VariableStorageResolver.allRootVariablesDeclaredBelowRoot(s0, List.of(r1, i)));
+        // todo o estado da raiz é C: sem camada ghost
+        assertFalse(BxmlMachineVariables.needsGhostAbstraction(s0, List.of(r1, i)));
+        // o refinamento não redeclara contagem; a implementação não redeclara nada
+        assertEquals(java.util.Set.of(), VariableStorageResolver.declaredElsewhere(
+                r1, java.util.Set.of("contagem", "fase"), s0, List.of(r1, i)));
+    }
+
+    /** Abstrata num refinamento e concreta com o mesmo nome na implementação: a mesma variável, da implementação. */
+    @Test
+    void refinementVariableRedeclaredByTheImplementationIsOneVariable() throws Exception {
+        Element a = machine("A", "abstraction", vars("Abstract_Variables", "x"));
+        Element r = machine("A_r", "refinement", "<Abstraction>A</Abstraction>" + vars("Abstract_Variables", "x", "y"));
+        Element i = machine("A_i", "implementation", "<Abstraction>A_r</Abstraction>" + vars("Concrete_Variables", "y"));
+        Map<String, VariableStorageResolver.ChainVariable> t = VariableStorageResolver.table(a, List.of(r, i));
+        assertEquals(2, t.size());
+        assertEquals(Storage.GHOST, t.get("x").storage());
+        assertTrue(t.get("x").declaringLayer() == a);
+        assertEquals(Storage.C_OWN, t.get("y").storage());
+        assertTrue(t.get("y").declaringLayer() == i);
+        assertEquals(java.util.Set.of("x", "y"), VariableStorageResolver.declaredElsewhere(
+                r, java.util.Set.of("x", "y"), a, List.of(r, i)));
+    }
+
+    /** Máquina básica sem cadeia: CONCRETE é C_OWN (o .h gerado declara o global), abstrata é GHOST. */
+    @Test
+    void chainlessMachineConcreteVariablesAreCOwn() throws Exception {
+        Element b = machine("Reg", "abstraction", vars("Abstract_Variables", "hist") + vars("Concrete_Variables", "PORTE"));
+        Map<String, Storage> st = VariableStorageResolver.resolve(b, List.of());
+        assertEquals(Storage.GHOST, st.get("hist"));
+        assertEquals(Storage.C_OWN, st.get("PORTE"));
+        assertTrue(BxmlMachineVariables.needsGhostAbstraction(b, List.of()));
+        // sem documento numa pasta: sem .c que a implemente
+        assertFalse(VariableStorageResolver.rootIsItsOwnImplementation(b, List.of()));
     }
 }

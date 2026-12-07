@@ -144,7 +144,7 @@ public final class BxmlInitialisationTranslator {
     /**
      * Cláusulas {@code ensures} da inicialização para variáveis cujo LHS esteja em
      * {@code keepVariableNames} — tipicamente (a) variáveis SEM camada ghost (ex.: colapsadas na
-     * implementação — ver {@link BxmlMachineVariables#collapsedIntoImplementationVariableNames}) e
+     * implementação — ver {@link VariableStorageResolver#declaredBelowRoot}) e
      * (b) variáveis COM camada ghost mas diretamente atribuídas na inicialização abstrata (ex.:
      * RobustFifo's {@code queue := []}): quando a máquina usa abstração ghost, o contrato real da
      * INITIALISATION descarta {@code translate(...).ensures()} por inteiro (fica só a garantia

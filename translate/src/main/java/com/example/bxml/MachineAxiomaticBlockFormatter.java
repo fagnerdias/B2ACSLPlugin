@@ -3,7 +3,6 @@ package com.example.bxml;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 import org.w3c.dom.Element;
@@ -58,7 +57,7 @@ public final class MachineAxiomaticBlockFormatter {
      * (deferred sets como {@code GOODS}) valorados em máquinas VISTAS (SEES), omitindo por completo
      * (sem {@code reads dummy_ghost_v} NEM declaração bare) as variáveis em {@code
      * excludeVariableNames} — as colapsadas numa única definição na camada da implementação ({@link
-     * BxmlMachineVariables#collapsedIntoImplementationVariableNames}), declaradas pelo bloco da
+     * VariableStorageResolver#declaredBelowRoot}), declaradas pelo bloco da
      * máquina fundida com o nome ORIGINAL — e com {@code perVariableLinkRoot}: variáveis ligadas a
      * {@code Raiz__v} uma a uma quando {@code rootAbstractForConcreteLink} é nulo (CONCRETE_VARIABLES
      * da abstração, que são sempre globais C, mesmo quando a implementação declara variáveis
@@ -320,13 +319,8 @@ public final class MachineAxiomaticBlockFormatter {
             if (call != null) {
                 sb.append(" = ").append(call);
             }
-        } else if (refinementWithParent) {
-            Optional<String> abs =
-                    BxmlConnectionAcsl.linkingAbstractVariableName(
-                            refinementParent, refinementChild, var, gluing);
-            abs.ifPresent(
-                    a -> sb.append(" = return_valid_").append(var).append("(").append(a).append(")"));
         }
+        // refinamento sem ligação para var: logic T var; (sem return_valid não declarada)
         sb.append(";\n");
     }
 

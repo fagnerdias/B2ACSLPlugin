@@ -647,7 +647,7 @@ public final class B2ACSLPipeline {
 
     /**
      * Nomes das variáveis abstratas PRÓPRIAS de {@code machineEl} (excluindo as colapsadas na
-     * implementação — ver {@link BxmlMachineVariables#collapsedIntoImplementationVariableNames}),
+     * implementação — ver {@link VariableStorageResolver#declaredBelowRoot}),
      * exatamente como {@link GhostOperationsCiGenerator#write} as calcula internamente — reutilizado
      * aqui para o pré-passo de deteção de colisão de nomes entre máquinas (ver comentário acima do
      * loop que constrói {@code machineByOwnedVarName}).
@@ -655,7 +655,7 @@ public final class B2ACSLPipeline {
     private static List<String> ownAbstractVariableNames(
             Element machineEl, List<Element> mergedMachineElements) {
         Set<String> collapsed =
-                BxmlMachineVariables.collapsedIntoImplementationVariableNames(
+                com.example.bxml.VariableStorageResolver.declaredBelowRoot(
                         machineEl, mergedMachineElements);
         return GhostOperationsCiGenerator.listAbstractVariableNames(machineEl).stream()
                 .filter(v -> !collapsed.contains(v))

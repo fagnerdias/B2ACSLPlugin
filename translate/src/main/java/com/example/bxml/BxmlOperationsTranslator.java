@@ -137,7 +137,7 @@ public final class BxmlOperationsTranslator {
 
     /**
      * @param useGhostAbstraction {@code false} quando a implementação usa as mesmas variáveis C
-     *        ({@link BxmlMachineVariables#usesDirectImplementationVariables}): contratos com
+     *        ({@link VariableStorageResolver#rootStateIsConcrete}): contratos com
      *        {@code ensures} do corpo e sem {@code assert ghost__…}
      * @param importedOpAssigns mapa de nome-local-de-operação → targets {@code assigns} da máquina
      *        importada; quando não nulo, propaga assigns de {@code Operation_Call} na implementação
@@ -236,7 +236,7 @@ public final class BxmlOperationsTranslator {
 
     /**
      * @param collapsedVariableNames variáveis abstratas com o mesmo nome na implementação
-     *        (array-backed, sem camada ghost — ver {@code BxmlMachineVariables#collapsedIntoImplementationVariableNames});
+     *        (array-backed, sem camada ghost — ver {@code VariableStorageResolver#declaredBelowRoot});
      *        já excluídas de {@code abstractVariableNames} pelo chamador (não devem disparar
      *        {@code ghostSlug}/{@code dummyGhostEnsureVarNames}), mas uma operação que as atribui
      *        (ex.: açúcar de sobrescrita {@code array(ii) := vv}) ainda precisa de um {@code assigns}
@@ -336,7 +336,7 @@ public final class BxmlOperationsTranslator {
             // vê o contrato real (o "at return: assert ghost__…" é interno ao corpo), então sem
             // isto o chamador só sabia do invariante genérico, não do que a operação de facto faz.
             // Usa abstractVariableNames (já filtrado pelo chamador, sem as variáveis colapsadas na
-            // implementação — ver BxmlMachineVariables#collapsedIntoImplementationVariableNames),
+            // implementação — ver VariableStorageResolver#declaredBelowRoot),
             // não a lista COMPLETA de variáveis abstratas: uma variável colapsada não tem
             // dummy_ghost_<v> declarado (não há camada ghost paralela para ela), então referenciá-la
             // aqui geraria "unbound logic variable" no Frama-C.
@@ -826,7 +826,7 @@ public final class BxmlOperationsTranslator {
         // — contrato UNSOUND (mesma classe de bug já corrigida para a INITIALISATION).
         boolean selfContainedArrayBacked =
                 machineEl != null
-                        && BxmlMachineVariables.abstractMachineIsSelfContainedArrayBacked(
+                        && VariableStorageResolver.rootIsItsOwnImplementation(
                                 machineEl, mergedRefinementChain);
         if (rootAbstractMachineName == null
                 || rootAbstractMachineName.isBlank()

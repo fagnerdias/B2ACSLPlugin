@@ -126,13 +126,13 @@ public final class GhostOperationsCiGenerator {
                         .withEnumeratedSetNames(
                                 BxmlSetsTranslator.buildEnumeratedSetNames(abstractMachineEl));
         // Variáveis colapsadas na implementação (mesmo nome abstrata/concreta, array-backed — ver
-        // BxmlMachineVariables#collapsedIntoImplementationVariableNames) não têm ghost_<v>/
+        // VariableStorageResolver#declaredBelowRoot) não têm ghost_<v>/
         // dummy_ghost_<v>: usam só a definição direta array-backed da camada da implementação, sem
         // camada ghost paralela. Excluídas aqui em bloco, upstream de tudo (ghost_<v> C global,
         // dummy_ghost_<v> axiomático, e a deteção de "atribuída" em buildGhostOperations), para não
         // ter de replicar o filtro em cada função abaixo.
         Set<String> collapsedVariableNames =
-                BxmlMachineVariables.collapsedIntoImplementationVariableNames(
+                VariableStorageResolver.declaredBelowRoot(
                         abstractMachineEl, mergedMachineElements);
         List<String> abstractVarNames =
                 listAbstractVariableNames(abstractMachineEl).stream()
