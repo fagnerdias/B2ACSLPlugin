@@ -164,6 +164,19 @@ class BxmlComponentGraphTest {
         assertEquals(java.util.Optional.empty(), g.rootOfCFile(Path.of("x/main.c")));
     }
 
+    /** cv_rel: {@code cv_rel_i.c} sem componente {@code cv_rel_i}: o {@code #include "cv_rel.h"} decide. */
+    @Test
+    void cFileWithoutComponentMapsByItsIncludedHeader() throws Exception {
+        machine("cv_rel", "abstraction", "");
+        java.nio.file.Path c = dir.resolve("cv_rel_i.c");
+        java.nio.file.Files.writeString(c, "#include <stdint.h>\n#include \"cv_rel.h\"\nint x;\n");
+        java.nio.file.Path other = dir.resolve("util.c");
+        java.nio.file.Files.writeString(other, "#include \"util.h\"\n");
+        BxmlComponentGraph g = BxmlComponentGraph.forDirectory(dir);
+        assertEquals(java.util.Optional.of("cv_rel"), g.rootOfCFile(c));
+        assertEquals(java.util.Optional.empty(), g.rootOfCFile(other));
+    }
+
     /** Duas importadas com uma operação {@code reset} cada: a chamada resolve para a primeira, com AVISO. */
     @Test
     void callResolvesLocalFirstThenInstantiatedWithWarningOnAmbiguity() throws Exception {

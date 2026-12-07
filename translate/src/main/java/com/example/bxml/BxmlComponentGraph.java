@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -514,7 +516,30 @@ public final class BxmlComponentGraph {
         String file = cFile.getFileName().toString();
         int dot = file.lastIndexOf('.');
         String stem = dot > 0 ? file.substring(0, dot) : file;
-        return contains(stem) ? Optional.of(rootOf(stem)) : Optional.empty();
+        if (contains(stem)) return Optional.of(rootOf(stem));
+        // .c sem componente de mesmo nome (escrito à mão, ou de uma implementação sem .bxml, como
+        // cv_rel_i.c e measure_bs.c): o #include "<M>.h" do próprio ficheiro diz que máquina implementa
+        for (String header : includedHeaders(cFile)) {
+            if (contains(header)) return Optional.of(rootOf(header));
+        }
+        return Optional.empty();
+    }
+
+    private static final Pattern INCLUDE = Pattern.compile("^\\s*#\\s*include\\s+\"([^\"/]+)\\.h\"");
+
+    /** Nomes (sem {@code .h}) dos cabeçalhos locais incluídos por {@code cFile}, na ordem. */
+    private static List<String> includedHeaders(Path cFile) {
+        List<String> out = new ArrayList<>();
+        if (!Files.isRegularFile(cFile)) return out;
+        try {
+            for (String line : Files.readAllLines(cFile, java.nio.charset.StandardCharsets.ISO_8859_1)) {
+                Matcher m = INCLUDE.matcher(line);
+                if (m.find()) out.add(m.group(1));
+            }
+        } catch (java.io.IOException e) {
+            return out;
+        }
+        return out;
     }
 
     /** Mapa ficheiro C → raiz abstrata, para os ficheiros de {@code cFiles} que são componentes. */
