@@ -145,9 +145,9 @@ final class GhostParamTypeResolver {
      */
     private static String cEnumTypeName(Element machine, String setName) {
         if (machine == null || setName == null || setName.isBlank()) return null;
-        if (BxmlSetsTranslator.buildEnumeratedSetNames(machine).contains(setName)) {
-            String machineName = machine.getAttribute("name");
-            return machineName == null || machineName.isBlank() ? null : machineName.trim() + "__" + setName;
+        for (BxmlSetsTranslator.EnumeratedSetInfo info : BxmlSetsTranslator.listEnumeratedSets(machine)) {
+            // dono = a raiz da cadeia (também para um conjunto declarado num refinamento)
+            if (setName.equals(info.setName())) return info.machineName() + "__" + setName;
         }
         java.nio.file.Path dir = null;
         String uri = machine.getOwnerDocument() == null ? null : machine.getOwnerDocument().getDocumentURI();

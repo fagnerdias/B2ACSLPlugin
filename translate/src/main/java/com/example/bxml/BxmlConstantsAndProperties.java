@@ -312,24 +312,13 @@ public final class BxmlConstantsAndProperties {
         String machineName = machineEl.getAttribute("name");
         if (machineName == null || machineName.isBlank()) return "";
 
-        // Sets valuated in Values belong to the abstract machine; their ACSL logic name
-        // is abstractMachineName_SETNAME (e.g. DateFields_HOUR).
-        String abstractMachineName = null;
-        Element abstractionEl = BxmlDomUtils.firstChildElement(machineEl, "Abstraction");
-        if (abstractionEl != null) {
-            String t = abstractionEl.getTextContent();
-            if (t != null && !t.isBlank()) abstractMachineName = t.trim();
-        }
-        // O prefixo é a máquina que DECLARA os conjuntos, não o pai imediato: com um refinamento
-        // intermediário (P05_ConjuntoDiferido: VAGA em ConjuntoDiferido, valorado em
-        // ConjuntoDiferido_i, que refina ConjuntoDiferido_r1) o <Abstraction> da implementação
-        // dava ConjuntoDiferido_r1_VAGA, nunca declarado.
-        if (deferredSetsSourceMachineEl != null && deferredSetsSourceMachineEl != machineEl) {
-            String declarer = deferredSetsSourceMachineEl.getAttribute("name");
-            if (declarer != null && !declarer.isBlank()) abstractMachineName = declarer.trim();
-        }
-
-        Set<String> deferredSetNames = deferredSetNames(deferredSetsSourceMachineEl);
+        // Conjunto diferido valorado em VALUES: o dono é a raiz da cadeia (ES, ver
+        // BxmlSetsTranslator#ownedSets), também quando o conjunto foi declarado num refinamento
+        // ou na própria implementação (P31 COR, em Semaforo_r1, valorado em Semaforo_i). Antes o
+        // prefixo vinha de quem o declarava entre abstração e implementação, e um conjunto do
+        // refinamento saía sem prefixo nenhum.
+        Set<String> deferredSetNames = BxmlSetsTranslator.buildDeferredSetRenames(machineEl).keySet();
+        String abstractMachineName = BxmlSetsTranslator.setOwnerName(machineEl);
 
         List<String> axioms = new ArrayList<>();
         NodeList ch = block.getChildNodes();
@@ -460,34 +449,6 @@ public final class BxmlConstantsAndProperties {
     private static String qualifySetIdent(String ident, String abstractMachineName) {
         if (abstractMachineName == null || abstractMachineName.isBlank()) return ident;
         return abstractMachineName + "_" + ident;
-    }
-
-    /** Nomes de conjuntos deferred declarados em {@code <Sets>} (própria ou enumerada). */
-    private static Set<String> deferredSetNames(Element machineEl) {
-        LinkedHashSet<String> out = new LinkedHashSet<>();
-        if (machineEl == null) return out;
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return out;
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            NodeList setChildren = setEl.getChildNodes();
-            for (int j = 0; j < setChildren.getLength(); j++) {
-                Node sn = setChildren.item(j);
-                if (sn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element idEl = (Element) sn;
-                if (!"Id".equals(idEl.getLocalName())) continue;
-                String name = idEl.getAttribute("value");
-                if (name != null && !name.isBlank()) {
-                    out.add(name.trim());
-                }
-                break;
-            }
-        }
-        return out;
     }
 
     private static Element[] intervalBounds(Element binaryExp) {

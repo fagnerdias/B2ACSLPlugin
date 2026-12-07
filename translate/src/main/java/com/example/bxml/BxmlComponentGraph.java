@@ -361,6 +361,38 @@ public final class BxmlComponentGraph {
         return forDirectory(project == null ? null : project.resolve("bdp"));
     }
 
+    /**
+     * A raiz abstrata de {@code el} e a cadeia escolhida dela ({@link #chainOf}): {@code [raiz,
+     * refinamentos…, folha]}. É o escopo dos {@code SETS}: um conjunto declarado num refinamento ou na
+     * implementação pertence à raiz (o C do Atelier B o nomeia {@code <Raiz>__<S>}). Só {@code [el]}
+     * quando o documento não vem de uma pasta conhecida; sem a raiz ou com a escolha da folha
+     * indecidível, {@code [raiz]}.
+     */
+    public static List<Element> rootAndChainOf(Element el) {
+        if (el == null) return List.of();
+        Path dir = directoryOf(el, null);
+        if (dir == null) return List.of(el);
+        BxmlComponentGraph graph = forDirectory(dir);
+        String name = el.getAttribute("name").trim();
+        if (!graph.contains(name)) return List.of(el);
+        String root = graph.rootOf(name);
+        Element rootEl = graph.machine(root);
+        if (rootEl == null) return List.of(el);
+        List<Element> out = new ArrayList<>();
+        out.add(rootEl);
+        out.addAll(graph.chainOfQuietlyElements(root));
+        return out;
+    }
+
+    private List<Element> chainOfQuietlyElements(String root) {
+        List<Element> out = new ArrayList<>();
+        for (String n : chainOfQuietly(root)) {
+            Element e = machine(n);
+            if (e != null) out.add(e);
+        }
+        return out;
+    }
+
     // ---------------------------------------------------------------- cadeia
 
     /**

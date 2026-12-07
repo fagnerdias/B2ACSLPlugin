@@ -87,24 +87,62 @@ public final class BxmlSetsTranslator {
         return machineName.trim() + "_" + setName;
     }
 
+    /** Um {@code <Set>} e a raiz abstrata dona dele. */
+    record OwnedSet(String owner, Element setEl) {}
+
     /**
-     * Lista conjuntos com {@code <Enumerated_Values>} na ordem do BXML.
+     * Os {@code <Set>} da cadeia de {@code machineEl} (raiz, refinamentos e implementação, ver {@link
+     * BxmlComponentGraph#rootAndChainOf}), todos com a raiz como dona: o C do Atelier B nomeia um
+     * conjunto declarado num refinamento ou na implementação com o prefixo da raiz ({@code
+     * Semaforo__FASE}, {@code Semaforo__INICIO}). Antes só os {@code SETS} do próprio elemento
+     * eram lidos: os de refinamento e implementação ficavam sem declaração.
+     */
+    static List<OwnedSet> ownedSets(Element machineEl) {
+        List<OwnedSet> out = new ArrayList<>();
+        if (machineEl == null) return out;
+        List<Element> chain = BxmlComponentGraph.rootAndChainOf(machineEl);
+        String owner = chain.isEmpty() ? "" : chain.get(0).getAttribute("name").trim();
+        if (owner.isEmpty()) return out;
+        for (Element component : chain) {
+            Element setsEl = BxmlDomUtils.firstChildElement(component, "Sets");
+            if (setsEl == null) continue;
+            for (Node n = setsEl.getFirstChild(); n != null; n = n.getNextSibling()) {
+                if (n instanceof Element setEl && "Set".equals(setEl.getLocalName())) {
+                    out.add(new OwnedSet(owner, setEl));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** O nome do conjunto (primeiro {@code <Id>} filho de {@code <Set>}), ou {@code null}. */
+    private static String setNameOf(Element setEl) {
+        for (Node sn = setEl.getFirstChild(); sn != null; sn = sn.getNextSibling()) {
+            if (sn instanceof Element idEl && "Id".equals(idEl.getLocalName())) {
+                String name = idEl.getAttribute("value");
+                if (name != null && !name.isBlank()) return name.trim();
+            }
+        }
+        return null;
+    }
+
+    /** A raiz dona dos conjuntos de {@code machineEl} (ou o próprio nome). */
+    static String setOwnerName(Element machineEl) {
+        List<OwnedSet> sets = ownedSets(machineEl);
+        if (!sets.isEmpty()) return sets.get(0).owner();
+        List<Element> chain = BxmlComponentGraph.rootAndChainOf(machineEl);
+        return chain.isEmpty() ? machineEl.getAttribute("name").trim() : chain.get(0).getAttribute("name").trim();
+    }
+
+    /**
+     * Lista conjuntos com {@code <Enumerated_Values>} da cadeia ({@link #ownedSets}), na ordem do
+     * BXML.
      */
     public static List<EnumeratedSetInfo> listEnumeratedSets(Element machineEl) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return List.of();
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) {
-            return List.of();
-        }
-        machineName = machineName.trim();
         List<EnumeratedSetInfo> out = new ArrayList<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
+        for (OwnedSet os : ownedSets(machineEl)) {
+            String machineName = os.owner();
+            Element setEl = os.setEl();
             Element enumEl = BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values");
             if (enumEl == null) continue;
             String setName = null;
@@ -141,28 +179,11 @@ public final class BxmlSetsTranslator {
     }
 
     public static Set<String> buildEnumeratedSetNames(Element machineEl) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return Set.of();
         Set<String> names = new LinkedHashSet<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            if (BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values") == null) continue;
-            NodeList setChildren = setEl.getChildNodes();
-            for (int j = 0; j < setChildren.getLength(); j++) {
-                Node sn = setChildren.item(j);
-                if (sn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element idEl = (Element) sn;
-                if (!"Id".equals(idEl.getLocalName())) continue;
-                String name = idEl.getAttribute("value");
-                if (name != null && !name.isBlank()) {
-                    names.add(name.trim());
-                    break;
-                }
-            }
+        for (OwnedSet os : ownedSets(machineEl)) {
+            if (BxmlDomUtils.firstChildElement(os.setEl(), "Enumerated_Values") == null) continue;
+            String name = setNameOf(os.setEl());
+            if (name != null) names.add(name);
         }
         return names;
     }
@@ -177,27 +198,10 @@ public final class BxmlSetsTranslator {
      * diretamente em ACSL ({@code Biblioteca_COPY}), nunca um valor que precise de ser passado.
      */
     public static Set<String> declaredSetNames(Element machineEl) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return Set.of();
         Set<String> names = new LinkedHashSet<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            NodeList setChildren = setEl.getChildNodes();
-            for (int j = 0; j < setChildren.getLength(); j++) {
-                Node sn = setChildren.item(j);
-                if (sn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element idEl = (Element) sn;
-                if (!"Id".equals(idEl.getLocalName())) continue;
-                String name = idEl.getAttribute("value");
-                if (name != null && !name.isBlank()) {
-                    names.add(name.trim());
-                    break;
-                }
-            }
+        for (OwnedSet os : ownedSets(machineEl)) {
+            String name = setNameOf(os.setEl());
+            if (name != null) names.add(name);
         }
         return names;
     }
@@ -433,14 +437,9 @@ public final class BxmlSetsTranslator {
      * {@code ctx__ALARM_STATUS}).
      */
     public static Map<String, String> buildEnumeratedSetRenames(Element machineEl) {
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) {
-            return Map.of();
-        }
-        machineName = machineName.trim();
         LinkedHashMap<String, String> renames = new LinkedHashMap<>();
         for (EnumeratedSetInfo info : listEnumeratedSets(machineEl)) {
-            renames.put(info.setName(), enumeratedSetAcslName(machineName, info.setName()));
+            renames.put(info.setName(), enumeratedSetAcslName(info.machineName(), info.setName()));
         }
         return renames;
     }
@@ -451,31 +450,11 @@ public final class BxmlSetsTranslator {
      * máquina em {@code axiomatic NomeMaquina_sets} e devem ser referenciados pelo nome completo.
      */
     public static Map<String, String> buildDeferredSetRenames(Element machineEl) {
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) return Map.of();
-        machineName = machineName.trim();
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return Map.of();
         LinkedHashMap<String, String> renames = new LinkedHashMap<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            if (BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values") != null) continue;
-            NodeList setChildren = setEl.getChildNodes();
-            for (int j = 0; j < setChildren.getLength(); j++) {
-                Node sn = setChildren.item(j);
-                if (sn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element idEl = (Element) sn;
-                if (!"Id".equals(idEl.getLocalName())) continue;
-                String name = idEl.getAttribute("value");
-                if (name != null && !name.isBlank()) {
-                    renames.put(name.trim(), enumeratedSetAcslName(machineName, name.trim()));
-                    break;
-                }
-            }
+        for (OwnedSet os : ownedSets(machineEl)) {
+            if (BxmlDomUtils.firstChildElement(os.setEl(), "Enumerated_Values") != null) continue;
+            String name = setNameOf(os.setEl());
+            if (name != null) renames.put(name, enumeratedSetAcslName(os.owner(), name));
         }
         return renames;
     }
@@ -937,31 +916,10 @@ public final class BxmlSetsTranslator {
     }
 
     public static Map<String, String> buildEnumRenames(Element machineEl) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return Map.of();
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) return Map.of();
-
         LinkedHashMap<String, String> renames = new LinkedHashMap<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            Element enumEl = BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values");
-            if (enumEl == null) continue;
-            NodeList enumChildren = enumEl.getChildNodes();
-            for (int j = 0; j < enumChildren.getLength(); j++) {
-                Node en = enumChildren.item(j);
-                if (en.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element ev = (Element) en;
-                if (!"Id".equals(ev.getLocalName())) continue;
-                String val = ev.getAttribute("value");
-                if (val != null && !val.isBlank()) {
-                    String bName = val.trim();
-                    renames.put(bName, machineName + "__" + bName);
-                }
+        for (EnumeratedSetInfo info : listEnumeratedSets(machineEl)) {
+            for (String v : info.valueNames()) {
+                renames.put(v, info.machineName() + "__" + v);
             }
         }
         return renames;
@@ -1000,22 +958,14 @@ public final class BxmlSetsTranslator {
     }
 
     public static String formatSetsBlock(Element machineEl, List<Element> depMachineEls) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return "";
-
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) return "";
+        List<OwnedSet> sets = ownedSets(machineEl);
+        if (sets.isEmpty()) return "";
+        String machineName = sets.get(0).owner();
 
         List<String> logics = new ArrayList<>();
         List<String> axioms = new ArrayList<>();
-
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            appendOneSetTranslation(setEl, machineName, depMachineEls, logics, axioms);
+        for (OwnedSet os : sets) {
+            appendOneSetTranslation(os.setEl(), machineName, depMachineEls, logics, axioms);
         }
         if (logics.isEmpty()) return "";
 
