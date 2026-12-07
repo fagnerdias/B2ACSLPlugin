@@ -60,15 +60,18 @@ public final class FramaCRunner {
     private static final Pattern ACSL_OPERATION_CONTRACT_FUNCTION =
             Pattern.compile("(?m)^\\s*function\\s+([A-Za-z_]\\w*)\\s*:");
 
-    private static String abstractMachineNameFromCFile(Path cFile) {
+    /**
+     * A raiz abstrata do componente que gerou {@code cFile}, pelo grafo de componentes da pasta
+     * {@code bdp} do projeto ({@link BxmlComponentGraph#forCDir}): o Atelier B nomeia o {@code .c}
+     * pela implementação ({@code ContextI.c}, {@code Foo_i.c}) e o {@code .acsl} sai com o nome da
+     * raiz. Sem componente com esse nome, o próprio nome do ficheiro.
+     */
+    private static String abstractMachineNameFromCFile(Path cFile, Path cDir) {
         String base = cFile.getFileName().toString();
         if (base.endsWith(".c")) {
             base = base.substring(0, base.length() - 2);
         }
-        if (base.endsWith("_i") || base.endsWith("_r")) {
-            return base.substring(0, base.length() - 2);
-        }
-        return base;
+        return com.example.bxml.BxmlComponentGraph.forCDir(cDir).rootOfCFile(cFile).orElse(base);
     }
 
     /**
@@ -76,7 +79,8 @@ public final class FramaCRunner {
      * {@code acslImportFiles}, em vez da ordem alfabética de {@link #findCFiles}. Máquinas sem
      * posição conhecida em {@code acslImportFiles} mantêm a ordem relativa original (sort estável).
      */
-    private static List<Path> orderCFilesByAcslImportOrder(List<Path> cFiles, List<Path> acslImportFiles) {
+    private static List<Path> orderCFilesByAcslImportOrder(
+            List<Path> cFiles, List<Path> acslImportFiles, Path cDir) {
         Map<String, Integer> rank = new HashMap<>();
         for (int i = 0; i < acslImportFiles.size(); i++) {
             String fileName = acslImportFiles.get(i).getFileName().toString();
@@ -87,7 +91,7 @@ public final class FramaCRunner {
         List<Path> ordered = new ArrayList<>(cFiles);
         ordered.sort(
                 Comparator.comparingInt(
-                        (Path p) -> rank.getOrDefault(abstractMachineNameFromCFile(p), Integer.MAX_VALUE)));
+                        (Path p) -> rank.getOrDefault(abstractMachineNameFromCFile(p, cDir), Integer.MAX_VALUE)));
         return ordered;
     }
 
@@ -273,7 +277,7 @@ public final class FramaCRunner {
             List<Path> topLevelAcslFiles,
             List<Path> allAcslFiles)
             throws IOException {
-        String machine = abstractMachineNameFromCFile(cFile);
+        String machine = abstractMachineNameFromCFile(cFile, acslDir);
         Path own = acslDir.resolve(machine + ".acsl");
         if (Files.isRegularFile(own)) {
             if (isDependencyOnlyMachine(machine, seesGraph, importsGraph)) {
@@ -555,7 +559,7 @@ public final class FramaCRunner {
         // máquina que a usa (ex.: entry_point), e nenhum reordenamento de comentários ACSL
         // (MemoryDependentBlockReorderer.moveMemoryDependentVariableBlocksAfterTheirGlobals) resolve isso — a própria função C
         // já está na ordem errada.
-        for (Path cFile : orderCFilesByAcslImportOrder(cFiles, acslImportFiles)) {
+        for (Path cFile : orderCFilesByAcslImportOrder(cFiles, acslImportFiles, cDir)) {
             importCmd.add(cFile.toString());
         }
         importCmd.add("-print");

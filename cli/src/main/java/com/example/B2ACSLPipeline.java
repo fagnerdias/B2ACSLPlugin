@@ -285,64 +285,25 @@ public final class B2ACSLPipeline {
         // Composição (IMPORTS/EXTENDS/INCLUDES/SEES/USES e <Abstraction>) lida uma só vez
         BxmlComponentGraph componentGraph = BxmlComponentGraph.fromBxmlDirectory(bdp);
         BxmlSeesGraph seesGraph = componentGraph.seesGraph();
-        // Mapa máquina -> nome em <Abstraction> (refinamento / implementação)
-        Map<String, String> abstractionParentByMachine = componentGraph.abstractionParents();
         BxmlImportsGraph importsGraph = componentGraph.importsGraph();
         logSeesRelations(seesGraph);
         logImportsRelations(importsGraph);
-        // Ficheiros BXML de refinamento/implementação a fundir na máquina abstrata raiz
+        // Pasta do C gerado (<bdp>/../lang/c) e, por raiz abstrata, a cadeia a fundir nela: os
+        // refinamentos de cima para baixo e por último a folha escolhida pelo grafo (a única, ou a
+        // única com <folha>.c em cDir — mesma regra do B2ACSLRules). Um projeto com duas
+        // implementações da mesma máquina (Seats_i, Seats_i_2) funde só a que tem C; sem C para
+        // decidir, a geração para com erro visível em vez de fundir as duas.
+        Path cDir = BxmlComponentGraph.defaultCDir(bdp);
         Map<String, List<Path>> mergePathsByRootAbstract = new HashMap<>();
-        for (Path f : bxmlFiles) {
+        for (String root : componentGraph.roots()) {
             try {
-                Element root = AcslGenerator.parseMachineElement(f);
-                if (AcslGenerator.getAbstractionReferenceName(root).isEmpty()) continue;
-                String source = root.getAttribute("name");
-                if (source == null || source.isBlank()) continue;
-                String rootAbstract = componentGraph.rootOf(source);
-                mergePathsByRootAbstract.computeIfAbsent(rootAbstract, k -> new ArrayList<>()).add(f);
-            } catch (Exception e) {
-                System.err.println("[B2ACSL] Falha ao indexar merge de " + f + ": " + e.getMessage());
+                List<Path> chain = componentGraph.chainPaths(root, cDir);
+                if (!chain.isEmpty()) mergePathsByRootAbstract.put(root, chain);
+            } catch (IllegalStateException e) {
+                System.err.println("[B2ACSL] " + e.getMessage());
+                return GenerationResult.failed(3, bdp);
             }
         }
-        for (List<Path> paths : mergePathsByRootAbstract.values()) {
-            paths.sort(
-                    Comparator.comparingInt(
-                            path -> {
-                                try {
-                                    String n =
-                                            AcslGenerator.parseMachineElement(path)
-                                                    .getAttribute("name");
-                                    return refinementDepthToRoot(n, abstractionParentByMachine);
-                                } catch (Exception e) {
-                                    return 0;
-                                }
-                            }));
-        }
-
-        // Pre-step: Computar cDir e gerar ghost_operations.ci antes dos .acsl para que os
-        // símbolos ghost (ex. set_difference via dummy_set_difference) sejam detectados no
-        // scan de includes da lib.
-        String bdpStr = bdpPathToString(bdp);
-        int bdpIdx = bdpStr.lastIndexOf("bdp");
-        Path langPath = bdpIdx >= 0
-                ? Path.of(bdpStr.substring(0, bdpIdx) + "lang" + bdpStr.substring(bdpIdx + 3))
-                : bdp.getParent().resolve("lang");
-        Path cDir = langPath.resolve("c");
-        // Staging dos ficheiros da lib sob cDir (elimina cópias redundantes em target/) — cDir
-        // flui como o parâmetro Path outputDir já passado a AcslGenerator.generateAcsl (abaixo),
-        // que por sua vez o repassa a AcslLibIncludes.copyReferencedLibraryFiles(...) como
-        // targetAcslDir; já não é preciso um System.setProperty (era o único escritor de
-        // "b2acsl.targetAcslDir" em todo o projeto — ver AcslLibIncludes#resolveTargetAcslStagingRoot).
-        // Um projeto pode ter MAIS DE UMA IMPLEMENTATION alternativa da mesma máquina abstrata
-        // (ex.: Seats_i e Seats_i_2, ambas "REFINES Seats" — duas estratégias de refinamento
-        // diferentes guardadas lado a lado). mergePathsByRootAbstract (acima) inclui TODAS sem
-        // filtrar, o que faz o .acsl gerado declarar variáveis/invariantes das DUAS (ex.
-        // Seats_i_variables E Seats_i_2_variables) mesmo quando só uma delas tem código C
-        // efetivamente gerado em cDir — a outra referencia globais C inexistentes ("unbound logic
-        // variable Seats__available_i"). Filtra para a(s) implementação(ões) cujo .c já existe em
-        // cDir, quando isso reduz a lista sem a esvaziar (nunca filtra o caso normal de uma só
-        // implementação, nem o modo mock sem nenhum .c ainda gerado).
-        filterMergePathsToAvailableImplementations(mergePathsByRootAbstract, cDir);
         // Pré-passo: regista qual máquina primeiro reivindica cada nome de variável abstrata,
         // entre as máquinas que precisam de abstração ghost — detecta colisões de nome entre
         // máquinas B SEM relação SEES/IMPORTS entre si que coincidentemente usam o mesmo nome de
@@ -636,23 +597,6 @@ public final class B2ACSLPipeline {
         }
     }
 
-    /** Número de saltos até à raiz (refinamento = 1, implementação sobre refinamento = 2, …). */
-    private static int refinementDepthToRoot(String machineName, Map<String, String> parentOf) {
-        int d = 0;
-        String current = machineName;
-        for (int i = 0; i < 256; i++) {
-            String p = parentOf.get(current);
-            if (p == null || p.isBlank()) return d;
-            d++;
-            current = p;
-        }
-        return d;
-    }
-
-    private static String bdpPathToString(Path p) {
-        return p.toString().replace('\\', '/');
-    }
-
     private static List<Path> findBxmlFiles(Path root) throws IOException {
         try (var stream = Files.walk(root)) {
             return stream
@@ -692,63 +636,6 @@ public final class B2ACSLPipeline {
 
     private static List<Path> findCFiles(Path root) throws IOException {
         return CSourceFiles.list(root, ".c");
-    }
-
-    /**
-     * Filtra {@code mergePathsByRootAbstract} (mutado in-place) para remover IMPLEMENTATIONs
-     * alternativas (mesma máquina abstrata, {@code type='implementation'} em ambas) sem {@code .c}
-     * gerado em {@code cDir} — ver comentário no ponto de chamada. Só age quando há 2+
-     * implementações concorrentes para a mesma raiz E pelo menos uma delas tem {@code .c}; nunca
-     * esvazia a lista por completo (se nenhuma bater, mantém tudo como estava).
-     */
-    private static void filterMergePathsToAvailableImplementations(
-            Map<String, List<Path>> mergePathsByRootAbstract, Path cDir) {
-        for (Map.Entry<String, List<Path>> entry : mergePathsByRootAbstract.entrySet()) {
-            List<Path> paths = entry.getValue();
-            List<Path> implementationPaths = new ArrayList<>();
-            for (Path p : paths) {
-                try {
-                    Element el = AcslGenerator.parseMachineElement(p);
-                    if ("implementation".equalsIgnoreCase(el.getAttribute("type"))) {
-                        implementationPaths.add(p);
-                    }
-                } catch (Exception ignored) {
-                    // ficheiro inválido; ignorado aqui, já reportado noutro ponto do pipeline
-                }
-            }
-            if (implementationPaths.size() < 2) {
-                continue;
-            }
-            List<Path> withGeneratedC = new ArrayList<>();
-            for (Path p : implementationPaths) {
-                try {
-                    String machineName = AcslGenerator.parseMachineElement(p).getAttribute("name");
-                    if (machineName != null && !machineName.isBlank() && hasGeneratedCFile(cDir, machineName.trim())) {
-                        withGeneratedC.add(p);
-                    }
-                } catch (Exception ignored) {
-                }
-            }
-            if (!withGeneratedC.isEmpty() && withGeneratedC.size() < implementationPaths.size()) {
-                List<Path> filtered = new ArrayList<>(paths);
-                filtered.removeIf(p -> implementationPaths.contains(p) && !withGeneratedC.contains(p));
-                entry.setValue(filtered);
-            }
-        }
-    }
-
-    private static boolean hasGeneratedCFile(Path cDir, String machineName) {
-        if (!Files.isDirectory(cDir)) {
-            return false;
-        }
-        String target = machineName + ".c";
-        try (var stream = Files.walk(cDir)) {
-            return stream
-                    .filter(Files::isRegularFile)
-                    .anyMatch(p -> p.getFileName().toString().equalsIgnoreCase(target));
-        } catch (IOException e) {
-            return false;
-        }
     }
 
     private static int runMockFramaC(List<Path> acslFiles, List<Path> cFiles, Path cDir) {

@@ -576,11 +576,7 @@ public final class AcslGenerator {
         }
         // pp <-- op(a) no corpo abstrato: a saída definida pela operação chamada (só no contrato
         // real; o ghost é traduzido fora deste intervalo — ver OperationCallOutputSpecs)
-        List<String> calleeMachineNames = new ArrayList<>(transitiveSeenMachineNames);
-        for (String m : transitiveImportedMachineNames) {
-            if (!calleeMachineNames.contains(m)) calleeMachineNames.add(m);
-        }
-        com.example.bxml.OperationCallOutputSpecs.bind(bxmlDirectory, calleeMachineNames);
+        com.example.bxml.OperationCallOutputSpecs.bind(bxmlDirectory, machineEl.getAttribute("name"));
         List<OperationAcsl> operations;
         try {
         operations =
@@ -1663,21 +1659,19 @@ public final class AcslGenerator {
 
 
     /**
-     * Varre todos os arquivos {@code *_i.bxml} no diretório e coleta valuations de constantes inteiras
-     * literais (ex. {@code NN = 10}), para uso em anotações que exigem expressão constante (loop unfold).
+     * Valorações de constantes inteiras literais (ex. {@code NN = 10}) de todas as implementações
+     * do projeto (componentes {@code type='implementation'} do grafo, não ficheiros {@code *_i}),
+     * para anotações que exigem expressão constante (loop unfold).
      */
     private static Map<String, Long> collectAllIntegerValuations(Path bxmlDirectory) {
         Map<String, Long> result = new LinkedHashMap<>();
-        if (bxmlDirectory == null || !Files.isDirectory(bxmlDirectory)) return result;
-        try (var stream = Files.list(bxmlDirectory)) {
-            for (Path p : stream.filter(f -> f.getFileName().toString().endsWith("_i.bxml"))
-                    .sorted().toList()) {
-                try {
-                    Element el = parseMachineElement(p);
-                    result.putAll(BxmlConstantsAndProperties.extractLiteralIntegerValuations(el));
-                } catch (Exception ignored) {}
-            }
-        } catch (Exception ignored) {}
+        if (bxmlDirectory == null) return result;
+        com.example.bxml.BxmlComponentGraph graph = com.example.bxml.BxmlComponentGraph.forDirectory(bxmlDirectory);
+        for (String name : graph.componentNames()) {
+            if (!"implementation".equalsIgnoreCase(graph.typeOf(name))) continue;
+            Element el = graph.machine(name);
+            if (el != null) result.putAll(BxmlConstantsAndProperties.extractLiteralIntegerValuations(el));
+        }
         return result;
     }
 }

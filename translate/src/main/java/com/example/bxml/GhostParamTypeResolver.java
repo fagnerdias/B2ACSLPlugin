@@ -390,12 +390,6 @@ final class GhostParamTypeResolver {
         return name.replace('-', '_');
     }
 
-    static String sanitizeGhostFunctionName(String opName) {
-        if (opName == null || opName.isBlank()) return "operation";
-        if ("INITIALISATION".equalsIgnoreCase(opName)) return "initialisation";
-        return opName.replace('-', '_').toLowerCase();
-    }
-
     /** Tipo C para {@code //@ ghost T ghost_<v>;} alinhado ao {@code logic} da máquina. */
     static String ghostCTypeFromLogicType(String logicType) {
         if (logicType == null || logicType.isBlank()) {

@@ -374,8 +374,8 @@ public final class BxmlSetsTranslator {
         }
         for (String dep : dependencyMachineNamesForTranslation(
                 machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-            Path p = bxmlDirectory.resolve(dep + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -415,8 +415,8 @@ public final class BxmlSetsTranslator {
         }
         for (String dep : dependencyMachineNamesForTranslation(
                 machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-            Path p = bxmlDirectory.resolve(dep + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -504,8 +504,8 @@ public final class BxmlSetsTranslator {
         if (bxmlDirectory != null && Files.isDirectory(bxmlDirectory)) {
             for (String dep : dependencyMachineNamesForTranslation(
                     machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-                Path p = bxmlDirectory.resolve(dep + ".bxml");
-                if (!Files.isRegularFile(p)) {
+                Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
+                if (p == null || !Files.isRegularFile(p)) {
                     continue;
                 }
                 try {
@@ -660,8 +660,8 @@ public final class BxmlSetsTranslator {
                 sb.append("include \"").append(name).append(".acsl\";\n");
                 continue;
             }
-            Path bxml = bxmlDirectory.resolve(name + ".bxml");
-            if (!Files.isRegularFile(bxml)) {
+            Path bxml = BxmlComponentGraph.machineFile(bxmlDirectory, name);
+            if (bxml == null || !Files.isRegularFile(bxml)) {
                 continue;
             }
             try {
@@ -707,8 +707,8 @@ public final class BxmlSetsTranslator {
                 machineEl, mergedMachineElements, seesGraph, importsGraph);
         List<String> result = new ArrayList<>();
         for (String seenName : seenNames) {
-            Path p = bxmlDirectory.resolve(seenName + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, seenName);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -761,8 +761,8 @@ public final class BxmlSetsTranslator {
                 machineEl, mergedMachineElements, bxmlDirectory, seesGraph, importsGraph));
         for (String depName : dependencyMachineNamesForTranslation(
                 machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-            Path p = bxmlDirectory.resolve(depName + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, depName);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -804,8 +804,8 @@ public final class BxmlSetsTranslator {
         List<String> seenNames = dependencyMachineNamesForTranslation(
                 machineEl, mergedMachineElements, seesGraph, importsGraph);
         for (String seenName : seenNames) {
-            Path p = bxmlDirectory.resolve(seenName + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, seenName);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -869,8 +869,8 @@ public final class BxmlSetsTranslator {
                 machineEl, mergedMachineElements, seesGraph, importsGraph);
         List<String> result = new ArrayList<>();
         for (String seenName : seenNames) {
-            Path p = bxmlDirectory.resolve(seenName + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, seenName);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -894,55 +894,16 @@ public final class BxmlSetsTranslator {
      * nunca existiram, só {@code "ContextI.bxml"}).
      */
     static Element findImplementationMachineElement(String abstractMachineName, Path bxmlDirectory) {
-        if (abstractMachineName == null || abstractMachineName.isBlank()
-                || bxmlDirectory == null || !Files.isDirectory(bxmlDirectory)) {
+        if (abstractMachineName == null || abstractMachineName.isBlank() || bxmlDirectory == null) {
             return null;
         }
-        List<Path> candidates;
-        try (Stream<Path> files = Files.list(bxmlDirectory)) {
-            candidates = files
-                    .filter(p -> p.getFileName().toString().endsWith(".bxml"))
-                    .sorted()
-                    .toList();
-        } catch (IOException e) {
+        BxmlComponentGraph graph = BxmlComponentGraph.forDirectory(bxmlDirectory);
+        try {
+            return graph.machine(graph.implementationOf(abstractMachineName));
+        } catch (IllegalStateException e) {
+            TranslationWarnings.add("AVISO: " + e.getMessage());
             return null;
         }
-        // Nome -> <Abstraction> de cada refinamento/implementação, para a segunda passada.
-        Map<String, String> abstractionOf = new HashMap<>();
-        List<Element> implementations = new ArrayList<>();
-        for (Path p : candidates) {
-            try {
-                Element el = BxmlDocumentLoader.parseMachineElement(p);
-                Element abs = BxmlDomUtils.firstChildElement(el, "Abstraction");
-                String absName = abs != null ? abs.getTextContent().trim() : null;
-                if (absName != null && !absName.isEmpty()) {
-                    abstractionOf.put(el.getAttribute("name"), absName);
-                }
-                if (!"implementation".equalsIgnoreCase(el.getAttribute("type"))) {
-                    continue;
-                }
-                if (abstractMachineName.equals(absName)) {
-                    return el;
-                }
-                implementations.add(el);
-            } catch (Exception ignored) {
-                // ficheiro malformado ou não-BXML; ignora e tenta o próximo
-            }
-        }
-        // Implementação que refina a máquina por refinamentos intermediários (HeapSort ->
-        // HeapSort_r -> HeapSort_i; Isqrt -> Isqrt_ord -> Isqrt_r -> Isqrt_i): sobe a cadeia de
-        // <Abstraction> até a máquina pedida.
-        for (Element impl : implementations) {
-            Set<String> seen = new HashSet<>();
-            String cur = abstractionOf.get(impl.getAttribute("name"));
-            while (cur != null && seen.add(cur)) {
-                if (abstractMachineName.equals(cur)) {
-                    return impl;
-                }
-                cur = abstractionOf.get(cur);
-            }
-        }
-        return null;
     }
 
     /**
@@ -954,35 +915,10 @@ public final class BxmlSetsTranslator {
      * refinamentos para achar os globais C e os invariantes dela.
      */
     static List<Element> findRefinementChainElements(String abstractMachineName, Path bxmlDirectory) {
-        Element implEl = findImplementationMachineElement(abstractMachineName, bxmlDirectory);
-        if (implEl == null) {
+        if (findImplementationMachineElement(abstractMachineName, bxmlDirectory) == null) {
             return List.of();
         }
-        ArrayDeque<Element> chain = new ArrayDeque<>();
-        chain.addFirst(implEl);
-        Set<String> seen = new HashSet<>();
-        Element cur = implEl;
-        while (true) {
-            Element abs = BxmlDomUtils.firstChildElement(cur, "Abstraction");
-            String parent = abs == null ? null : abs.getTextContent().trim();
-            if (parent == null || parent.isEmpty() || parent.equals(abstractMachineName) || !seen.add(parent)) {
-                break;
-            }
-            Path p = bxmlDirectory.resolve(parent + ".bxml");
-            if (!Files.exists(p)) {
-                break;
-            }
-            try {
-                cur = BxmlDocumentLoader.parseMachineElement(p);
-            } catch (Exception e) {
-                break;
-            }
-            if (!"refinement".equalsIgnoreCase(cur.getAttribute("type"))) {
-                break;
-            }
-            chain.addFirst(cur);
-        }
-        return List.copyOf(chain);
+        return BxmlComponentGraph.forDirectory(bxmlDirectory).chainElements(abstractMachineName);
     }
 
     /**
@@ -993,33 +929,11 @@ public final class BxmlSetsTranslator {
      * invariante de colagem usa {@code contents} sem o retipar).
      */
     static Element findAbstractMachineElement(String machineName, Path bxmlDirectory) {
-        if (machineName == null || machineName.isBlank()
-                || bxmlDirectory == null || !Files.isDirectory(bxmlDirectory)) {
+        if (machineName == null || machineName.isBlank() || bxmlDirectory == null) {
             return null;
         }
-        List<Path> candidates;
-        try (Stream<Path> files = Files.list(bxmlDirectory)) {
-            candidates = files
-                    .filter(p -> p.getFileName().toString().endsWith(".bxml"))
-                    .sorted()
-                    .toList();
-        } catch (IOException e) {
-            return null;
-        }
-        for (Path p : candidates) {
-            try {
-                Element el = BxmlDocumentLoader.parseMachineElement(p);
-                if (!"abstraction".equalsIgnoreCase(el.getAttribute("type"))) {
-                    continue;
-                }
-                if (machineName.equals(el.getAttribute("name"))) {
-                    return el;
-                }
-            } catch (Exception ignored) {
-                // ficheiro malformado ou não-BXML; ignora e tenta o próximo
-            }
-        }
-        return null;
+        BxmlComponentGraph graph = BxmlComponentGraph.forDirectory(bxmlDirectory);
+        return "abstraction".equalsIgnoreCase(graph.typeOf(machineName)) ? graph.machine(machineName) : null;
     }
 
     public static Map<String, String> buildEnumRenames(Element machineEl) {
@@ -1075,8 +989,8 @@ public final class BxmlSetsTranslator {
         if (bxmlDirectory != null && Files.isDirectory(bxmlDirectory)) {
             for (String dep : dependencyMachineNamesForTranslation(
                     machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-                Path p = bxmlDirectory.resolve(dep + ".bxml");
-                if (!Files.isRegularFile(p)) continue;
+                Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
+                if (p == null || !Files.isRegularFile(p)) continue;
                 try {
                     depMachineEls.add(BxmlDocumentLoader.parseMachineElement(p));
                 } catch (Exception ignored) {}

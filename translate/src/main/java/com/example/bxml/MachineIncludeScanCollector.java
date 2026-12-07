@@ -112,8 +112,8 @@ public final class MachineIncludeScanCollector {
                 }
             }
             if (bxmlDirectory != null) {
-                Path bxml = bxmlDirectory.resolve(name + ".bxml");
-                if (Files.isRegularFile(bxml)) {
+                Path bxml = BxmlComponentGraph.machineFile(bxmlDirectory, name);
+                if (bxml != null && Files.isRegularFile(bxml)) {
                     try {
                         sb.append(
                                 collectBxmlTextForIncludeScan(BxmlDocumentLoader.parseMachineElement(bxml)));

@@ -719,7 +719,8 @@ public final class BxmlOperationsTranslator {
         if (ensures.isEmpty() || operation == null) {
             return;
         }
-        String opSlug = GhostContractPredicates.ghostOperationSlug(operation.getAttribute("name"));
+        String opSlug = GhostContractPredicates.ghostOperationSlug(
+                BxmlDomUtils.enclosingMachineName(operation), operation.getAttribute("name"));
         for (int i = 0; i < ensures.size(); i++) {
             String e = ensures.get(i);
             if (com.example.AnySubMarkerSpec.isNonScalarQuantifiedClause(e)) {
@@ -783,7 +784,7 @@ public final class BxmlOperationsTranslator {
         // posicao, Register elements) ganhava função ghost e "assert ghost__op", que o merged_code.c
         // virava um ensures repetido.
         if (useGhostAbstraction && assignsAbstract) {
-            ghostSlug = GhostContractPredicates.ghostOperationSlug(opName);
+            ghostSlug = GhostContractPredicates.ghostOperationSlug(BxmlDomUtils.enclosingMachineName(child), opName);
         }
         List<String> ghostBehaviorArgs = new ArrayList<>(inputParamNames);
         if (bodyHasAnySub || assignsAbstract) {
@@ -1873,8 +1874,8 @@ public final class BxmlOperationsTranslator {
                 sb.append("    assigns \\nothing;\n");
             }
             if (ghostBehaviorSlug != null && !ghostBehaviorSlug.isBlank()) {
-                sb.append(ghostCallAtEntry ? "    at 1: assert ghost__" : "    at return: assert ghost__")
-                        .append(ghostBehaviorSlug);
+                sb.append(ghostCallAtEntry ? "    at 1: assert " : "    at return: assert ")
+                        .append(GhostNames.predicate(ghostBehaviorSlug));
                 if (ghostBehaviorInputNames != null && !ghostBehaviorInputNames.isEmpty()) {
                     sb.append("(").append(String.join(", ", ghostBehaviorInputNames)).append(")");
                 }

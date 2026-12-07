@@ -19,6 +19,16 @@ final class BxmlDomUtils {
     private BxmlDomUtils() {}
 
     /** Primeiro filho elemento cujo {@code localName} corresponda a {@code localName}. */
+    /** O atributo {@code name} do {@code <Machine>} que contém {@code el} (ou {@code ""}). */
+    static String enclosingMachineName(Element el) {
+        for (org.w3c.dom.Node n = el; n != null; n = n.getParentNode()) {
+            if (n instanceof Element e && "Machine".equals(e.getLocalName())) {
+                return e.getAttribute("name").trim();
+            }
+        }
+        return "";
+    }
+
     static Element firstChildElement(Element parent, String localName) {
         if (parent == null) return null;
         NodeList nl = parent.getChildNodes();

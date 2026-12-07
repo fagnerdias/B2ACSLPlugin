@@ -1,6 +1,7 @@
 package com.example.bxml;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -114,5 +115,86 @@ class BxmlComponentGraphTest {
         assertEquals(List.of("Shared"), g.seesGraph().seenBy("Painel"));
         assertEquals(List.of("Tipos"), BxmlSetsTranslator.listImportedMachineNames(el("Painel")));
         assertEquals(List.of("Shared"), BxmlSetsTranslator.listReferencedMachineNames(el("Painel")));
+    }
+
+    // ---------------------------------------------------------------- E1: cadeia e operação
+
+    /** Seats: duas implementações da mesma abstração; vale a única com {@code <folha>.c}. */
+    @Test
+    void leafWithGeneratedCIsSelectedAmongTwoImplementations() throws Exception {
+        Path bdp = Files.createDirectories(dir.resolve("p").resolve("bdp"));
+        Path cDir = Files.createDirectories(dir.resolve("p").resolve("lang").resolve("c"));
+        Files.writeString(bdp.resolve("Seats.bxml"),
+                "<Machine xmlns='https://www.atelierb.eu/Formats/bxml' name='Seats' type='abstraction'/>");
+        Files.writeString(bdp.resolve("Seats_i.bxml"),
+                "<Machine xmlns='https://www.atelierb.eu/Formats/bxml' name='Seats_i' type='implementation'>"
+                        + "<Abstraction>Seats</Abstraction></Machine>");
+        Files.writeString(bdp.resolve("Seats_i_2.bxml"),
+                "<Machine xmlns='https://www.atelierb.eu/Formats/bxml' name='Seats_i_2' type='implementation'>"
+                        + "<Abstraction>Seats</Abstraction></Machine>");
+        BxmlComponentGraph g = BxmlComponentGraph.forDirectory(bdp);
+        assertEquals(List.of("Seats_i", "Seats_i_2"), g.leavesOf("Seats"));
+        assertThrows(IllegalStateException.class, () -> g.chainOf("Seats", cDir));
+        Files.writeString(cDir.resolve("Seats_i_2.c"), "");
+        assertEquals(List.of("Seats_i_2"), g.chainOf("Seats", cDir));
+        assertEquals(cDir, BxmlComponentGraph.defaultCDir(bdp));
+    }
+
+    /** Ramo morto: {@code A_r2} refina {@code A_r1} mas a implementação refina {@code A_r1} também. */
+    @Test
+    void chainFollowsAbstractionFromTheSelectedLeafSkippingDeadBranches() throws Exception {
+        machine("A", "abstraction", "");
+        machine("A_r1", "refinement", "<Abstraction>A</Abstraction>");
+        machine("A_r2", "refinement", "<Abstraction>A_r1</Abstraction>");
+        machine("A_i", "implementation", "<Abstraction>A_r1</Abstraction>");
+        Path cDir = Files.createDirectories(dir.resolve("c"));
+        Files.writeString(cDir.resolve("A_i.c"), "");
+        BxmlComponentGraph g = BxmlComponentGraph.forDirectory(dir);
+        assertEquals(List.of("A_r1", "A_i"), g.chainOf("A", cDir));
+        assertEquals("A_i", g.implementationOf("A", cDir));
+    }
+
+    /** BirthdayRegister: o {@code .c} leva o nome da implementação ({@code ContextI}), não {@code _i}. */
+    @Test
+    void cFileMapsToTheRootOfItsComponent() throws Exception {
+        machine("Context", "abstraction", "");
+        machine("ContextI", "implementation", "<Abstraction>Context</Abstraction>");
+        BxmlComponentGraph g = BxmlComponentGraph.forDirectory(dir);
+        assertEquals(java.util.Optional.of("Context"), g.rootOfCFile(Path.of("x/ContextI.c")));
+        assertEquals(java.util.Optional.empty(), g.rootOfCFile(Path.of("x/main.c")));
+    }
+
+    /** Duas importadas com uma operação {@code reset} cada: a chamada resolve para a primeira, com AVISO. */
+    @Test
+    void callResolvesLocalFirstThenInstantiatedWithWarningOnAmbiguity() throws Exception {
+        machine("C1", "abstraction", ops("reset", "inc"));
+        machine("C2", "abstraction", ops("reset", "dec"));
+        machine("M", "abstraction", ops("run"));
+        machine("M_i", "implementation", "<Abstraction>M</Abstraction>" + refs("Imports", "C1", "C2")
+                + ops("run") + "<Local_Operations><Operation name='aux'/></Local_Operations>");
+        BxmlComponentGraph g = BxmlComponentGraph.forDirectory(dir);
+        TranslationWarnings.reset();
+        assertEquals(new BxmlComponentGraph.OperationRef("M_i", "aux", true), g.resolveCall("M", "aux").orElseThrow());
+        assertEquals("C2", g.resolveCall("M", "dec").orElseThrow().machine());
+        assertEquals("C1", g.resolveCall("M", "reset").orElseThrow().machine());
+        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("reset")), TranslationWarnings.all().toString());
+        assertTrue(g.resolveCall("M", "nada").isEmpty());
+    }
+
+    /** Operação promovida por uma abstração ({@code INCLUDES}/{@code PROMOTES}) resolve para quem a declara. */
+    @Test
+    void promotedAndExtendedOperationsResolveToTheirDeclaringMachine() throws Exception {
+        p30();
+        // Painel INCLUDES Relogio PROMOTES avancar: a operação é declarada por Relogio
+        machine("Painel", "abstraction", refs("Includes", "Relogio")
+                + "<Promotes><Promoted_Operation>avancar</Promoted_Operation></Promotes>" + ops("mostrar"));
+        machine("Cliente", "abstraction", ops("comprar"));
+        machine("Cliente_i", "implementation", "<Abstraction>Cliente</Abstraction>" + refs("Imports", "Loja", "Painel"));
+        BxmlComponentGraph g = BxmlComponentGraph.forDirectory(dir);
+        assertEquals("Loja", g.declaringMachine("Loja", "repor"));
+        // a interface abstrata de Loja declara avancar (o EXTENDS é da implementação)
+        assertEquals("Loja", g.declaringMachine("Loja", "avancar"));
+        assertEquals("Relogio", g.declaringMachine("Painel", "avancar"));
+        assertEquals("Painel", g.resolveCall("Cliente", "mostrar").orElseThrow().machine());
     }
 }

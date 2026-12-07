@@ -273,8 +273,8 @@ public final class BxmlMachineVariables {
             Element abs = BxmlDomUtils.firstChildElement(current, "Abstraction");
             String parent = abs == null ? null : abs.getTextContent().trim();
             if (parent == null || parent.isEmpty() || !seen.add(parent)) return null;
-            java.nio.file.Path p = dir.resolve(parent + ".bxml");
-            if (!java.nio.file.Files.exists(p)) return null;
+            java.nio.file.Path p = BxmlComponentGraph.machineFile(dir, parent);
+            if (p == null || !java.nio.file.Files.exists(p)) return null;
             try {
                 current = BxmlDocumentLoader.parseMachineElement(p);
             } catch (Exception e) {
@@ -1001,8 +1001,8 @@ public final class BxmlMachineVariables {
             Element abs = BxmlDomUtils.firstChildElement(cur, "Abstraction");
             String parent = abs == null ? null : abs.getTextContent().trim();
             if (dir == null || parent == null || parent.isEmpty() || !seen.add(parent)) break;
-            Path p = dir.resolve(parent + ".bxml");
-            if (!Files.exists(p)) break;
+            Path p = BxmlComponentGraph.machineFile(dir, parent);
+            if (p == null || !Files.exists(p)) break;
             try {
                 cur = BxmlDocumentLoader.parseMachineElement(p);
             } catch (Exception e) {

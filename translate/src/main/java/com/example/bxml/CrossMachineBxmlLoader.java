@@ -44,8 +44,8 @@ final class CrossMachineBxmlLoader {
         if (randOpNames.isEmpty()) return Set.of();
 
         // Para cada operação da máquina abstrata, checar se a implementação chama alguma rand op
-        Path abstractPath = bxmlDirectory.resolve(machineName + ".bxml");
-        if (!Files.exists(abstractPath)) return Set.of();
+        Path abstractPath = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
+        if (abstractPath == null || !Files.exists(abstractPath)) return Set.of();
         try {
             Element abstractEl = BxmlDocumentLoader.parseMachineElement(abstractPath);
             Set<String> result = new LinkedHashSet<>();
@@ -117,8 +117,8 @@ final class CrossMachineBxmlLoader {
 
     /** Nomes das operações da máquina abstrata cujo corpo contém {@code Becomes_In} ({@code v :: S}). */
     static Set<String> loadOperationNamesWithBecomesIn(String machineName, Path bxmlDirectory) {
-        Path path = bxmlDirectory.resolve(machineName + ".bxml");
-        if (!Files.exists(path)) return Set.of();
+        Path path = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
+        if (path == null || !Files.exists(path)) return Set.of();
         try {
             Element machineEl = BxmlDocumentLoader.parseMachineElement(path);
             Set<String> result = new LinkedHashSet<>();
@@ -172,8 +172,8 @@ final class CrossMachineBxmlLoader {
             return List.of();
         }
         Element abstractEl = null;
-        Path abstractPath = bxmlDirectory.resolve(machineName + ".bxml");
-        if (Files.exists(abstractPath)) {
+        Path abstractPath = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
+        if (abstractPath != null && Files.exists(abstractPath)) {
             try { abstractEl = BxmlDocumentLoader.parseMachineElement(abstractPath); } catch (Exception ignored) {}
         }
 
@@ -260,8 +260,8 @@ final class CrossMachineBxmlLoader {
             return out;
         }
         Element abstractEl = null;
-        Path abstractPath = bxmlDirectory.resolve(machineName + ".bxml");
-        if (Files.exists(abstractPath)) {
+        Path abstractPath = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
+        if (abstractPath != null && Files.exists(abstractPath)) {
             try { abstractEl = BxmlDocumentLoader.parseMachineElement(abstractPath); } catch (Exception ignored) {}
         }
         Element implEl = BxmlSetsTranslator.findImplementationMachineElement(machineName, bxmlDirectory);
@@ -332,8 +332,8 @@ final class CrossMachineBxmlLoader {
     }
 
     static List<String> loadOperationNamesForMachine(String machineName, Path bxmlDirectory) {
-        Path path = bxmlDirectory.resolve(machineName + ".bxml");
-        if (!Files.exists(path)) return List.of();
+        Path path = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
+        if (path == null || !Files.exists(path)) return List.of();
         try {
             Element machineEl = BxmlDocumentLoader.parseMachineElement(path);
             List<String> names = new ArrayList<>();

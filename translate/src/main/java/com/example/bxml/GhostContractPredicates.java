@@ -21,9 +21,9 @@ public final class GhostContractPredicates {
 
     private GhostContractPredicates() {}
 
-    /** Slug C/ACSL da operação (ex. {@code Add} → {@code add}, {@code INITIALISATION} → {@code initialisation}). */
-    public static String ghostOperationSlug(String bxmlOperationName) {
-        return GhostParamTypeResolver.sanitizeGhostFunctionName(bxmlOperationName);
+    /** Slug da operação {@code op} da raiz {@code root}: {@link GhostNames#slug}. */
+    public static String ghostOperationSlug(String root, String bxmlOperationName) {
+        return GhostNames.slug(root, bxmlOperationName);
     }
 
     public static boolean initialisationAssignsAbstract(
@@ -161,9 +161,9 @@ public final class GhostContractPredicates {
                     .append(";\n\n");
         }
         if (initialisationAssignsAbstract(abstractMachineEl, abstractSet)) {
-            sb.append("    predicate ghost__")
-              .append(machineNamePrefix.toLowerCase())
-              .append("__initialisation;\n\n");
+            sb.append("    predicate ")
+              .append(GhostNames.predicate(GhostNames.initialisationSlug(machineNamePrefix)))
+              .append(";\n\n");
         }
         Element operationsEl = BxmlDomUtils.firstChildElement(abstractMachineEl, "Operations");
         if (operationsEl != null) {
@@ -176,8 +176,8 @@ public final class GhostContractPredicates {
                 String opName = op.getAttribute("name");
                 if (opName == null || opName.isBlank()) continue;
                 if (!operationAssignsAbstract(op, abstractSet)) continue;
-                String slug = ghostOperationSlug(opName);
-                sb.append("    predicate ghost__").append(slug);
+                String slug = ghostOperationSlug(machineNamePrefix, opName);
+                sb.append("    predicate ").append(GhostNames.predicate(slug));
                 List<GhostOperationsCiGenerator.Param> params = GhostParamTypeResolver.listInputParameters(op, true);
                 if (operationBodyHasAnySub(op) || operationAssignsAbstract(op, abstractSet)) {
                     params = GhostParamTypeResolver.appendOutputParametersAsPointers(params, op);

@@ -685,8 +685,8 @@ public final class GhostOperationsCiGenerator {
                 ge = GhostNamespacePrefixer.prefixFunctionTypesForGhost(ge);
                 prefixedInitEnsures.add(ge);
             }
-            String initSlug = abstractMachineEl.getAttribute("name").toLowerCase() + "__initialisation";
-            ops.add(new GhostOp(initSlug, List.of(), initAssigned, prefixedInitEnsures));
+            String initSlug = GhostNames.initialisationSlug(abstractMachineEl.getAttribute("name"));
+            ops.add(new GhostOp(GhostNames.function(initSlug), List.of(), initAssigned, prefixedInitEnsures));
         }
 
         Element operationsEl = BxmlDomUtils.firstChildElement(abstractMachineEl, "Operations");
@@ -739,20 +739,20 @@ public final class GhostOperationsCiGenerator {
                     // vira dummy_<M>__<S>, como no caminho comum: o .ci é lido isolado.
                     existsForm = GhostNamespacePrefixer.prefixEnumeratedSetsForGhost(existsForm, enumeratedSetsForGhost);
                     existsForm = rewriteBoolOutputPredicateTernary(existsForm);
-                    String opSlug = GhostParamTypeResolver.sanitizeGhostFunctionName(opName);
+                    String opSlug = GhostNames.slug(abstractMachineEl.getAttribute("name"), opName);
                     if (Unsupported.in(existsForm)) {
                         // corpo sem tradução (ex. produto paralelo de relações no WHERE): a função
                         // ghost fica só com o assigns; sem variável abstrata atribuída, não há função
                         // ghost (o contrato real também não a chama, ver BxmlOperationsTranslator)
                         if (!assigned.isEmpty()) {
-                            ops.add(new GhostOp(opSlug, params, assigned, List.of()));
+                            ops.add(new GhostOp(GhostNames.function(opSlug), params, assigned, List.of()));
                         }
                         continue;
                     }
                     // Sem variável abstrata atribuída, só a gêmea do marcador (se houver): a função
                     // ghost "op" não teria quem a chamasse (ver computeGhostSlugInfo).
                     if (!assigned.isEmpty()) {
-                        ops.add(new GhostOp(opSlug, params, assigned, List.of(existsForm)));
+                        ops.add(new GhostOp(GhostNames.function(opSlug), params, assigned, List.of(existsForm)));
                     }
                     if (needsMarker) {
                         ops.add(
@@ -809,7 +809,7 @@ public final class GhostOperationsCiGenerator {
 
                 ops.add(
                         new GhostOp(
-                                GhostParamTypeResolver.sanitizeGhostFunctionName(opName),
+                                GhostNames.function(GhostNames.slug(abstractMachineEl.getAttribute("name"), opName)),
                                 params,
                                 assigned,
                                 ghostEnsures));
