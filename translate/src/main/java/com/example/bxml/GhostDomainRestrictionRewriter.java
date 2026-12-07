@@ -432,13 +432,17 @@ final class GhostDomainRestrictionRewriter {
      * ({@link #arrayLengthAcslFromDomain}) menos 1 nos demais casos.
      */
     static String arrayLastIndexAcslFromDomain(Element domain, BxmlTranslateContext ctx) {
-        if (domain != null && ctx != null && BxmlExpressionToAcsl.isIntervalBinaryExp(domain)) {
-            Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(domain);
-            if (lr[0] != null && lr[1] != null) {
-                String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-                String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
+        if (domain != null && ctx != null
+                && (BxmlExpressionToAcsl.isIntervalBinaryExp(domain) || "Id".equals(domain.getLocalName()))) {
+            // intervalo literal ou conjunto nomeado (SetValuationResolver)
+            java.util.Optional<SetValuationResolver.Interval> iv =
+                    SetValuationResolver.of(domain, BxmlDomUtils.enclosingMachine(domain), ctx, null);
+            if (iv.isPresent()) {
+                String low = iv.get().low();
+                String high = iv.get().high();
                 return "0".equals(low) ? high : "(" + high + " - (" + low + "))";
             }
+            return null;
         }
         String len = rawArrayLengthExprFromDomain(domain, ctx);
         return len == null ? null : "(" + len + " - 1)";
@@ -448,17 +452,13 @@ final class GhostDomainRestrictionRewriter {
         if (domain == null || ctx == null) {
             return null;
         }
-        if (BxmlExpressionToAcsl.isIntervalBinaryExp(domain)) {
-            Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(domain);
-            if (lr[0] == null || lr[1] == null) {
-                return null;
-            }
-            String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-            String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
+        if (BxmlExpressionToAcsl.isIntervalBinaryExp(domain) || "Id".equals(domain.getLocalName())) {
             // cardinalidade de low..high, inclusive para low = 0: array_to_function_int(a, n)
             // cobre [0, n), entao 0..maximum tem maximum + 1 elementos (devolver so "high" deixava
-            // o ensures de Registro.elements impossivel)
-            return "(" + high + " - (" + low + ") + 1)";
+            // o ensures de Registro.elements impossivel). Conjunto nomeado: SetValuationResolver.
+            return SetValuationResolver.of(domain, BxmlDomUtils.enclosingMachine(domain), ctx, null)
+                    .map(SetValuationResolver.Interval::cardinality)
+                    .orElse(null);
         }
         if ("Binary_Exp".equals(domain.getLocalName())
                 && BxmlExpressionToAcsl.isCartesianProduct(domain.getAttribute("op"))) {

@@ -889,14 +889,14 @@ public final class BxmlMachineVariables {
             Element[] domainParts = BxmlExpressionToAcsl.twoDirectExpChildren(domain);
             String rows = domainElementCardinalityAcsl(domainParts[0], ctx, implMachineEl, bxmlDirectory);
             String cols = domainElementCardinalityAcsl(domainParts[1], ctx, implMachineEl, bxmlDirectory);
-            if (rows == null || rows.isBlank()) rows = "1";
-            if (cols == null || cols.isBlank()) cols = "1";
+            if (rows == null || rows.isBlank() || cols == null || cols.isBlank()) return null;
             String funcName2d = boolCodomain ? "array2d_to_relation_bool" : "array2d_to_relation_int";
             return funcName2d + "(" + cast + q + "), " + rows + ", " + cols + ")";
         }
         String len = arrow != null ? arrayDomainCardinalityAcsl(arrow, ctx, implMachineEl, bxmlDirectory) : null;
         if (len == null || len.isBlank()) {
-            len = "1";
+            // sem valoração do domínio (AVISO do SetValuationResolver): sem ligação, nunca "1"
+            return null;
         }
         String funcName = boolCodomain ? "array_to_function_bool" : "array_to_function_int";
         return funcName + "(" + cast + q + "), " + len + ")";
@@ -941,75 +941,9 @@ public final class BxmlMachineVariables {
      */
     private static String domainElementCardinalityAcsl(Element domain, BxmlTranslateContext ctx,
             Element implMachineEl, Path bxmlDirectory) {
-        if (domain == null || ctx == null) {
-            return null;
-        }
-        if (BxmlExpressionToAcsl.isIntervalBinaryExp(domain)) {
-            Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(domain);
-            if (lr[0] != null && lr[1] != null) {
-                String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-                String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
-                return "(" + high + " - (" + low + ") + 1)";
-            }
-        }
-        if ("Id".equals(domain.getLocalName()) && implMachineEl != null) {
-            String setName = domain.getAttribute("value");
-            String card = lookupSetCardinalityFromValues(setName, implMachineEl, ctx, bxmlDirectory);
-            if (card != null) return card;
-            card = enumeratedSetCardinalityAcsl(setName, implMachineEl, bxmlDirectory);
-            if (card != null) return card;
-        }
-        return null;
-    }
-
-    /**
-     * Cardinalidade de um conjunto ENUMERADO declarado na máquina, numa abstração dela (cadeia
-     * {@code <Abstraction>}) ou numa máquina vista: o número de valores, na forma do intervalo
-     * {@code 0 .. n-1} do enum C. P16: {@code falha_v : FALHA --> BOOL} declarado em
-     * {@code EstadoComposto_r1}, FALHA da abstração com 4 valores; antes caía no tamanho 1.
-     */
-    private static String enumeratedSetCardinalityAcsl(String setName, Element machineEl, Path bxmlDirectory) {
-        Integer n = enumeratedSetSize(setName, machineEl, bxmlDirectory);
-        return n == null ? null : "(" + (n - 1) + " - (0) + 1)";
-    }
-
-    /**
-     * Número de valores do conjunto ENUMERADO {@code setName} visível de {@code machineEl} (nela,
-     * numa abstração dela pela cadeia {@code <Abstraction>}, ou numa máquina vista), ou {@code
-     * null}. No C o enum vai de 0 a n-1: base do tamanho e do intervalo de um array indexado por
-     * ele (P04 {@code fechado : MES --> BOOL}, P16 {@code falha_v : FALHA --> BOOL}).
-     */
-    static Integer enumeratedSetSize(String setName, Element machineEl, Path bxmlDirectory) {
-        if (setName == null || setName.isBlank() || machineEl == null) return null;
-        Path dir = bxmlDirectory;
-        if (dir == null && machineEl.getOwnerDocument() != null) {
-            String uri = machineEl.getOwnerDocument().getDocumentURI();
-            try {
-                dir = uri == null || uri.isBlank() ? null : Path.of(java.net.URI.create(uri)).getParent();
-            } catch (Exception e) {
-                dir = null;
-            }
-        }
-        Element cur = machineEl;
-        Set<String> seen = new LinkedHashSet<>();
-        for (int guard = 0; guard < 16 && cur != null; guard++) {
-            for (BxmlSetsTranslator.EnumeratedSetInfo info : BxmlSetsTranslator.listEnumeratedSetsWithSees(cur, dir)) {
-                if (setName.trim().equals(info.setName()) && !info.valueNames().isEmpty()) {
-                    return info.valueNames().size();
-                }
-            }
-            Element abs = BxmlDomUtils.firstChildElement(cur, "Abstraction");
-            String parent = abs == null ? null : abs.getTextContent().trim();
-            if (dir == null || parent == null || parent.isEmpty() || !seen.add(parent)) break;
-            Path p = BxmlComponentGraph.machineFile(dir, parent);
-            if (p == null || !Files.exists(p)) break;
-            try {
-                cur = BxmlDocumentLoader.parseMachineElement(p);
-            } catch (Exception e) {
-                break;
-            }
-        }
-        return null;
+        return SetValuationResolver.of(domain, implMachineEl, ctx, bxmlDirectory)
+                .map(SetValuationResolver.Interval::cardinality)
+                .orElse(null);
     }
 
     /** Verdadeiro se o codomínio da seta {@code -->} for {@code BOOL}. */
@@ -1018,62 +952,6 @@ public final class BxmlMachineVariables {
         if (arrowEl == null) return false;
         Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(arrowEl);
         return CValueToLogic.isBoolSet(domRng[1], ctx == null ? null : ctx.types().ofNode(arrowEl));
-    }
-
-    /** Procura {@code <Valuation ident='setName'>} só na {@code <Values>} da própria {@code machineEl}. */
-    private static String lookupSetCardinalityFromOwnValues(String setName, Element machineEl,
-            BxmlTranslateContext ctx) {
-        if (setName == null || setName.isBlank() || machineEl == null) return null;
-        NodeList children = machineEl.getChildNodes();
-        for (int i = 0; i < children.getLength(); i++) {
-            Node n = children.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element el = (Element) n;
-            if (!"Values".equals(el.getLocalName())) continue;
-            NodeList vals = el.getChildNodes();
-            for (int j = 0; j < vals.getLength(); j++) {
-                Node vn = vals.item(j);
-                if (vn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element val = (Element) vn;
-                if (!"Valuation".equals(val.getLocalName())) continue;
-                if (!setName.equals(val.getAttribute("ident"))) continue;
-                Element exp = BxmlDomUtils.firstNonAttrElementChild(val);
-                if (exp != null && BxmlExpressionToAcsl.isIntervalBinaryExp(exp)) {
-                    Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(exp);
-                    if (lr[0] != null && lr[1] != null) {
-                        String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-                        String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
-                        return "(" + high + " - (" + low + ") + 1)";
-                    }
-                }
-                break;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Como {@link #lookupSetCardinalityFromOwnValues(String, Element, BxmlTranslateContext)}, mas
-     * quando não encontra na própria {@code machineEl} e {@code bxmlDirectory} não é nulo, procura
-     * também nas máquinas vistas (SEES) de {@code machineEl} — um deferred set (ex. {@code GOODS},
-     * visto por {@code Price}/{@code Price_i}) é tipicamente valorado na implementação de OUTRA
-     * máquina (ex. {@code Goods_i}), nunca na máquina que só o usa. Sem isto, a cardinalidade fica
-     * por resolver e o chamador cai no fallback errado de tamanho {@code 1} — ver
-     * {@link #implementationRhsTotalFunctionFromArray}.
-     */
-    static String lookupSetCardinalityFromValues(String setName, Element machineEl,
-            BxmlTranslateContext ctx, Path bxmlDirectory) {
-        String local = lookupSetCardinalityFromOwnValues(setName, machineEl, ctx);
-        if (local != null || bxmlDirectory == null || machineEl == null) {
-            return local;
-        }
-        for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(machineEl)) {
-            Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
-            if (seenEl == null) continue;
-            String found = lookupSetCardinalityFromOwnValues(setName, seenEl, ctx);
-            if (found != null) return found;
-        }
-        return null;
     }
 
     /**

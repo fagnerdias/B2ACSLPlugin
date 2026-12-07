@@ -361,6 +361,11 @@ public final class BxmlComponentGraph {
         return forDirectory(project == null ? null : project.resolve("bdp"));
     }
 
+    /** O grafo da pasta do documento de {@code el} (vazio se desconhecida). */
+    public static BxmlComponentGraph forElement(Element el) {
+        return forDirectory(el == null ? null : directoryOf(el, null));
+    }
+
     /**
      * A raiz abstrata de {@code el} e a cadeia escolhida dela ({@link #chainOf}): {@code [raiz,
      * refinamentos…, folha]}. É o escopo dos {@code SETS}: um conjunto declarado num refinamento ou na

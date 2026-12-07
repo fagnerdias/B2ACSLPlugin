@@ -109,8 +109,7 @@ public final class MachineAxiomaticBlockFormatter {
     /**
      * Como {@link #formatAxiomaticBlock(Element, BxmlTranslateContext, String, Element, Map)}, mas
      * com {@code bxmlDirectory} para resolver a cardinalidade de conjuntos nomeados (deferred sets
-     * como {@code GOODS}) valorados em máquinas VISTAS (SEES) — ver
-     * {@link #BxmlMachineVariables.lookupSetCardinalityFromValues(String, Element, BxmlTranslateContext, Path)}.
+     * como {@code GOODS}) valorados em máquinas VISTAS (SEES) — ver {@link SetValuationResolver}.
      */
     public static String formatAxiomaticBlock(
             Element machineEl,
@@ -274,6 +273,7 @@ public final class MachineAxiomaticBlockFormatter {
             Path bxmlDirectory,
             Map<String, String> refinementLinks) {
         String implRhs = null;
+        boolean arrayWithoutSize = false;
         if (rootAbstractForImplRhs != null
                 && refinementChild != null
                 && ctx != null
@@ -282,6 +282,9 @@ public final class MachineAxiomaticBlockFormatter {
             implRhs =
                     BxmlMachineVariables.implementationRhsTotalFunctionFromArray(
                             rootAbstractForImplRhs.trim(), var, refinementChild, ctx, bxmlDirectory);
+            // Sem tamanho (conjunto do domínio sem valoração): sem ligação ao array C, com o AVISO
+            // do SetValuationResolver — nunca o ponteiro C como valor da função.
+            arrayWithoutSize = implRhs == null;
         }
         sb.append("    logic ").append(logicType).append(" ").append(var);
         // reads dummy_ghost_v só quando a variável não tem definição concreta (= rhs):
@@ -292,7 +295,7 @@ public final class MachineAxiomaticBlockFormatter {
                 && ghostDummyReadsForAbstractVars.contains(var)) {
             sb.append(" reads dummy_ghost_").append(var);
         }
-        if (rootAbstractForImplRhs != null) {
+        if (rootAbstractForImplRhs != null && !arrayWithoutSize) {
             String rhs;
             if (implRhs != null) {
                 rhs = implRhs;
@@ -310,6 +313,8 @@ public final class MachineAxiomaticBlockFormatter {
                 }
             }
             sb.append(" = ").append(rhs);
+        } else if (arrayWithoutSize) {
+            // logic T v; sem definição (como o rules): nem o array C, nem uma ligação inventada
         } else if (refinementWithParent && refinementLinks != null) {
             String call = refinementLinks.get(var);
             if (call != null) {

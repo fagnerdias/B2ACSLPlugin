@@ -191,59 +191,17 @@ public final class CartesianProductLoopSpecDetector {
     /**
      * Resolve um conjunto nomeado para seu intervalo {@code [lo, hi]} via seção {@code <Values>}
      * da máquina de implementação. Retorna {@code null} se não encontrado ou se a valoração
-     * não for um intervalo literal. Quando o conjunto nomeado não está valorado na própria
-     * {@code implMachineEl} (ex. {@code GOODS} visto por {@code Price}/{@code Price_i} mas
-     * valorado em {@code Goods_i}), procura também nas máquinas VISTAS (SEES) — mesmo problema e
-     * mesma solução de
-     * {@code BxmlMachineVariables#lookupSetCardinalityFromValues}/{@code resolveNamedSetDomainRange}.
+     * não for um intervalo literal. O conjunto nomeado é resolvido por {@link SetValuationResolver}
+     * (ex. {@code GOODS} visto por {@code Price_i} e valorado em {@code Goods_i}).
      * Sem isto, o loop de inicialização ({@code price_i := GOODS*{1}}) não recebe nenhuma
      * especificação ({@code loop invariant}/{@code loop assigns}/{@code loop variant}), e o WP não
      * consegue provar nem o pós-estado nem a terminação (assume "assigns everything").
      */
     private static String[] resolveNamedSetInterval(
             String setName, Element implMachineEl, BxmlTranslateContext ctx, Path bxmlDirectory) {
-        if (setName == null || setName.isBlank() || implMachineEl == null) return null;
-        String[] local = intervalFromOwnValues(setName, implMachineEl, ctx);
-        if (local != null) {
-            return local;
-        }
-        if (bxmlDirectory != null) {
-            for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(implMachineEl)) {
-                Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
-                if (seenEl == null) continue;
-                String[] found = intervalFromOwnValues(setName, seenEl, ctx);
-                if (found != null) return found;
-            }
-        }
-        // Conjunto ENUMERADO (P04 fechado := MES * {FALSE}, P16 falha_v := FALHA * {FALSE}): o
-        // enum C vai de 0 a n-1. Antes o laço ficava sem loop invariant/assigns/variant.
-        Integer n = BxmlMachineVariables.enumeratedSetSize(setName, implMachineEl, bxmlDirectory);
-        return n == null ? null : new String[] {"0", String.valueOf(n - 1)};
-    }
-
-    private static String[] intervalFromOwnValues(
-            String setName, Element machineEl, BxmlTranslateContext ctx) {
-        Element valuesEl = BxmlDomUtils.firstChildElement(machineEl, "Values");
-        if (valuesEl == null) return null;
-        NodeList nl = valuesEl.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element valEl = (Element) n;
-            if (!"Valuation".equals(valEl.getLocalName())) continue;
-            if (!setName.equals(valEl.getAttribute("ident"))) continue;
-            // Primeiro filho não-Attr é a expressão de valor
-            for (Element valExpr : BxmlDomUtils.directExpChildren(valEl)) {
-                if (!BxmlExpressionToAcsl.isIntervalBinaryExp(valExpr)) return null;
-                List<Element> bounds = BxmlDomUtils.directExpChildren(valExpr);
-                if (bounds.size() < 2) return null;
-                String lo = BxmlExpressionToAcsl.translate(bounds.get(0), ctx);
-                String hi = BxmlExpressionToAcsl.translate(bounds.get(1), ctx);
-                if (lo == null || lo.isBlank() || hi == null || hi.isBlank()) return null;
-                return new String[]{lo.trim(), hi.trim()};
-            }
-        }
-        return null;
+        return SetValuationResolver.ofSet(setName, implMachineEl, ctx, bxmlDirectory)
+                .map(iv -> new String[] {iv.low(), iv.high()})
+                .orElse(null);
     }
 
 }

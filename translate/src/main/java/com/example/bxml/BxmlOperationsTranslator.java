@@ -1731,20 +1731,10 @@ public final class BxmlOperationsTranslator {
         if (domRng[0] == null) {
             return null;
         }
-        Element domain = domRng[0];
-        if (!BxmlExpressionToAcsl.isIntervalBinaryExp(domain)) {
-            return null;
-        }
-        Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(domain);
-        if (lr[0] == null || lr[1] == null) {
-            return null;
-        }
-        String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-        String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
-        if (low.isBlank() || high.isBlank()) {
-            return null;
-        }
-        return "(" + high + " - (" + low + ") + 1)";
+        // intervalo literal ou conjunto nomeado valorado (SetValuationResolver)
+        return SetValuationResolver.of(domRng[0], BxmlDomUtils.enclosingMachine(arrowEl), ctx, null)
+                .map(SetValuationResolver.Interval::cardinality)
+                .orElse(null);
     }
 
     public record OperationAcsl(

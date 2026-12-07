@@ -527,10 +527,9 @@ public final class ConcreteAssignTargetResolver {
 
     /**
      * Faixa ACSL ({@code "low .. high"}) de UM domínio de array — intervalo literal ({@code
-     * Binary_Exp op='..'}), ou conjunto nomeado ({@code Id}) resolvido via {@code <Values>} da
-     * implementação (ou, se ausente, das máquinas VISTAS — {@code GOODS} valorado em {@code
-     * Goods_i} mas visto por {@code Price_i}, mesmo problema/solução de {@link
-     * BxmlMachineVariables#lookupSetCardinalityFromValues}). Reaproveitado tanto para o domínio
+     * Binary_Exp op='..'}), ou conjunto nomeado ({@code Id}) resolvido por {@link
+     * SetValuationResolver} (VALUES/PROPERTIES da cadeia do dono, vista ou instanciada; sem
+     * valoração, {@code null} e AVISO). Reaproveitado tanto para o domínio
      * INTEIRO de um {@code -->} escalar quanto para CADA fator, separadamente, de um domínio
      * composto {@code A*B --> C} (matriz característica 2D, ver {@link
      * #implementationAssignTargetWithRange}).
@@ -540,72 +539,9 @@ public final class ConcreteAssignTargetResolver {
         if (domain == null || ctx == null) {
             return null;
         }
-        if (BxmlExpressionToAcsl.isIntervalBinaryExp(domain)) {
-            Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(domain);
-            if (lr[0] == null || lr[1] == null) {
-                return null;
-            }
-            String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-            String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
-            if (low.isBlank() || high.isBlank()) {
-                return null;
-            }
-            return low + " .. " + high;
-        }
-        if (!"Id".equals(domain.getLocalName()) || implMachineEl == null) {
-            return null;
-        }
-        String setName = domain.getAttribute("value");
-        if (setName == null || setName.isBlank()) return null;
-
-        String local = rangeFromOwnValues(setName, implMachineEl, ctx);
-        if (local != null) {
-            return local;
-        }
-        if (bxmlDirectory != null) {
-            for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(implMachineEl)) {
-                Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
-                if (seenEl == null) continue;
-                String found = rangeFromOwnValues(setName, seenEl, ctx);
-                if (found != null) return found;
-            }
-        }
-        // Conjunto ENUMERADO (P04 fechado : MES --> BOOL, P16 falha_v : FALHA --> BOOL): o enum C
-        // vai de 0 a n-1. Antes "[..]", e \separated(bb, X + (..)).
-        Integer n = BxmlMachineVariables.enumeratedSetSize(setName, implMachineEl, bxmlDirectory);
-        return n == null ? null : "0 .. " + (n - 1);
-    }
-
-    private static String rangeFromOwnValues(String setName, Element machineEl, BxmlTranslateContext ctx) {
-        Element valuesEl = BxmlDomUtils.firstChildElement(machineEl, "Values");
-        if (valuesEl == null) return null;
-
-        // Procura <Valuation ident='setName'>
-        NodeList nl = valuesEl.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            org.w3c.dom.Node n = nl.item(i);
-            if (n.getNodeType() != org.w3c.dom.Node.ELEMENT_NODE) continue;
-            Element valEl = (Element) n;
-            if (!"Valuation".equals(valEl.getLocalName())) continue;
-            if (!setName.equals(valEl.getAttribute("ident"))) continue;
-
-            // Pega o primeiro filho não-Attr (a expressão de valor)
-            NodeList children = valEl.getChildNodes();
-            for (int j = 0; j < children.getLength(); j++) {
-                org.w3c.dom.Node cn = children.item(j);
-                if (cn.getNodeType() != org.w3c.dom.Node.ELEMENT_NODE) continue;
-                Element valExpr = (Element) cn;
-                if ("Attr".equals(valExpr.getLocalName())) continue;
-                if (!BxmlExpressionToAcsl.isIntervalBinaryExp(valExpr)) return null;
-                Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(valExpr);
-                if (lr[0] == null || lr[1] == null) return null;
-                String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-                String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
-                if (low.isBlank() || high.isBlank()) return null;
-                return low + " .. " + high;
-            }
-        }
-        return null;
+        return SetValuationResolver.of(domain, implMachineEl, ctx, bxmlDirectory)
+                .map(SetValuationResolver.Interval::range)
+                .orElse(null);
     }
 
     /**
