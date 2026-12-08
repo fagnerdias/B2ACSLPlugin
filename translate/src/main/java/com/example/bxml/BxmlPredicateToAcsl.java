@@ -812,6 +812,8 @@ public final class BxmlPredicateToAcsl {
             if (ctx != null) {
                 String renamed = ctx.enumeratedSetRenames().get(v);
                 if (renamed != null) return renamed;
+                // constante da tabela de símbolos (uint8_t -> uint8_t_b, nome qualificado)
+                return ctx.logicalName(v);
             }
             return v;
         }

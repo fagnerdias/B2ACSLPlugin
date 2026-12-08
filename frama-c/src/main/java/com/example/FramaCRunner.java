@@ -30,8 +30,9 @@ import com.example.analysis.LoopUnrollLevelEstimator;
 import com.example.ui.WpOptionsDialog.WpOptions;
 
 /**
- * Invocação do Frama-C ({@code -acsl-import} + {@code -wp}), com retry de auto-cura para colisões
- * de palavra reservada e execução opcional por-operação. Extraído de {@code B2ACSLPipeline}
+ * Invocação do Frama-C ({@code -acsl-import} + {@code -wp}) e execução opcional por-operação. Os
+ * nomes que colidiriam com palavras reservadas já saem com {@code _b} da tabela de símbolos
+ * (AcslReservedWords, no translate). Extraído de {@code B2ACSLPipeline}
  * (WMC=607) por extract-class puro: nenhuma linha de lógica mudou, só o arquivo em que vive.
  *
  * <p>Classe {@code public} (ao contrário do resto deste pacote, pensado só para uso interno entre
@@ -93,107 +94,6 @@ public final class FramaCRunner {
                 Comparator.comparingInt(
                         (Path p) -> rank.getOrDefault(abstractMachineNameFromCFile(p, cDir), Integer.MAX_VALUE)));
         return ordered;
-    }
-
-    /**
-     * Palavras que o próprio B2ACSL usa estruturalmente no formato intermédio {@code function X:
-     * contract: requires …; ensures …;} passado ao {@code -acsl-import} (e nos blocos {@code
-     * axiomatic}/{@code ghost} gerados), MAIS os tipos genéricos fundamentais da B2ACSLLib
-     * ({@code Set}/{@code Tuple}/{@code Relation}/{@code Function} de {@code types.acsl} e os
-     * equivalentes {@code D}-prefixados do universo ghost isolado). Se o token reportado como erro
-     * de sintaxe for um destes, a colisão não é curável por renomeação simples: renomear uma
-     * palavra estrutural quebraria o próprio formato intermédio, e renomear um tipo da lib nunca
-     * corrige nada (o erro real é outro — ex. a gramática restrita de {@code \exists}/{@code
-     * \forall} dentro do bloco {@code function X: contract:} só aceita tipos escalares embutidos,
-     * nunca um identificador de tipo definido pelo utilizador, genérico ou não) — só produz
-     * ficheiros corrompidos após as 5 tentativas (ex.: {@code Function_b_b_b_b_b}), mascarando a
-     * mensagem de erro original do Frama-C que apontava a causa real.
-     */
-    private static final Set<String> PROTECTED_ACSL_STRUCTURAL_WORDS =
-            Set.of(
-                    "requires", "ensures", "assigns", "contract", "function", "at", "assert",
-                    "ghost", "loop", "invariant", "variant", "axiom", "axiomatic", "predicate",
-                    "logic", "type", "include", "behavior", "reads", "admit", "lemma", "assumes",
-                    "return",
-                    "Set", "Tuple", "Relation", "Function", "DSet", "DTuple", "DRelation");
-
-    /** Casa {@code [acsl-import] ficheiro:linha: User Error: [Syntax error] <token>.} no output do Frama-C. */
-    private static final Pattern ACSL_IMPORT_SYNTAX_ERROR_TOKEN =
-            Pattern.compile("\\[acsl-import\\][^\\n]*\\[Syntax error\\]\\s*([A-Za-z_]\\w*)\\s*\\.");
-
-    private static String extractAcslImportSyntaxErrorToken(String framaCOutput) {
-        if (framaCOutput == null) {
-            return null;
-        }
-        Matcher m = ACSL_IMPORT_SYNTAX_ERROR_TOKEN.matcher(framaCOutput);
-        return m.find() ? m.group(1) : null;
-    }
-
-    /**
-     * Renomeia (fronteira de palavra, sufixo {@code _b}) todas as ocorrências de {@code badToken}
-     * nos {@code .acsl} importados e no {@code ghost_operations.ci} — identificador B (variável,
-     * parâmetro, …) que colide com uma palavra reservada do ACSL (ex.: {@code set}).
-     */
-    private static void renameReservedWordCollision(List<Path> acslImportFiles, Path ghostCi, String badToken)
-            throws IOException {
-        Pattern wordPattern =
-                Pattern.compile("(?<![A-Za-z0-9_])" + Pattern.quote(badToken) + "(?![A-Za-z0-9_])");
-        String replacement = badToken + "_b";
-        List<Path> targets = new ArrayList<>(acslImportFiles);
-        if (ghostCi != null && Files.isRegularFile(ghostCi)) {
-            targets.add(ghostCi);
-        }
-        for (Path p : targets) {
-            if (p == null || !Files.isRegularFile(p)) {
-                continue;
-            }
-            String text = Files.readString(p, StandardCharsets.UTF_8);
-            String renamed = wordPattern.matcher(text).replaceAll(Matcher.quoteReplacement(replacement));
-            if (!renamed.equals(text)) {
-                Files.writeString(p, renamed, StandardCharsets.UTF_8);
-            }
-        }
-    }
-
-    /**
-     * Igual a {@link #renameReservedWordCollision}, mas restrito ao texto dentro de blocos {@code
-     * /*@ ... *&#47;} de {@code mergedCode} — nunca ao C "puro" fora deles. Necessário porque
-     * {@code badToken} pode coincidir com um tipo C legítimo já usado, sem relação com a colisão,
-     * nas partes não-ACSL do próprio {@code mergedCode} (ex.: {@code uint16_t} do {@code stdint.h}
-     * colidindo com um conjunto B do mesmo nome): um rename cego no ficheiro inteiro reescreveria
-     * também essas declarações C reais, quebrando a compilação. Ver {@link
-     * #renameReservedWordCollision} para o motivo de existir esta 2ª passada.
-     */
-    private static void renameReservedWordCollisionInAcslCommentsOnly(Path mergedCode, String badToken)
-            throws IOException {
-        if (mergedCode == null || !Files.isRegularFile(mergedCode)) {
-            return;
-        }
-        Pattern wordPattern =
-                Pattern.compile("(?<![A-Za-z0-9_])" + Pattern.quote(badToken) + "(?![A-Za-z0-9_])");
-        String replacement = badToken + "_b";
-        String text = Files.readString(mergedCode, StandardCharsets.UTF_8);
-        List<AcsCommentSpan> spans = AcslCommentSpanScanner.findAllAcsCommentSpans(text);
-        if (spans.isEmpty()) {
-            return;
-        }
-        StringBuilder rebuilt = new StringBuilder(text.length());
-        int last = 0;
-        boolean changed = false;
-        for (AcsCommentSpan span : spans) {
-            rebuilt.append(text, last, span.start);
-            String renamedSpan =
-                    wordPattern.matcher(span.text).replaceAll(Matcher.quoteReplacement(replacement));
-            if (!renamedSpan.equals(span.text)) {
-                changed = true;
-            }
-            rebuilt.append(renamedSpan);
-            last = span.end;
-        }
-        rebuilt.append(text, last, text.length());
-        if (changed) {
-            Files.writeString(mergedCode, rebuilt.toString(), StandardCharsets.UTF_8);
-        }
     }
 
     /**
@@ -334,12 +234,6 @@ public final class FramaCRunner {
      *       fora do âmbito deste sort.
      *   <li>-&gt; 15. Monomorphização/renomeação/normalização de blocos {@code axiomatic}
      *       genéricos para tipos concretos da especificação.
-     *   <li>Última etapa: várias transformações acima (ex. item 9,
-     *       placeGhostOperationSpecsAboveFunctions) fazem a SUA PRÓPRIA remoção do prefixo
-     *       "dummy_" ao inserir texto lido diretamente de ghost_operations.ci — mas nenhuma
-     *       reintroduz uma palavra reservada já curada por {@link #renameReservedWordCollision}: a
-     *       reaplicação dessa cura (self-healing de colisão com palavra reservada) acontece em
-     *       {@link #runFramaC}, DEPOIS desta cadeia, não como uma etapa dela.
      * </ol>
      */
     private static final List<MergedCodePostProcessingStage> MERGED_CODE_POST_PROCESSING_STAGES =
@@ -566,60 +460,20 @@ public final class FramaCRunner {
         importCmd.add("-no-unicode");
         System.out.println("[B2ACSL] Frama-C acsl-import: " + String.join(" ", importCmd));
 
-        // Alguns identificadores B (ex.: uma variável abstrata chamada "set") coincidem com
-        // palavras reservadas do ACSL — o -acsl-import falha com "[Syntax error] <token>.". Em vez
-        // de manter uma lista estática (sempre incompleta) de palavras reservadas, deteta-se o
-        // token exato reportado pelo próprio Frama-C, renomeia-se (sufixo "_b") em todos os .acsl
-        // importados e no ghost_operations.ci, e tenta-se de novo — self-healing, sem risco de
-        // adivinhar mal a lista. Só NÃO se tenta curar se o token colidir for uma das palavras
-        // estruturais que o próprio B2ACSL usa (requires/ensures/logic/…): renomeá-las corromperia
-        // o formato intermédio que o -acsl-import espera.
-        int importExitCode = -1;
-        // Tokens curados nesta ronda (ex.: "set"): ghost_operations.ci normalmente só tem a forma
-        // "dummy_set" (não colide), mas stripDummyPrefixFromMergedCode remove o prefixo "dummy_"
-        // DEPOIS do -acsl-import já ter passado, reintroduzindo a mesma palavra reservada de forma
-        // crua em merged_code.c — o -wp (invocação Frama-C separada) volta a rejeitá-la, só que com
-        // uma mensagem que já não nomeia o token ("unexpected token ','"). Por isso lembra-se aqui
-        // cada token curado para reaplicar a mesma renomeação já feita nos .acsl, depois do strip.
-        Set<String> healedReservedWords = new LinkedHashSet<>();
-        String importOutput = "";
-        for (int attempt = 0; attempt < 5; attempt++) {
-            ProcessBuilder importPb = new ProcessBuilder(importCmd);
-            importPb.directory(cDir.toFile());
-            importPb.redirectOutput(mergedCode.toFile());
-            importPb.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-            Process pImport = importPb.start();
-            boolean importOk = pImport.waitFor(120, TimeUnit.SECONDS);
-            if (!importOk) {
-                pImport.destroyForcibly();
-                return new MergeOutcome(
-                        5, VerificationStatus.IMPORT_TIMEOUT, mergedCode, String.join(" ", importCmd), "");
-            }
-            importExitCode = pImport.exitValue();
-            if (importExitCode == 0) {
-                break;
-            }
-            importOutput =
-                    Files.isRegularFile(mergedCode)
-                            ? Files.readString(mergedCode, StandardCharsets.UTF_8)
-                            : "";
-            String badToken = extractAcslImportSyntaxErrorToken(importOutput);
-            if (badToken == null || PROTECTED_ACSL_STRUCTURAL_WORDS.contains(badToken)) {
-                return new MergeOutcome(
-                        importExitCode, VerificationStatus.IMPORT_ERROR, mergedCode,
-                        String.join(" ", importCmd), importOutput);
-            }
-            System.out.println(
-                    "[B2ACSL] '"
-                            + badToken
-                            + "' colide com palavra reservada do ACSL; renomeando para '"
-                            + badToken
-                            + "_b' em todos os .acsl importados e tentando novamente...");
-            renameReservedWordCollision(acslImportFiles, ghostCi, badToken);
-            healedReservedWords.add(badToken);
+        ProcessBuilder importPb = new ProcessBuilder(importCmd);
+        importPb.directory(cDir.toFile());
+        importPb.redirectOutput(mergedCode.toFile());
+        importPb.redirectError(ProcessBuilder.Redirect.INHERIT);
+        Process pImport = importPb.start();
+        if (!pImport.waitFor(120, TimeUnit.SECONDS)) {
+            pImport.destroyForcibly();
+            return new MergeOutcome(
+                    5, VerificationStatus.IMPORT_TIMEOUT, mergedCode, String.join(" ", importCmd), "");
         }
+        int importExitCode = pImport.exitValue();
         if (importExitCode != 0) {
+            String importOutput =
+                    Files.isRegularFile(mergedCode) ? Files.readString(mergedCode, StandardCharsets.UTF_8) : "";
             return new MergeOutcome(
                     importExitCode, VerificationStatus.IMPORT_ERROR, mergedCode,
                     String.join(" ", importCmd), importOutput);
@@ -631,15 +485,6 @@ public final class FramaCRunner {
         runMergedCodePostProcessingStages(
                 new MergedCodeContext(
                         mergedCode, ghostCi, specificationUsedTypes, allowedLibSymbolsForLemmas, ghostNames));
-        // Última etapa: várias transformações da cadeia acima (ex.
-        // placeGhostOperationSpecsAboveFunctions) fazem a SUA PRÓPRIA remoção do prefixo "dummy_"
-        // ao inserir texto lido diretamente de ghost_operations.ci, reintroduzindo tarde uma
-        // palavra reservada do ACSL (ex. "dummy_set" → "set") já curada mais cedo no .acsl fonte.
-        // Reaplica-se aqui, no fim, para cobrir qualquer reintrodução independentemente de qual
-        // passo a causou.
-        for (String healed : healedReservedWords) {
-            renameReservedWordCollisionInAcslCommentsOnly(mergedCode, healed);
-        }
         return new MergeOutcome(0, VerificationStatus.COMPLETED, mergedCode, String.join(" ", importCmd), "");
     }
 

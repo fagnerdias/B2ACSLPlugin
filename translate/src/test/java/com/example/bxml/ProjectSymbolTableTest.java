@@ -20,7 +20,7 @@ import com.example.bxml.ProjectSymbolTable.Symbol;
  * {@link ProjectSymbolTable}: o mesmo nome na cadeia é um símbolo; um nome abstrato da cadeia com
  * o nome de uma máquina instanciada é o símbolo dessa máquina (homonímia, transitiva); um nome
  * visto por {@code SEES} aponta para o dono; símbolos distintos com o mesmo nome qualificam todos
- * os donos, e um nome gerado repetido para a geração.
+ * os donos, e um nome gerado repetido para a geração; um nome reservado ganha {@code _b}.
  */
 class ProjectSymbolTableTest {
 
@@ -128,5 +128,19 @@ class ProjectSymbolTableTest {
         siblings();
         machine("Outra", "abstraction", ids("Concrete_Variables", "CntA_cnt"));
         assertThrows(IllegalStateException.class, this::table);
+    }
+
+    @Test
+    void reservedNamesGetTheSuffixAndParametersWithReservedNamesAreWarned() throws Exception {
+        // Customer_estr: variável set; safetyflasher: constante uint16_t (typedef de stdint.h)
+        machine("Tipos", "abstraction", ids("Concrete_Constants", "uint16_t"));
+        machine("Conj", "abstraction", refs("Sees", "Tipos") + ids("Abstract_Variables", "set")
+                + "<Operations><Operation name='op'>" + ids("Input_Parameters", "int") + "</Operation></Operations>");
+        TranslationWarnings.reset();
+        ProjectSymbolTable t = table();
+        assertEquals("set_b", t.logicalName("Conj", "set"));
+        assertEquals("uint16_t_b", t.logicalName("Conj", "uint16_t"));
+        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.startsWith("int (parâmetro")),
+                TranslationWarnings.all().toString());
     }
 }

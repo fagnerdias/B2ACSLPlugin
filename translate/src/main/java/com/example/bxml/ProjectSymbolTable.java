@@ -35,6 +35,10 @@ import org.w3c.dom.Element;
  *       param a geração.
  * </ol>
  *
+ * <p>Um nome lógico que é palavra reservada do ACSL ou do C, ou tipo C padrão ({@link
+ * AcslReservedWords}: {@code set}, {@code uint16_t}), ganha o sufixo {@code _b} (eixo E5e). Um
+ * parâmetro, local ou ligador com um desses nomes não tem nome lógico próprio e sai num AVISO.
+ *
  * <p>Conjuntos e valores enumerados não entram: já têm o prefixo da raiz (eixo ES). Colagem por
  * invariante entre nomes diferentes (P27 {@code ab = flag_a}) não é homonímia e continua ghost.
  */
@@ -62,6 +66,10 @@ public final class ProjectSymbolTable {
 
     private record Declared(Kind kind, boolean isAbstract) {}
 
+    /** Construções cujo {@code <Variables>} declara ligadores ou locais. */
+    private static final Set<String> BINDERS = Set.of(
+            "ANY_Sub", "VAR_IN", "LET_Sub", "Quantified_Pred", "Quantified_Exp", "Quantified_Set");
+
     private ProjectSymbolTable(BxmlComponentGraph graph, Path cDir) {
         this.graph = graph;
         for (String root : graph.roots()) {
@@ -76,6 +84,7 @@ public final class ProjectSymbolTable {
                 chain = List.of();
             }
             layers.addAll(chain);
+            warnReservedLocalNames(layers);
             chainNames.put(root, declaredNames(rootEl, chain, layers));
             visible.put(root, visibleRoots(layers));
             instantiatedRoots.put(root, instantiatedRootsBelow(layers));
@@ -263,7 +272,10 @@ public final class ProjectSymbolTable {
         return out;
     }
 
-    /** Nomes lógicos: nome B, ou {@code <Dono>_<nome>} para todos os donos de um nome repetido. */
+    /**
+     * Nomes lógicos: nome B, ou {@code <Dono>_<nome>} para todos os donos de um nome repetido; com
+     * o sufixo {@code _b} quando o resultado é reservado ({@link AcslReservedWords}).
+     */
     private void assignLogicalNames() {
         Map<String, List<Symbol>> byName = new LinkedHashMap<>();
         for (Map.Entry<String, Map<String, Declared>> e : chainNames.entrySet()) {
@@ -278,7 +290,7 @@ public final class ProjectSymbolTable {
         for (Map.Entry<String, List<Symbol>> e : byName.entrySet()) {
             boolean qualify = e.getValue().size() > 1;
             for (Symbol s : e.getValue()) {
-                String n = qualify ? s.owner() + "_" + s.name() : s.name();
+                String n = AcslReservedWords.safe(qualify ? s.owner() + "_" + s.name() : s.name());
                 logical.put(s, n);
             }
             if (qualify) {
@@ -294,6 +306,35 @@ public final class ProjectSymbolTable {
                 throw new IllegalStateException("nome lógico " + e.getValue() + " gerado para "
                         + previous.owner() + "." + previous.name() + " e para "
                         + e.getKey().owner() + "." + e.getKey().name());
+            }
+        }
+    }
+
+    /**
+     * AVISO para cada parâmetro de operação, local ({@code VAR}, {@code LET}) ou ligador ({@code
+     * ANY}, quantificador, compreensão, lambda) de {@code layers} com nome reservado: só constantes
+     * e variáveis têm nome lógico, e o C e o contrato precisam do mesmo nome de parâmetro.
+     */
+    private static void warnReservedLocalNames(List<Element> layers) {
+        for (Element layer : layers) {
+            Set<String> seen = new LinkedHashSet<>();
+            for (String tag : List.of("Input_Parameters", "Output_Parameters", "Variables")) {
+                org.w3c.dom.NodeList lists = layer.getElementsByTagNameNS("*", tag);
+                for (int i = 0; i < lists.getLength(); i++) {
+                    Element list = (Element) lists.item(i);
+                    // Variables de :=, ::, :() são as variáveis atribuídas, não ligadores
+                    if ("Variables".equals(tag) && !BINDERS.contains(((Element) list.getParentNode()).getLocalName())) {
+                        continue;
+                    }
+                    for (Element id : BxmlDomUtils.directExpChildren(list)) {
+                        String n = id.getAttribute("value");
+                        if ("Id".equals(id.getLocalName()) && AcslReservedWords.contains(n) && seen.add(n)) {
+                            TranslationWarnings.add(n + " (parâmetro, local ou ligador de "
+                                    + layer.getAttribute("name") + ") é palavra reservada do ACSL ou do C;"
+                                    + " o -acsl-import não aceita esse nome");
+                        }
+                    }
+                }
             }
         }
     }
