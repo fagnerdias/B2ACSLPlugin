@@ -1,6 +1,5 @@
 package com.example.bxml;
 
-import com.example.AcslLibSymbolDependencyMap;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -311,7 +310,7 @@ public final class GhostOperationsCiGenerator {
             }
         }
         String axiomaticBlock =
-                new DummyGhostAxiomaticBuilder(AcslLibSymbolDependencyMap.instance())
+                new DummyGhostAxiomaticBuilder(com.example.acsl.LibManifest.load())
                         .format(
                                 allGhostEnsureLines,
                                 dummyVarNames,

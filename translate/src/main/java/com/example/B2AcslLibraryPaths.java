@@ -8,7 +8,6 @@ public final class B2AcslLibraryPaths {
     public static final String RESOURCE_ROOT = "lib/B2ACSLLib";
     public static final String RESOURCE_ROOT_SLASH = "/" + RESOURCE_ROOT + "/";
     public static final String DEV_ROOT_RELATIVE = "src/main/resources/" + RESOURCE_ROOT;
-    public static final String SYMBOL_DEPENDENCY_MAP_RESOURCE = "/b2acsl/symbol_dependency_map.json";
 
     private B2AcslLibraryPaths() {}
 

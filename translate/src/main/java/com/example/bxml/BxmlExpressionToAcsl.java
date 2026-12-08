@@ -772,8 +772,7 @@ public final class BxmlExpressionToAcsl {
     }
 
     private static boolean isLibrarySymbol(String name) {
-        com.example.AcslLibSymbolDependencyMap m = com.example.AcslLibSymbolDependencyMap.instance();
-        return !m.isLoaded() || m.allKnownSymbols().contains(name);
+        return com.example.acsl.LibManifest.load().symbolNames().contains(name);
     }
 
     /** Operando {@code index} de um {@code Binary_Exp op}, traduzido e coagido à forma da sua posição (ver {@link BxmlOperandShapes}). */

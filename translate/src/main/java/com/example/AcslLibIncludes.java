@@ -19,18 +19,13 @@ import java.util.regex.Pattern;
 /**
  * Detecta símbolos da {@code B2ACSLLib} no texto ACSL gerado e produz linhas {@code include "..."}
  * para os ficheiros correspondentes. Toda a resolução de dependências é feita exclusivamente a
- * partir de {@code src/main/resources/b2acsl/symbol_dependency_map.json} (gerado por
- * {@code scripts/generate_acsl_symbol_dependency_map.py}) via {@link AcslLibSymbolDependencyMap}.
+ * partir do manifesto da biblioteca ({@link com.example.acsl.LibManifest}, {@code
+ * b2acsl/lib_manifest.json}, gravado por {@code make lib-manifest}).
  *
- * <p>Para cada símbolo {@code s} presente no texto da especificação gerada,
- * {@link AcslLibSymbolDependencyMap#directIncludeClosureForSymbol(String)} devolve o fecho
- * transitivo de ficheiros da biblioteca necessários (includes explícitos no ficheiro definidor).
- * Em seguida, {@link AcslLibSymbolDependencyMap#transitiveLibRelativePathsForSymbols(java.util.Collection)}
- * expande com o grafo {@code dependencies} do JSON, para símbolos usados apenas no corpo de
- * predicados sem {@code include} correspondente (ex.: {@code is_total_function} →
- * {@code is_partial_function}, {@code equals}). Símbolos sobrecarregados (ex.: {@code first}, {@code ran},
- * {@code equals}) têm todos os seus ficheiros definidores incluídos — são sobrecargas de tipo
- * distintas e coexistem sem conflito em ACSL.
+ * <p>Para cada símbolo {@code s} chamado no texto da especificação gerada, entram os arquivos das
+ * sobrecargas de {@code s} e o seu fecho no grafo de arquivos do manifesto: includes explícitos e os
+ * arquivos das declarações que as suas usam, resolvidas por tipo ({@code is_partial_function} usa o
+ * {@code ran} de relação; {@code disjoint}, o {@code equals} de conjunto).
  *
  * <p>Usos de {@code NAT}, {@code NAT1}, {@code INT} ou {@code BOOL} como identificadores incluem
  * {@code set_functions/variables.acsl}.
@@ -358,8 +353,8 @@ public final class AcslLibIncludes {
 
     /**
      * Símbolos da biblioteca conhecidos cujo ficheiro definidor está no fecho transitivo calculado
-     * por {@link #transitiveLibRelativePathsForScan}. Usa {@link AcslLibSymbolDependencyMap} para
-     * o mapeamento file → symbols.
+     * por {@link #transitiveLibRelativePathsForScan} (o primeiro arquivo das suas sobrecargas, no
+     * manifesto).
      */
     public static Set<String> allowedLibSymbolsForTransitiveIncludes(
             String acslText, String extraTextForSymbolScan) throws IOException {
@@ -367,11 +362,11 @@ public final class AcslLibIncludes {
         if (paths.isEmpty()) {
             return Set.of();
         }
-        AcslLibSymbolDependencyMap m = AcslLibSymbolDependencyMap.instance();
+        com.example.acsl.LibManifest m = com.example.acsl.LibManifest.load();
         Set<String> out = new LinkedHashSet<>();
-        for (String sym : m.allKnownSymbols()) {
-            String defFile = m.definingFile(sym);
-            if (defFile != null && paths.contains(defFile)) {
+        for (String sym : m.symbolNames()) {
+            List<String> defs = m.filesOf(sym);
+            if (!defs.isEmpty() && paths.contains(defs.get(0))) {
                 out.add(sym);
             }
         }
@@ -667,44 +662,16 @@ public final class AcslLibIncludes {
     }
 
     /**
-     * Resolve os caminhos relativos de ficheiros da biblioteca necessários para o texto ACSL dado.
-     * Usa exclusivamente o {@link AcslLibSymbolDependencyMap} (gerado a partir da análise da
-     * {@code B2ACSLLib}); não contém casos especiais por símbolo.
+     * Arquivos da biblioteca de que o texto ACSL dado precisa: para cada símbolo do {@link
+     * com.example.acsl.LibManifest} chamado no texto, os arquivos das suas sobrecargas e tudo de que
+     * dependem (includes e usos resolvidos por tipo).
      */
-    private static boolean warnedUnloadedSymbolDependencyMap = false;
-
     private static List<String> orderedLibRelativePaths(String acslText) {
-        AcslLibSymbolDependencyMap m = AcslLibSymbolDependencyMap.instance();
+        com.example.acsl.LibManifest m = com.example.acsl.LibManifest.load();
         LinkedHashSet<String> files = new LinkedHashSet<>();
-
-        if (!m.isLoaded() && !warnedUnloadedSymbolDependencyMap) {
-            // Sem este mapa, TODO include baseado em símbolo da lib (belongs, couple,
-            // function_apply, …) é omitido em silêncio — só os 4 casos hardcoded abaixo
-            // (NAT/succ/pred/integer_pow) sobrevivem. O sintoma real só aparece bem mais tarde,
-            // como "unbound logic function"/"unbound logic variable" no -acsl-import, sem
-            // qualquer pista de que a causa é este recurso em falta — avisar aqui, uma vez por
-            // execução, poupa esse desvio de diagnóstico.
-            warnedUnloadedSymbolDependencyMap = true;
-            System.err.println(
-                    "[B2ACSL] AVISO: b2acsl/symbol_dependency_map.json não carregou (recurso "
-                            + "ausente/inválido no classpath) — includes da lib baseados em símbolo "
-                            + "ficam TODOS omitidos; regenerar com "
-                            + "scripts/generate_acsl_symbol_dependency_map.py e recompilar.");
-        }
-
-        if (m.isLoaded()) {
-            LinkedHashSet<String> foundSymbols = new LinkedHashSet<>();
-            for (String sym : m.allKnownSymbols()) {
-                if (containsSymbolCall(acslText, sym)) {
-                    foundSymbols.add(sym);
-                    files.addAll(m.directIncludeClosureForSymbol(sym));
-                }
-            }
-            // Corpos de predicados/funções da lib referenciam outros símbolos sem include explícito
-            // no ficheiro (ex.: is_total.acsl → is_partial_function, equals(...)). O grafo
-            // "dependencies" + transitiveLibRelativePathsForSymbols cobre esses ficheiros.
-            if (!foundSymbols.isEmpty()) {
-                files.addAll(m.transitiveLibRelativePathsForSymbols(foundSymbols));
+        for (String sym : m.symbolNames()) {
+            if (containsSymbolCall(acslText, sym)) {
+                for (String f : m.filesOf(sym)) files.addAll(m.fileClosure(f));
             }
         }
 

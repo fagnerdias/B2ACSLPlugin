@@ -18,7 +18,6 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
-import com.example.AcslLibSymbolDependencyMap;
 import com.example.B2AcslLibraryPaths;
 
 /**
@@ -33,17 +32,11 @@ final class DummyGhostAxiomaticBuilder {
             Pattern.compile("\\b" + GhostNamespace.LIB_PREFIX + "([A-Za-z][A-Za-z0-9_]*)\\b");
 
 
-    private static final Pattern DECL_LINE =
-            Pattern.compile(
-                    "^(logic|predicate|type)\\s+(.+)$", Pattern.MULTILINE);
+    /** Declarações da biblioteca (assinaturas das sobrecargas, constantes). */
+    private final com.example.acsl.LibManifest lib;
 
-    private static final Pattern DECL_NAME_BEFORE_PAREN =
-            Pattern.compile("\\b([A-Za-z][A-Za-z0-9_]*)(?:<[^>]*>)?\\s*$");
-
-    private final AcslLibSymbolDependencyMap symMap;
-
-    DummyGhostAxiomaticBuilder(AcslLibSymbolDependencyMap symMap) {
-        this.symMap = symMap != null ? symMap : AcslLibSymbolDependencyMap.instance();
+    DummyGhostAxiomaticBuilder(com.example.acsl.LibManifest lib) {
+        this.lib = lib;
     }
 
     String format(
@@ -119,21 +112,12 @@ final class DummyGhostAxiomaticBuilder {
                                         seesGraph, importsGraph)
                                 : BxmlSetsTranslator.listEnumeratedSets(machineEl);
         Set<String> libSymbols = collectGhostLibSymbols(ghostText);
-        boolean needsNat = Pattern.compile("\\bdlib_NAT\\b").matcher(ghostText).find();
-        boolean needsNat1 = Pattern.compile("\\bdlib_NAT1\\b").matcher(ghostText).find();
-        boolean needsInt = Pattern.compile("\\bdlib_INT\\b").matcher(ghostText).find();
-        boolean needsBool = Pattern.compile("\\bdlib_BOOL\\b").matcher(ghostText).find();
 
         StringBuilder sb = new StringBuilder();
         sb.append("/*@\n");
         sb.append("    axiomatic dummy_ghost {\n\n");
 
-        if (!libSymbols.isEmpty()
-                || needsNat
-                || needsNat1
-                || needsInt
-                || needsBool
-                || !enumeratedSets.isEmpty()) {
+        if (!libSymbols.isEmpty() || !enumeratedSets.isEmpty()) {
             appendBaseDummyTypes(sb);
         }
 
@@ -193,25 +177,6 @@ final class DummyGhostAxiomaticBuilder {
             }
         }
 
-        if (needsNat) {
-            sb.append("        logic DSet<integer> dlib_NAT;\n\n");
-        }
-
-        if (needsNat1) {
-            sb.append("        logic DSet<integer> dlib_NAT1;\n\n");
-        }
-
-        if (needsInt) {
-            sb.append("        logic DSet<integer> dlib_INT;\n\n");
-        }
-
-        if (needsBool) {
-            // BOOL é Set<boolean> no lado real (set_functions/variables.acsl) — DSet<integer>
-            // aqui produzia "no such predicate dlib_becomes_element_of(boolean, DSet<integer>)"
-            // sempre que uma variável B BOOL usasse "v :: BOOL" (becomes_element_of(v, BOOL)
-            // com v:boolean).
-            sb.append("        logic DSet<boolean> dlib_BOOL;\n\n");
-        }
 
         sb.append("    }\n*/\n");
 
@@ -270,7 +235,7 @@ final class DummyGhostAxiomaticBuilder {
         }
         Matcher m = GHOST_LIB_SYMBOL.matcher(ghostText);
         while (m.find()) {
-            if (symMap.definingFile(m.group(1)) != null) {
+            if (!lib.overloads(m.group(1)).isEmpty()) {
                 out.add(m.group(1));
             }
         }
@@ -278,80 +243,21 @@ final class DummyGhostAxiomaticBuilder {
     }
 
     /**
-     * Alguns símbolos da lib têm MAIS DE UM ficheiro definidor — sobrecargas por aridade/tipo (ex.
-     * {@code becomes_element_of}: 3 args genérico {@code Function<A,B>} em {@code
-     * function_functions/}, 2 args concreto {@code integer} em {@code set_functions/}). Antes só se
-     * emitia a assinatura do {@code definingFile} "canónico" (o primeiro), então um projeto cujo
-     * texto ghost só usasse a OUTRA sobrecarga (ex.: {@code ee :: ELEM} → forma de 2 args) ficava
-     * sem a declaração dummy certa — Frama-C via a chamada de 2 args contra a assinatura de 3 args
-     * declarada e rejeitava com "incompatible types". Usa {@link
-     * AcslLibSymbolDependencyMap#allFilesForSymbol} (já usado para resolução de includes do lado
-     * não-ghost) e emite uma declaração dummy por ficheiro — ACSL permite sobrecarga por
-     * aridade/tipo, tal como o lado não-ghost já faz com dois blocos {@code axiomatic} separados.
+     * As assinaturas dummy de {@code libSymbol}: uma por sobrecarga do manifesto ({@code
+     * becomes_element_of} de 3 argumentos genérico e de 2 com {@code integer}; o ghost pode usar
+     * qualquer uma), na forma de uma linha de {@link com.example.acsl.LibManifest.Decl#signature},
+     * com os tipos D e o prefixo {@code dlib_}.
      */
     private String loadDummySignature(String libSymbol) {
-        List<String> files = symMap.allFilesForSymbol(libSymbol);
-        if (files.isEmpty()) {
-            return null;
-        }
         List<String> decls = new ArrayList<>();
-        for (String rel : files) {
-            if (rel == null || rel.isBlank()) {
-                continue;
-            }
-            String text = readLibFile(rel);
-            if (text == null || text.isBlank()) {
-                continue;
-            }
-            String signature = extractSignature(text, libSymbol);
-            if (signature == null || signature.isBlank()) {
-                continue;
-            }
-            String rewritten = rewriteSignatureForDummy(signature, libSymbol);
-            if (rewritten != null && !rewritten.isBlank() && !decls.contains(rewritten)) {
-                decls.add(rewritten);
-            }
+        for (com.example.acsl.LibManifest.Decl d : lib.overloads(libSymbol)) {
+            String rewritten = rewriteSignatureForDummy(d.signature(), libSymbol);
+            if (!decls.contains(rewritten)) decls.add(rewritten);
         }
         if (decls.isEmpty()) {
             return null;
         }
         return String.join("\n\n        ", decls);
-    }
-
-    private static String extractSignature(String libText, String symbolName) {
-        String body = stripComments(libText);
-        Matcher block = Pattern.compile("axiomatic\\s+\\w+\\s*\\{").matcher(body);
-        while (block.find()) {
-            int start = block.end();
-            int end = findMatchingBrace(body, start - 1);
-            if (end < 0) {
-                continue;
-            }
-            String axiomaticBody = body.substring(start, end);
-            for (String line : axiomaticBody.split("\n")) {
-                String trimmed = line.trim();
-                if (trimmed.isEmpty()
-                        || trimmed.startsWith("include ")
-                        || trimmed.startsWith("axiom ")
-                        || trimmed.startsWith("axiomatic ")) {
-                    continue;
-                }
-                Matcher dm = DECL_LINE.matcher(trimmed);
-                if (!dm.find()) {
-                    continue;
-                }
-                String decl = dm.group(2).trim();
-                decl = stripDefaultBody(decl);
-                if (!decl.endsWith(";")) {
-                    decl = decl + ";";
-                }
-                String declName = declarationName(trimmed);
-                if (symbolName.equals(declName)) {
-                    return (trimmed.startsWith("predicate") ? "predicate " : "logic ") + decl;
-                }
-            }
-        }
-        return null;
     }
 
     private static String rewriteSignatureForDummy(String signature, String libSymbol) {
@@ -375,16 +281,6 @@ final class DummyGhostAxiomaticBuilder {
         rest = GhostTypes.inText(rest);
         rest = prefixLibCallsInSignature(rest);
         return kind + rest;
-    }
-
-    private static String declarationName(String trimmed) {
-        int paren = trimmed.indexOf('(');
-        if (paren < 0) {
-            return null;
-        }
-        String before = trimmed.substring(0, paren).trim();
-        Matcher m = DECL_NAME_BEFORE_PAREN.matcher(before);
-        return m.find() ? m.group(1) : null;
     }
 
     /** Ver {@link GhostNamespace#prefixLibrary}: só as chamadas e as constantes de aridade 0. */
@@ -520,72 +416,6 @@ final class DummyGhostAxiomaticBuilder {
             String logicType = BxmlTypeRegistry.hasTypref(e) ? ctx.types().variableLogicTypeOf(e) : null;
             sb.append("        logic ").append(GhostTypes.of(logicType)).append(" dummy_").append(name.trim()).append(";\n\n");
         }
-    }
-
-    private static String readLibFile(String relPath) {
-        Path disk = B2AcslLibraryPaths.devRoot().resolve(relPath);
-        if (Files.isRegularFile(disk)) {
-            try {
-                return Files.readString(disk);
-            } catch (IOException ignored) {
-            }
-        }
-        try (InputStream in =
-                DummyGhostAxiomaticBuilder.class.getResourceAsStream(
-                        B2AcslLibraryPaths.classpathResource(relPath))) {
-            if (in == null) {
-                return null;
-            }
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            return null;
-        }
-    }
-
-    private static String stripComments(String text) {
-        return text.replaceAll("/\\*.*?\\*/", " ").replaceAll("//[^\n]*", " ");
-    }
-
-    private static int findMatchingBrace(String s, int openIdx) {
-        int depth = 0;
-        for (int i = openIdx; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '{') depth++;
-            else if (c == '}') {
-                depth--;
-                if (depth == 0) return i;
-            }
-        }
-        return -1;
-    }
-
-    /** Remove corpo default {@code = …} ou {@code =} pendente (declaração multilinha na lib). */
-    private static String stripDefaultBody(String decl) {
-        int eq = indexOfTopLevelEquals(decl);
-        if (eq >= 0) {
-            decl = decl.substring(0, eq).trim();
-        }
-        int semi = decl.indexOf(';');
-        if (semi >= 0) {
-            decl = decl.substring(0, semi + 1);
-        }
-        return decl.replaceAll("\\s*=\\s*$", "").trim();
-    }
-
-    private static int indexOfTopLevelEquals(String decl) {
-        int depth = 0;
-        for (int i = 0; i < decl.length(); i++) {
-            char c = decl.charAt(i);
-            if (c == '(') depth++;
-            else if (c == ')') depth--;
-            else if (c == '=' && depth == 0) {
-                if (i + 1 < decl.length() && decl.charAt(i + 1) == '=') {
-                    continue;
-                }
-                return i;
-            }
-        }
-        return -1;
     }
 
     private static String joinLines(List<String> lines) {

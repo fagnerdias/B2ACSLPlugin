@@ -8,7 +8,6 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import com.example.AcslLibSymbolDependencyMap;
 
 /**
  * Nomes do universo ghost ({@code ghost_operations.ci}) de uma máquina: um mapa direto nome → nome
@@ -45,7 +44,8 @@ public final class GhostNamespace {
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Pattern COMPREHENSION = Pattern.compile("(?:\\w+__)?set_comprehension_\\d+");
     /** Constantes de aridade 0 da biblioteca (os conjuntos predefinidos de B). */
-    static final List<String> LIB_CONSTANTS = List.of("NAT1", "NAT", "INT", "BOOL");
+    /** Constantes da biblioteca ({@code NAT}, {@code BOOL}, {@code succ}): as do manifesto. */
+    static final Set<String> LIB_CONSTANTS = com.example.acsl.LibManifest.load().constantNames();
     private static final String INTEGER_CAST = "(integer)";
 
     /** nome no texto → nome ghost. */
@@ -143,7 +143,7 @@ public final class GhostNamespace {
      */
     static String prefixLibrary(String text) {
         if (text == null || text.isEmpty()) return text;
-        Set<String> functions = AcslLibSymbolDependencyMap.instance().allKnownSymbols();
+        Set<String> functions = com.example.acsl.LibManifest.load().symbolNames();
         Matcher m = IDENTIFIER.matcher(text);
         StringBuilder out = new StringBuilder(text.length() + 16);
         int last = 0;

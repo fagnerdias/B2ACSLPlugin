@@ -1,4 +1,4 @@
-.PHONY: build-jar build-native build-installer clean run build-rules compare gui
+.PHONY: build-jar build-native build-installer clean run build-rules lib-manifest compare gui
 
 APP_NAME ?= B2ACSLExec
 MAIN_CLASS ?= com.example.Main
@@ -86,6 +86,14 @@ run: build-jar
 # clone gives the committed jar the same mtime as its sources; the committed .asm files are kept.
 build-rules:
 	$(MAKE) -C rules -B -o transformations/BXML2ACSL.asm -o transformations/ACSL2Text.asm jar
+
+# Manifesto da B2ACSLLib (com.example.acsl.LibManifest): cada declaração com tipos, arquivo, bloco
+# axiomatic e as declarações que usa, resolvidas por tipo. Regravar depois de mudar a biblioteca;
+# o LibManifestTest falha quando o manifesto gravado não bate com ela.
+LIB_DIR := translate/src/main/resources/lib/B2ACSLLib
+lib-manifest:
+	$(MVN) -q -DskipTests -pl cli -am package
+	java -cp "$(UBER_JAR)" com.example.acsl.LibManifest "$(LIB_DIR)" translate/src/main/resources/b2acsl/lib_manifest.json
 
 # B2ACSLPlugin x B2ACSLRules comparison (comparator/README.md), e.g.:
 #   make compare COMPARE_ARGS="--example AddRunner"
