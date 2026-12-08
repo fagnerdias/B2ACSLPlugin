@@ -270,8 +270,7 @@ final class CrossMachineBxmlLoader {
         if (absOp != null) {
             Element body = BxmlDomUtils.firstChildElement(absOp, "Body");
             if (body != null) {
-                GhostOperationsCiGenerator.collectAssignedAbstractVarsInBody(
-                        body, BxmlMachineVariables.declaredVariableNames(abstractEl), written);
+                written.addAll(WriteSetAnalyzer.written(body, BxmlMachineVariables.declaredVariableNames(abstractEl)));
             }
         }
         java.util.Set<String> related = new java.util.LinkedHashSet<>(written);

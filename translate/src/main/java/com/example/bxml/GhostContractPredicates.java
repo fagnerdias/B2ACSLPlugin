@@ -41,7 +41,7 @@ public final class GhostContractPredicates {
         if (machineEl == null || candidateNames == null || candidateNames.isEmpty()) {
             return out;
         }
-        GhostOperationsCiGenerator.collectAssignedAbstractVarsInInit(machineEl, candidateNames, out);
+        out.addAll(WriteSetAnalyzer.writtenByInitialisation(machineEl, candidateNames));
         return out;
     }
 
@@ -100,7 +100,7 @@ public final class GhostContractPredicates {
         }
         Element body = BxmlDomUtils.firstChildElement(operation, "Body");
         if (body == null) return out;
-        GhostOperationsCiGenerator.collectAssignedAbstractVarsInBody(body, abstractVariableNames, out);
+        out.addAll(WriteSetAnalyzer.written(body, abstractVariableNames));
         return out;
     }
 

@@ -759,10 +759,8 @@ public final class BxmlOperationsTranslator {
         if (realStateVariables.isEmpty()) {
             return false;
         }
-        Set<String> realStateAssigned = new LinkedHashSet<>();
-        GhostOperationsCiGenerator.collectAssignedAbstractVarsInBody(body, realStateVariables, realStateAssigned);
-        Set<String> ghostAssigned = new LinkedHashSet<>();
-        GhostOperationsCiGenerator.collectAssignedAbstractVarsInBody(body, abstractVariableNames, ghostAssigned);
+        Set<String> realStateAssigned = WriteSetAnalyzer.written(body, realStateVariables);
+        Set<String> ghostAssigned = WriteSetAnalyzer.written(body, abstractVariableNames);
         List<String> kept =
                 GhostStateClauses.withoutRealStateOnlyClauses(bodyEnsuresOnly, ghostAssigned, realStateVariables);
         return GhostStateClauses.callAtEntry(

@@ -634,9 +634,7 @@ public final class GhostOperationsCiGenerator {
             if (!(n instanceof Element op) || !"Operation".equals(op.getLocalName())) continue;
             if (!GhostContractPredicates.operationBodyHasAnySub(op)) continue;
             Element body = BxmlDomUtils.firstChildElement(op, "Body");
-            Set<String> written = new LinkedHashSet<>();
-            if (body != null) collectAssignedAbstractVarsInBody(body, vars, written);
-            if (!written.isEmpty()) return true;
+            if (!WriteSetAnalyzer.written(body, vars).isEmpty()) return true;
         }
         return false;
     }
@@ -688,7 +686,7 @@ public final class GhostOperationsCiGenerator {
             initEnsures = List.of();
         }
         Set<String> initAssigned = new LinkedHashSet<>();
-        collectAssignedAbstractVarsInInit(abstractMachineEl, abstractSet, initAssigned);
+        initAssigned.addAll(WriteSetAnalyzer.writtenByInitialisation(abstractMachineEl, abstractSet));
         initEnsures = GhostStateClauses.withoutRealStateOnlyClauses(initEnsures, initAssigned, logicOnlyVars);
         if (!initAssigned.isEmpty()) {
             List<String> prefixedInitEnsures = new ArrayList<>();
@@ -719,8 +717,7 @@ public final class GhostOperationsCiGenerator {
 
                 Element body = BxmlDomUtils.firstChildElement(op, "Body");
                 if (body == null) continue;
-                Set<String> assigned = new LinkedHashSet<>();
-                collectAssignedAbstractVarsInBody(body, abstractSet, assigned);
+                Set<String> assigned = WriteSetAnalyzer.written(body, abstractSet);
 
                 // Entrada que é um array C (B: "p : A --> B" na pré-condição): como no contrato real
                 // (BxmlOperationsTranslator#rewriteEnsuresAndLoopsForArrayBackedParams), o texto lê
@@ -1439,119 +1436,6 @@ public final class GhostOperationsCiGenerator {
         return t != null && t.startsWith("\\list");
     }
 
-    static void collectAssignedAbstractVarsInInit(
-            Element machineEl, Set<String> abstractSet, Set<String> out) {
-        Element init = BxmlDomUtils.firstChildElement(machineEl, "Initialisation");
-        if (init == null) return;
-        collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(init), abstractSet, out);
-    }
-
-    static void collectAssignedAbstractVarsInBody(
-            Element body, Set<String> abstractSet, Set<String> out) {
-        Element sub = BxmlDomUtils.firstSubChild(body);
-        collectAssignedInSubstitution(sub, abstractSet, out);
-    }
-
-    private static void collectAssignedInSubstitution(Element sub, Set<String> abstractSet, Set<String> out) {
-        if (sub == null) return;
-        String ln = sub.getLocalName();
-        switch (ln) {
-            case "Assignement_Sub", "Becomes_In", "Becomes_Such_That" -> {
-                Element vars = BxmlDomUtils.firstChildElement(sub, "Variables");
-                if (vars == null) return;
-                for (Element id : BxmlDomUtils.directExpChildren(vars)) {
-                    String overridden = functionOverrideTargetName(id);
-                    if (overridden != null) {
-                        if (abstractSet.contains(overridden)) out.add(overridden);
-                        continue;
-                    }
-                    // r'f := E escreve o registo r (P16 espelhar: pos_c'px := pos_c'py; antes o
-                    // frame saía assigns \nothing)
-                    Element target = id;
-                    while ("Record_Field_Access".equals(target.getLocalName())) {
-                        Element base = BxmlDomUtils.firstNonAttrElementChild(target);
-                        if (base == null) break;
-                        target = base;
-                    }
-                    if (!"Id".equals(target.getLocalName())) continue;
-                    String v = target.getAttribute("value");
-                    if (abstractSet.contains(v)) out.add(v);
-                }
-            }
-            case "Nary_Sub" -> {
-                String op = sub.getAttribute("op");
-                if (";".equals(op) || "||".equals(op)) {
-                    // sequencial (;) e paralelo (||): percorrer todos os filhos
-                    NodeList children = sub.getChildNodes();
-                    for (int i = 0; i < children.getLength(); i++) {
-                        Node n = children.item(i);
-                        if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-                        Element ch = (Element) n;
-                        if ("Attr".equals(ch.getLocalName())) continue;
-                        collectAssignedInSubstitution(ch, abstractSet, out);
-                    }
-                } else {
-                    // CHOICE: todos os ramos (só o 1º deixava o assigns menor que o que a operação escreve)
-                    for (Node n = sub.getFirstChild(); n != null; n = n.getNextSibling()) {
-                        if (n instanceof Element ch && !"Attr".equals(ch.getLocalName())) {
-                            collectAssignedInSubstitution(ch, abstractSet, out);
-                        }
-                    }
-                }
-            }
-            case "Bloc_Sub" -> collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(sub), abstractSet, out);
-            case "If_Sub" -> {
-                // Coleta assigns do ramo THEN (e ELSE, se existir)
-                Element thenEl = BxmlDomUtils.firstChildElement(sub, "Then");
-                if (thenEl != null) {
-                    collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(thenEl), abstractSet, out);
-                }
-                Element elseEl = BxmlDomUtils.firstChildElement(sub, "Else");
-                if (elseEl != null) {
-                    collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(elseEl), abstractSet, out);
-                }
-            }
-            case "Select" -> collectAssignedInSelect(sub, abstractSet, out);
-            case "ANY_Sub" -> {
-                Element thenEl = BxmlDomUtils.firstChildElement(sub, "Then");
-                if (thenEl != null) {
-                    collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(thenEl), abstractSet, out);
-                }
-            }
-            case "Skip" -> { }
-            // LET, CASE, ASSERT, …: desce nos filhos (o frame ghost tem de cobrir o que escrevem)
-            default -> {
-                for (Node n = sub.getFirstChild(); n != null; n = n.getNextSibling()) {
-                    if (n instanceof Element ch && !"Attr".equals(ch.getLocalName())) {
-                        collectAssignedInSubstitution(ch, abstractSet, out);
-                    }
-                }
-            }
-        }
-    }
-
-    private static void collectAssignedInSelect(
-            Element select, Set<String> abstractSet, Set<String> out) {
-        Element whenClauses = BxmlDomUtils.firstChildElement(select, "When_Clauses");
-        if (whenClauses != null) {
-            NodeList children = whenClauses.getChildNodes();
-            for (int i = 0; i < children.getLength(); i++) {
-                Node n = children.item(i);
-                if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element when = (Element) n;
-                if (!"When".equals(when.getLocalName())) continue;
-                Element thenEl = BxmlDomUtils.firstChildElement(when, "Then");
-                if (thenEl != null) {
-                    collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(thenEl), abstractSet, out);
-                }
-            }
-        }
-        Element elseEl = BxmlDomUtils.firstChildElement(select, "Else");
-        if (elseEl != null) {
-            collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(elseEl), abstractSet, out);
-        }
-    }
-
     /** Nomes em {@code Abstract_Variables} (ordem do BXML). */
     public static List<String> listAbstractVariableNames(Element machineEl) {
         return listVariableNames(machineEl, "Abstract_Variables");
@@ -1614,19 +1498,6 @@ public final class GhostOperationsCiGenerator {
      * was ever generated for the operation (fell back to {@code assigns \nothing;}). Returns the
      * base function/variable name, or {@code null} if {@code e} isn't this shape.
      */
-    private static String functionOverrideTargetName(Element e) {
-        if (e == null || !"Binary_Exp".equals(e.getLocalName()) || !"(".equals(e.getAttribute("op"))) {
-            return null;
-        }
-        List<Element> children = BxmlDomUtils.directExpChildren(e);
-        if (children.isEmpty()) return null;
-        Element first = children.get(0);
-        if ("Id".equals(first.getLocalName())) {
-            return first.getAttribute("value");
-        }
-        return functionOverrideTargetName(first);
-    }
-
     /** Visibilidade de pacote: reaproveitado por {@link BxmlOperationsTranslator} (mesmo fim). */
     record Param(String type, String name) {}
 
