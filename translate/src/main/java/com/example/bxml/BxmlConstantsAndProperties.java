@@ -216,7 +216,7 @@ public final class BxmlConstantsAndProperties {
                     String idName = pair[0].getAttribute("value");
                     List<String> boundVars = lambdaBoundVarNames(pair[1]);
                     if (!boundVars.isEmpty()) {
-                        String lambdaCall = BxmlExpressionToAcsl.translate(pair[1], ctx);
+                        String lambdaCall = GeneralizedQuantifierTranslator.lambdaPointCall(pair[1], ctx);
                         String idCall = idName + "(" + String.join(", ", boundVars) + ")";
                         String quantVars = "integer " + String.join(", ", boundVars);
                         String axiomName = axiomNameForProperty(machineName, e, propIndex);

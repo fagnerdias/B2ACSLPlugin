@@ -81,7 +81,9 @@ public record ExpressionSort(Kind kind, int listDepth, boolean undecided) {
         return switch (exp.getLocalName()) {
             case "Id" -> ofId(exp, ctx);
             case "EmptySeq" -> list(1);
-            case "Quantified_Exp" -> "%".equals(exp.getAttribute("type").trim()) ? UNKNOWN : ofNodeType(exp, ctx);
+            // lambda: termo de relação (mapa) ou \list (forma de sequência), decidido uma vez (E7b)
+            case "Quantified_Exp" -> !"%".equals(exp.getAttribute("type").trim()) ? ofNodeType(exp, ctx)
+                    : GeneralizedQuantifierTranslator.isMapModelLambda(exp, ctx) ? RELATION : list(1);
             case "Binary_Exp" -> ofBinary(exp, op, args, ctx);
             case "Unary_Exp" -> switch (op) {
                 // front/tail/rev/conc viram as funções de \list da biblioteca

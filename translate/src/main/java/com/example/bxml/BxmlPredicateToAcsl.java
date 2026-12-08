@@ -182,6 +182,11 @@ public final class BxmlPredicateToAcsl {
         if (":".equals(op)) {
             return translateMembershipComparison(leftEl, rightEl, ctx);
         }
+        if ("=".equals(op)) {
+            // a forma da igualdade é decidida pelos nós antes de traduzir os lados: traduzir um
+            // % como operando registaria um termo de relação que a forma pontual não usa
+            return translateEqualityComparison(leftEl, rightEl, ctx);
+        }
         String left = BxmlExpressionToAcsl.translate(leftEl, ctx);
         String right = BxmlExpressionToAcsl.translate(rightEl, ctx);
         if (java.util.Set.of("<:", "/<:", "<<:", "/<<:").contains(op)) {
@@ -201,15 +206,12 @@ public final class BxmlPredicateToAcsl {
         if ("/<<:".equals(op)) {
             return "not_strict_inclusion(" + left + ", " + right + ")";
         }
-        if ("=".equals(op) || "!=".equals(op)) {
+        if ("!=".equals(op)) {
             // registo = registo (P16 pos_c = pos): campo a campo
             String fieldwise = BxmlExpressionToAcsl.formatRecordVariableEquality(leftEl, rightEl, ctx);
             if (fieldwise != null) {
-                return "=".equals(op) ? fieldwise : "!(" + fieldwise + ")";
+                return "!(" + fieldwise + ")";
             }
-        }
-        if ("=".equals(op)) {
-            return translateEqualityComparison(leftEl, rightEl, left, right, ctx);
         }
         if ("!=".equals(op)) {
             String bool = BxmlExpressionToAcsl.formatBoolEquality(leftEl, rightEl, ctx);
@@ -477,15 +479,19 @@ public final class BxmlPredicateToAcsl {
         return "belongs(" + fieldRef + ", " + typeText + ")";
     }
 
-    private static String translateEqualityComparison(
-            Element leftEl, Element rightEl, String left, String right, BxmlTranslateContext ctx) {
+    private static String translateEqualityComparison(Element leftEl, Element rightEl, BxmlTranslateContext ctx) {
+        // registo = registo (P16 pos_c = pos): campo a campo
+        String fieldwise = BxmlExpressionToAcsl.formatRecordVariableEquality(leftEl, rightEl, ctx);
+        if (fieldwise != null) {
+            return fieldwise;
+        }
         // x = bool(P), valor C = E: a decisão BOOL única (BxmlExpressionToAcsl#formatBoolEquality);
         // termo lógico = TRUE/FALSE cai no == geral abaixo
         String bool = BxmlExpressionToAcsl.formatBoolEquality(leftEl, rightEl, ctx);
         if (bool != null) {
             return bool;
         }
-        String listRelation = BxmlOperandShapes.listRelationEquality(leftEl, left, rightEl, right, ctx);
+        String listRelation = BxmlOperandShapes.listRelationEquality(leftEl, rightEl, ctx);
         if (listRelation != null) {
             return listRelation;
         }
@@ -498,6 +504,8 @@ public final class BxmlPredicateToAcsl {
         setValuedLambdaEq =
                 GeneralizedQuantifierTranslator.setValuedMapLambdaPointwiseEquality(rightEl, leftEl, ctx);
         if (setValuedLambdaEq != null) return setValuedLambdaEq;
+        String left = BxmlExpressionToAcsl.translate(leftEl, ctx);
+        String right = BxmlExpressionToAcsl.translate(rightEl, ctx);
         if (ExpressionSort.equalsBySort(leftEl, rightEl, ctx)) {
             return "equals(" + left + ", " + right + ")";
         }

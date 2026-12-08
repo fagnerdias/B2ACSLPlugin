@@ -249,6 +249,11 @@ public final class BxmlTypeRegistry {
                 this::registerCartesianRelationType);
     }
 
+    /** Tipo lógico ACSL de {@code t} ({@link AcslTypes#logicType}), com os aliases desta máquina. */
+    public String logicTypeOf(BType t) {
+        return AcslTypes.logicType(t, this::registerCartesianRelationType);
+    }
+
     /** Relação de {@code left} em {@code right} ({@link AcslTypes#relationType}), com os aliases desta máquina. */
     public String relationType(BType left, BType right) {
         return AcslTypes.relationType(left, right, this::registerCartesianRelationType);

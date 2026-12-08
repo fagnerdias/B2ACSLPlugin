@@ -60,6 +60,23 @@ final class GeneralizedQuantifierTranslator {
         if (!"%".equals(type)) {
             return Unsupported.marker("Quantified_Exp " + type);
         }
+        return translateLambda(qe, false, ctx);
+    }
+
+    /**
+     * Chamada pontual {@code lambda_funcNN(livres, x1, .., xn)} da lambda {@code qe} (forma de mapa),
+     * com as variáveis ligadas livres: só para quem as liga ({@code \forall x; P ==> V(x) == ..},
+     * constante lambda {@code \forall xs; C(xs) <==> ..}).
+     */
+    static String lambdaPointCall(Element qe, BxmlTranslateContext ctx) {
+        return translateLambda(qe, true, ctx);
+    }
+
+    /**
+     * {@code % x.(P | E)}: sequência ({@code \list}) quando {@link #isMapModelLambda} diz que não é
+     * mapa; senão a chamada pontual ({@code pointCall}) ou o termo de relação (operando).
+     */
+    private static String translateLambda(Element qe, boolean pointCall, BxmlTranslateContext ctx) {
 
         // 1. Variáveis ligadas pelo %
         Element varsEl = BxmlExpressionToAcsl.childByLocalName(qe, "Variables");
@@ -95,11 +112,11 @@ final class GeneralizedQuantifierTranslator {
         String[] intervalBounds = boundVarNames.size() == 1
                 ? intervalDomainBounds(guardPred, boundVarNames.get(0), ctx)
                 : null;
-        if (intervalBounds != null && useSequenceBuilder(qe, intervalBounds[0], ctx)) {
+        if (!pointCall && intervalBounds != null && useSequenceBuilder(qe, intervalBounds[0], ctx)) {
             return translateSequenceBuilderLambda(
                     qe, boundVarNames.get(0), intervalBounds[0], intervalBounds[1], bodyExp, guardPred, ctx);
         }
-        return translateMapLambda(qe, boundVarNames, guardPred, bodyExp, ctx);
+        return translateMapLambda(qe, boundVarNames, guardPred, bodyExp, pointCall, ctx);
     }
 
     /**
@@ -198,7 +215,7 @@ final class GeneralizedQuantifierTranslator {
      * x que precisa desse {@code \forall}; o modelo de sequência produz um {@code \list} já
      * correto sem envolvimento).
      */
-    private static boolean isMapModelLambda(Element lambdaEl, BxmlTranslateContext ctx) {
+    static boolean isMapModelLambda(Element lambdaEl, BxmlTranslateContext ctx) {
         List<Element> boundVarIds = lambdaBoundVarIdElements(lambdaEl);
         if (boundVarIds.size() != 1) return true;
         Element guardEl = BxmlExpressionToAcsl.childByLocalName(lambdaEl, "Pred");
@@ -391,8 +408,9 @@ final class GeneralizedQuantifierTranslator {
             String q = BxmlPredicateToAcsl.translatePropertyPred(boolPred, innerCtx);
             value = "((function_apply(" + v + ", " + point + ") == \\true) <==> (" + q + "))";
         } else {
-            String body = BxmlExpressionToAcsl.translate(bodyExp, innerCtx);
-            value = "Quantified_Set".equals(bodyExp.getLocalName())
+            String body = LambdaSignature.valueOf(
+                    lambdaEl, bodyExp, BxmlExpressionToAcsl.translate(bodyExp, innerCtx), innerCtx);
+            value = LambdaSignature.rangeIsSet(lambdaEl, innerCtx)
                     ? "equals(function_apply(" + v + ", " + point + "), " + body + ")"
                     : "(function_apply(" + v + ", " + point + ") == " + body + ")";
         }
@@ -961,33 +979,31 @@ final class GeneralizedQuantifierTranslator {
             BxmlTranslateContext ctx) {
         HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(
                 java.util.List.of(boundVarName), HelperBuilder.SEQUENCE_TEMPLATE_NAMES, ctx, bodyExp, guardPred);
-        String bodyForLo = HelperBuilder.expressionAt(bodyExp, boundVarName, "lo", qe, fv, java.util.Map.of(), ctx);
-        String bodyForLoPlusK =
-                HelperBuilder.expressionAt(bodyExp, boundVarName, "(lo + k)", qe, fv, java.util.Map.of(), ctx);
+        String bodyForLo = LambdaSignature.valueOf(qe, bodyExp,
+                HelperBuilder.expressionAt(bodyExp, boundVarName, "lo", qe, fv, java.util.Map.of(), ctx), ctx);
+        String bodyForLoPlusK = LambdaSignature.valueOf(qe, bodyExp,
+                HelperBuilder.expressionAt(bodyExp, boundVarName, "(lo + k)", qe, fv, java.util.Map.of(), ctx), ctx);
 
         LambdaFunctionRegistry registry = ctx.lambdaRegistry();
         if (registry == null) {
             return Unsupported.noRegistry("lambda sequencia");
         }
         String name = registry.registerSequenceBuilder(
-                fv.params(), fv.types(), "integer", bodyForLo, bodyForLoPlusK);
+                fv.params(), fv.types(), LambdaSignature.rangeOf(qe, ctx), bodyForLo, bodyForLoPlusK);
         return name + "(" + callFreeArgs(fv.names(), ctx) + loExpr + ", " + hiExpr + ")";
     }
 
     /**
-     * Forma "mapa": {@code % x.(P | E)} com domínio não-intervalo, ou múltiplas variáveis ligadas —
-     * função/predicado ponto-a-ponto registada em {@link LambdaFunctionRegistry#register}/{@link
-     * LambdaFunctionRegistry#registerFunction}, com as variáveis ligadas como últimos parâmetros. Ver
-     * {@link #translateQuantifiedExp}.
+     * Forma "mapa": {@code % x.(P | E)} com domínio não-intervalo, ou múltiplas variáveis ligadas.
+     * {@code pointCall}: função/predicado ponto-a-ponto ({@link LambdaFunctionRegistry#register}/{@link
+     * LambdaFunctionRegistry#registerFunction}) com as variáveis ligadas como últimos parâmetros;
+     * senão o termo de relação ({@link LambdaFunctionRegistry#registerRelation}). Tipos pela
+     * assinatura B da lambda ({@link LambdaSignature}).
      */
     private static String translateMapLambda(
             Element qe, java.util.List<String> boundVarNames, Element guardPred, Element bodyExp,
-            BxmlTranslateContext ctx) {
+            boolean pointCall, BxmlTranslateContext ctx) {
         boolean isBooleanBody = "Boolean_Exp".equals(bodyExp.getLocalName());
-        // % x.(P | {y|Q}): o corpo E é ele próprio uma compreensão — o valor por x é um CONJUNTO,
-        // não escalar (ex. player_islands = %pp.(pp:players | {ii|ii:ISLAND&player_islands_i(pp,ii)
-        // =TRUE})); o tipo de retorno não é "integer" (só correto para o caso escalar).
-        boolean isSetValuedBody = "Quantified_Set".equals(bodyExp.getLocalName());
         Element bodyRoot = bodyExp; // elemento cuja sub-árvore é o corpo
         if (isBooleanBody) {
             bodyRoot = BxmlExpressionToAcsl.firstExpChild(bodyExp);
@@ -1006,36 +1022,30 @@ final class GeneralizedQuantifierTranslator {
         String guardStr = guardPred != null ? BxmlPredicateToAcsl.translatePropertyPred(guardPred, body) : null;
         String bodyStr = isBooleanBody
                 ? BxmlPredicateToAcsl.translatePropertyPred(bodyRoot, body)
-                : BxmlExpressionToAcsl.translate(bodyExp, body);
+                : LambdaSignature.valueOf(qe, bodyExp, BxmlExpressionToAcsl.translate(bodyExp, body), ctx);
+        LambdaSignature sig = LambdaSignature.of(qe, lambdaBoundVarIdElements(qe), guardPred, bodyExp, ctx);
 
         LambdaFunctionRegistry registry = ctx.lambdaRegistry();
-        if (registry != null) {
-            String name;
-            if (isBooleanBody) {
-                name = registry.register(fv.params(), fv.types(), boundVarNames, bodyStr, guardStr);
-            } else {
-                String returnType = isSetValuedBody ? setValuedLambdaReturnType(bodyExp, ctx) : "integer";
-                name = registry.registerFunction(
-                        fv.params(), fv.types(), boundVarNames, bodyStr, returnType, guardStr);
-            }
-            return name + "(" + callFreeArgs(fv.names(), ctx) + String.join(", ", boundVarNames) + ")";
+        if (registry == null) {
+            return Unsupported.noRegistry("lambda");
         }
-        // Fallback inline (sem registro disponível no contexto)
-        java.util.List<String> decls = new java.util.ArrayList<>();
-        for (String v : boundVarNames) decls.add("integer " + v);
-        return "\\lambda " + String.join(", ", decls) + "; " + bodyStr;
+        if (!pointCall) {
+            boolean structural = !isBooleanBody && LambdaSignature.rangeIsSet(qe, ctx);
+            String name = registry.registerRelation(
+                    fv.params(), fv.types(), boundVarNames, sig.boundTypes(), LambdaSignature.relationTypeOf(qe, ctx),
+                    sig.rangeType(), structural, bodyStr, guardStr);
+            return fv.names().isEmpty() ? name : name + "(" + ctx.helperArgs(fv.names()) + ")";
+        }
+        String name = isBooleanBody
+                ? registry.register(fv.params(), fv.types(), boundVarNames, sig.boundTypes(), bodyStr, guardStr)
+                : registry.registerFunction(
+                        fv.params(), fv.types(), boundVarNames, sig.boundTypes(), bodyStr, sig.rangeType(), guardStr);
+        return name + "(" + callFreeArgs(fv.names(), ctx) + String.join(", ", boundVarNames) + ")";
     }
 
 
 
-    /** {@code Set<T>} para o corpo {@code { y | Q }} de um lambda "mapa" valorado-em-conjunto. */
-    private static String setValuedLambdaReturnType(Element quantifiedSet, BxmlTranslateContext ctx) {
-        String elem = BxmlTypeRegistry.hasTypref(quantifiedSet)
-                ? ctx.types().setElementTypeNameOf(quantifiedSet)
-                : "UNKNOWN";
-        String inner = ctx.types().acslElementTypeName(elem);
-        return "Set<" + inner + ">";
-    }
+
 
     /**
      * {@code V = %x.(x:D | E)} traduzido pelo MODELO DE MAPA (ver {@link #translateMapLambda} /
@@ -1073,7 +1083,7 @@ final class GeneralizedQuantifierTranslator {
         if (!isMapModelLambda(lambdaEl, ctx)) {
             return null; // modelo de sequência escolhido — \list, sem necessidade de envolvimento
         }
-        boolean isSetValuedBody = "Quantified_Set".equals(bodyExp.getLocalName());
+        boolean isSetValuedBody = LambdaSignature.rangeIsSet(lambdaEl, ctx);
 
         Element guardEl = BxmlExpressionToAcsl.childByLocalName(lambdaEl, "Pred");
         Element guardPred = guardEl != null ? BxmlExpressionToAcsl.firstExpChild(guardEl) : null;
@@ -1090,7 +1100,7 @@ final class GeneralizedQuantifierTranslator {
         String varStr = BxmlExpressionToAcsl.translate(varEl, ctx);
         // BxmlExpressionToAcsl.translate() regista o lambda em ctx.lambdaRegistry() e devolve a chamada já correta
         // (ex. "lambda_func01(pp)") — reaproveita translateMapLambda em vez de duplicar a lógica.
-        String lambdaCall = BxmlExpressionToAcsl.translate(lambdaEl, ctx);
+        String lambdaCall = lambdaPointCall(lambdaEl, ctx);
         String guardStr = guardPred != null ? BxmlPredicateToAcsl.translatePropertyPred(guardPred, ctx) : "\\true";
 
         String pointwiseComparison = isSetValuedBody

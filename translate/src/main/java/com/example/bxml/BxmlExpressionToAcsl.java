@@ -40,10 +40,6 @@ public final class BxmlExpressionToAcsl {
         if (functionOverride != null) {
             return functionOverride;
         }
-        String overwriteWithLambda = formatOverwriteWithLambdaAssignment(leftExp, rightExp, ctx);
-        if (overwriteWithLambda != null) {
-            return overwriteWithLambda;
-        }
         // sequência (\\list) de um lado e relação/conjunto de pares do outro:
         // equals(R, list_to_function(L)), como o B2ACSLRules
         String listRelation = BxmlOperandShapes.listRelationEquality(leftExp, rightExp, ctx);
@@ -168,112 +164,6 @@ public final class BxmlExpressionToAcsl {
         String x = CValueToLogic.coerce(pair[1], translate(pair[1], ctx), ctx);
         String y = CValueToLogic.coerce(rightExp, translate(rightExp, ctx), ctx);
         return "equals(" + f + ", overwrite(" + f + ", singleton(couple(" + x + ", " + y + "))))";
-    }
-
-    /**
-     * B {@code V := W <+ %z.(z : D | E(z))} — sobreposição relacional cujo lado direito de {@code <+}
-     * é um lambda CRU (não uma variável/expressão já calculada). O caminho genérico ({@code
-     * translateBinary}'s {@code <+} → {@code overwrite}, mais {@link LambdaFunctionRegistry}) produz
-     * {@code equals(V, overwrite(W, lambda_funcNN(z)))} — semanticamente errado de DUAS formas: (1)
-     * {@code z} fica por ligar fora de um quantificador (sem sentido); (2) a axiomática de {@code
-     * lambda_funcNN} é global (fora do contrato desta operação) e por isso NUNCA pode levar {@code
-     * \old(...)} — uma referência a estado da máquina no corpo {@code E(z)} (ex.: a própria {@code W}
-     * sendo actualizada) fica presa ao pós-estado sempre que {@code lambda_funcNN(z)} for chamado
-     * dentro de um {@code ensures}, mesmo que semanticamente devesse ler o pré-estado (RHS de B usa
-     * sempre pré-estado). {@code wrapLhsVarsInRhsWithOld} (pós-processamento textual do chamador,
-     * ver {@link BxmlInitialisationTranslator}) não alcança isto: o texto gerado é só {@code
-     * "lambda_funcNN(z)"}, sem a substring do nome da variável em lado nenhum para envolver.
-     *
-     * <p>Em vez disso, reescreve directamente como uma única cláusula {@code \forall} pontual (o
-     * mesmo que {@code overwrite}'s próprio axioma expressa, sem precisar de construir um
-     * valor-relação):
-     * <pre>
-     *   \forall T z; function_apply(V, z) == (Q(z) ? E(z) : function_apply(W, z))
-     * </pre>
-     * com {@code Q}/{@code E}/{@code W} traduzidos mas SEM {@code \old(...)} aplicado aqui: o
-     * texto resultante é propositadamente uma única igualdade de topo ({@code " == "} uma só vez,
-     * logo após {@code function_apply(V, z)}), a MESMA forma que {@code wrapLhsVarsInRhsWithOld}
-     * (pós-processamento textual do chamador — ver {@link BxmlInitialisationTranslator}, reusado
-     * para operações normais via {@code appendEnsuresFromBody}) já espera de QUALQUER equality
-     * gerada por {@link #formatEquality}: encontra o {@code " == "} de topo e envolve tudo à
-     * direita em {@code \old(...)} para os nomes atribuídos nesta atribuição (aqui, {@code V}).
-     * Uma primeira tentativa aplicava {@code \old(...)} aqui directamente com DUAS cláusulas {@code
-     * \forall} separadas por {@code &&} — quebrado: o texto tinha vários {@code " == "} (um por
-     * cláusula), e {@code wrapLhsVarsInRhsWithOld} corta ingenuamente no PRIMEIRO que encontra
-     * (sem contar parênteses), envolvendo em {@code \old(...)} tudo o resto incluindo o LHS da
-     * SEGUNDA cláusula (que não devia — representa o pós-estado sendo definido) e re-envolvendo o
-     * que já tinha sido embrulhado à mão ({@code \old(\old(...))}). Uma única igualdade de topo
-     * evita o problema por construção, em vez de replicar/contornar essa lógica frágil aqui.
-     *
-     * <p>Só dispara para uma única variável ligada; formas com mais variáveis ligadas ou domínio
-     * mais complexo caem no caminho genérico (não é meta cobrir cada forma possível de B aqui — é
-     * corrigir o padrão concreto de sobreposição relacional por lambda, que é o único caso onde o
-     * caminho genérico produz texto sem sentido).
-     */
-    private static String formatOverwriteWithLambdaAssignment(
-            Element leftExp, Element rightExp, BxmlTranslateContext ctx) {
-        if (leftExp == null || rightExp == null || !"Binary_Exp".equals(rightExp.getLocalName())) {
-            return null;
-        }
-        if (!"<+".equals(rightExp.getAttribute("op"))) {
-            return null;
-        }
-        Element[] pair = twoDirectExpChildren(rightExp);
-        if (pair[0] == null || pair[1] == null || !"Quantified_Exp".equals(pair[1].getLocalName())) {
-            return null;
-        }
-        Element lambda = pair[1];
-        if (!"%".equals(lambda.getAttribute("type"))) {
-            return null;
-        }
-        Element varsEl = childByLocalName(lambda, "Variables");
-        if (varsEl == null) {
-            return null;
-        }
-        java.util.List<String> boundVarNames = new java.util.ArrayList<>();
-        java.util.List<Element> boundVarIds = new java.util.ArrayList<>();
-        NodeList nl = varsEl.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element idEl = (Element) n;
-            if (!"Id".equals(idEl.getLocalName())) continue;
-            boundVarNames.add(idEl.getAttribute("value"));
-            boundVarIds.add(idEl);
-        }
-        if (boundVarNames.size() != 1) {
-            return null;
-        }
-        String z = boundVarNames.get(0);
-        Element zId = boundVarIds.get(0);
-
-        Element guardEl = childByLocalName(lambda, "Pred");
-        Element guardPred = guardEl != null ? firstExpChild(guardEl) : null;
-        Element bodyEl = childByLocalName(lambda, "Body");
-        Element bodyExp = bodyEl != null ? firstExpChild(bodyEl) : null;
-        if (guardPred == null || bodyExp == null) {
-            return null;
-        }
-
-        String lhsText = translate(leftExp, ctx);
-        String wText = translate(pair[0], ctx);
-        String qText = BxmlPredicateToAcsl.translatePropertyPred(guardPred, ctx);
-        String eText = translate(bodyExp, ctx);
-        String zType = BinderType.of(zId, guardPred, ctx);
-
-        String result = "\\forall " + zType + " " + z + "; function_apply(" + lhsText + ", " + z + ") == ("
-                + qText + " ? (" + eText + ") : function_apply(" + wText + ", " + z + "))";
-        // qText pode ser uma chamada a predicado da lib (ex. belongs) — inválido em posição de
-        // termo (condição de ternário). Reescreve AQUI, enquanto o resultado ainda é a string
-        // "\forall ...; X == (P?A:B)" completa e isolada que GhostOperationsCiGenerator's
-        // rewriteIntegerTernaryPredicateConditionForGhost espera — se deixado para o chamador
-        // (ex. translateAnySubAsExists, quando este V:=W<+lambda é a expressão definidora de um
-        // alias ANY eliminado), este texto vira só UM conjunto entre vários unidos por "&&", e o
-        // reescritor (que exige a string INTEIRA começar com "\forall ") nunca mais o encontra —
-        // "symbol dlib_belongs is a predicate, not a function" no lado ghost, só descoberto ao
-        // corrigir RulerOfTheSeas's InvestOnResources (primeiro caso de <+lambda como expressão
-        // definidora de um ANY, em vez de RHS direto de uma atribuição de topo).
-        return GhostOperationsCiGenerator.rewriteIntegerTernaryPredicateConditionForGhost(result);
     }
 
     /** Intervalo B {@code a..b} em {@code Binary_Exp} (conjunto de inteiros). */

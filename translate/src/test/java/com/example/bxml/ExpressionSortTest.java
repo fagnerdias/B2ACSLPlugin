@@ -130,8 +130,13 @@ class ExpressionSortTest {
         assertEquals(ExpressionSort.BOOL, sort("<Boolean_Literal value='TRUE' typref='0'/>"));
         assertEquals(ExpressionSort.SCALAR, sort("<Id value='a1' typref='12'/>"));
         assertEquals(ExpressionSort.TUPLE, sort("<Binary_Exp op='|-&gt;' typref='10'>" + ONE + ONE + "</Binary_Exp>"));
-        assertEquals(ExpressionSort.UNKNOWN, sort("<Quantified_Exp type='%' typref='4'><Variables>"
+        // lambda (E7b): termo de relação na forma de mapa, \list na forma de sequência (intervalo 1..n)
+        assertEquals(ExpressionSort.RELATION, sort("<Quantified_Exp type='%' typref='4'><Variables>"
                 + "<Id value='x' typref='1'/></Variables><Pred/><Body>" + ONE + "</Body></Quantified_Exp>"));
+        assertEquals(ExpressionSort.list(1), sort("<Quantified_Exp type='%' typref='4'><Variables>"
+                + "<Id value='x' typref='1'/></Variables><Pred><Exp_Comparison op=':'><Id value='x' typref='1'/>"
+                + "<Binary_Exp op='..' typref='2'>" + ONE + "<Integer_Literal value='3' typref='1'/></Binary_Exp>"
+                + "</Exp_Comparison></Pred><Body>" + ONE + "</Body></Quantified_Exp>"));
     }
 
     @Test
