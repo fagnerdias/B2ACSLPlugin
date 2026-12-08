@@ -694,7 +694,8 @@ public final class BxmlComprehensionRegistry {
             Element e = (Element) n;
             if ("Id".equals(e.getLocalName())) boundNames.add(e.getAttribute("value"));
         }
-        List<String>[] ft = GeneralizedQuantifierTranslator.freeVarsAndTypes(boundNames, ctx, body);
+        HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(boundNames, java.util.Set.of(), ctx, body);
+        List<String>[] ft = new List[] {fv.names(), fv.types()};
         List<String> names = new ArrayList<>();
         List<String> resolvedTypes = new ArrayList<>();
         for (int i = 0; i < ft[0].size(); i++) {

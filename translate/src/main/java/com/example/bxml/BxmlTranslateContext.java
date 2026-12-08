@@ -29,7 +29,8 @@ public record BxmlTranslateContext(
         BxmlAnnotationScope annotationScope,
         Map<String, NameKind> nameKinds,
         Set<String> seenGlobalLogicNames,
-        Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> arrayParams) {
+        Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> arrayParams,
+        HelperBuilder.Renames renames) {
 
     /**
      * Tipo de um nome de {@link #variableLogicTypes()} (eixo E6c): constante (global lógico também
@@ -42,6 +43,7 @@ public record BxmlTranslateContext(
         nameKinds = nameKinds == null ? Map.of() : nameKinds;
         seenGlobalLogicNames = seenGlobalLogicNames == null ? Set.of() : seenGlobalLogicNames;
         arrayParams = arrayParams == null ? Map.of() : arrayParams;
+        renames = renames == null ? HelperBuilder.Renames.NONE : renames;
     }
 
     /** Tipo do nome {@code name}: o registado, senão {@link NameKind#CONSTANT}. */
@@ -75,11 +77,23 @@ public record BxmlTranslateContext(
 
     /** Argumentos de chamada de um helper com os parâmetros {@code names}, pelos nomes lógicos. */
     public String helperArgs(java.util.List<String> names) {
-        return annotationScope.helperArgs(names, this::argumentTerm);
+        java.util.List<String> out = new java.util.ArrayList<>(names.size());
+        for (String n : names) {
+            out.add(helperArg(n));
+        }
+        return String.join(", ", out);
     }
 
-    /** Argumento de chamada de um helper para o parâmetro {@code name}, pelo nome lógico. */
+    /**
+     * Argumento de chamada de um helper para o parâmetro {@code name}, pelo nome lógico; dentro do
+     * corpo de outro helper, a variável ligada dele ou um parâmetro renomeado sai pelo novo nome
+     * ({@link HelperBuilder.Renames}).
+     */
     public String helperArg(String name) {
+        String renamed = renames.byName(name);
+        if (renamed != null) {
+            return renamed;
+        }
         return annotationScope.helperArg(name, this::argumentTerm);
     }
 
@@ -108,12 +122,12 @@ public record BxmlTranslateContext(
             BxmlComprehensionRegistry comprehensions,
             Map<String, String> variableLogicTypes) {
         this(types, comprehensions, variableLogicTypes, null, Map.of(), Map.of(), Set.of(), Set.of(), "",
-                Set.of(), Map.of(), Set.of(), null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of(), null);
+                Set.of(), Map.of(), Set.of(), null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of(), null, null);
     }
 
     public BxmlTranslateContext(BxmlTypeRegistry types, BxmlComprehensionRegistry comprehensions) {
         this(types, comprehensions, Map.of(), null, Map.of(), Map.of(), Set.of(), Set.of(), "", Set.of(),
-                Map.of(), Set.of(), null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of(), null);
+                Map.of(), Set.of(), null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of(), null, null);
     }
 
     /** Retorna uma cópia deste contexto com o registo de lambdas substituído. */
@@ -252,6 +266,11 @@ public record BxmlTranslateContext(
         return toBuilder().nameKinds(kinds == null ? Map.of() : kinds).build();
     }
 
+    /** Cópia com as trocas de nome do corpo de helper ({@link HelperBuilder.Renames}, eixo E7a). */
+    public BxmlTranslateContext withRenames(HelperBuilder.Renames r) {
+        return toBuilder().renames(r).build();
+    }
+
     /**
      * Cópia com os parâmetros de entrada que são arrays C ({@code p : D --> R} na pré-condição) da
      * operação: num termo lógico o {@code Id} deles sai {@code array_to_function_*((T*)(p), len)}
@@ -331,7 +350,7 @@ public record BxmlTranslateContext(
         BxmlTranslateContext tmp =
                 new BxmlTranslateContext(
                         types, reg, Map.of(), null, Map.of(), Map.of(), Set.of(), Set.of(), machineName,
-                        Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of(), null);
+                        Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of(), null, null);
         LinkedHashMap<String, String> merged = new LinkedHashMap<>();
         merged.putAll(BxmlMachineVariables.inferConcreteConstantsLogicTypes(machineEl, types));
         merged.putAll(BxmlMachineVariables.inferAbstractConstantsLogicTypesFromProperties(machineEl, types));
@@ -342,7 +361,7 @@ public record BxmlTranslateContext(
         return new BxmlTranslateContext(
                 types, reg, merged, null, Map.of(), Map.of(), Set.of(), lambdaConstantNames, machineName,
                 Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT,
-                kindsOf(variableTypes.keySet(), NameKind.STATE), Set.of(), null);
+                kindsOf(variableTypes.keySet(), NameKind.STATE), Set.of(), null, null);
     }
 
     /**
@@ -382,7 +401,7 @@ public record BxmlTranslateContext(
         BxmlTranslateContext tmp =
                 new BxmlTranslateContext(
                         types, sharedComprehensions, Map.of(), null, Map.of(), Map.of(), Set.of(), Set.of(),
-                        machineName, Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of(), null);
+                        machineName, Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of(), null, null);
         LinkedHashMap<String, String> merged = new LinkedHashMap<>();
         merged.putAll(BxmlMachineVariables.inferConcreteConstantsLogicTypes(machineEl, types));
         merged.putAll(BxmlMachineVariables.inferAbstractConstantsLogicTypesFromProperties(machineEl, types));
@@ -412,7 +431,7 @@ public record BxmlTranslateContext(
                             null,
                             Set.of(),
                             BxmlAnnotationScope.CONTRACT,
-                            Map.of(), Set.of(), null);
+                            Map.of(), Set.of(), null, null);
             Map<String, String> absVariableTypes =
                     BxmlMachineVariables.inferVariableLogicTypes(
                             abstractMachineElForSharedVariableTypes, tmpAbs);
@@ -439,7 +458,7 @@ public record BxmlTranslateContext(
         return new BxmlTranslateContext(
                 types, sharedComprehensions, merged, null, Map.of(), Map.of(), Set.of(),
                 lambdaConstantNames, machineName, Set.of(), Map.of(), setNames, null, null, Set.of(),
-                BxmlAnnotationScope.CONTRACT, kindsOf(stateNames, NameKind.STATE), Set.of(), null);
+                BxmlAnnotationScope.CONTRACT, kindsOf(stateNames, NameKind.STATE), Set.of(), null, null);
     }
 
     private static Map<String, NameKind> kindsOf(java.util.Collection<String> names, NameKind kind) {
@@ -474,6 +493,7 @@ public record BxmlTranslateContext(
         private Map<String, NameKind> nameKinds;
         private Set<String> seenGlobalLogicNames;
         private Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> arrayParams;
+        private HelperBuilder.Renames renames;
 
         private Builder(BxmlTranslateContext c) {
             types = c.types;
@@ -495,6 +515,7 @@ public record BxmlTranslateContext(
             nameKinds = c.nameKinds;
             seenGlobalLogicNames = c.seenGlobalLogicNames;
             arrayParams = c.arrayParams;
+            renames = c.renames;
         }
 
         public Builder variableLogicTypes(Map<String, String> v) { variableLogicTypes = v; return this; }
@@ -512,6 +533,7 @@ public record BxmlTranslateContext(
         public Builder nameKinds(Map<String, NameKind> v) { nameKinds = v; return this; }
         public Builder seenGlobalLogicNames(Set<String> v) { seenGlobalLogicNames = v; return this; }
         public Builder arrayParams(Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> v) { arrayParams = v; return this; }
+        public Builder renames(HelperBuilder.Renames v) { renames = v; return this; }
 
         /** Os nomes {@code names} passam a ter o tipo {@code kind}; os outros ficam como estão. */
         public Builder kinds(java.util.Collection<String> names, NameKind kind) {
@@ -527,7 +549,7 @@ public record BxmlTranslateContext(
                     enumeratedSetRenames, enumeratedSetNames, multiArgLambdaConstantNames, machineName,
                     crossMachineVariableNames, crossMachineVariableLogicTypes, declaredSetNames, sigmaRegistry,
                     unionInterRegistry, deferredSetTypedParameterNames, annotationScope, nameKinds,
-                    seenGlobalLogicNames, arrayParams);
+                    seenGlobalLogicNames, arrayParams, renames);
         }
     }
 }

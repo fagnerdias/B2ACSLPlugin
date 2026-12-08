@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * Registo de funções lógicas geradas para os quantificadores generalizados de B — {@code SIGMA},
@@ -60,21 +59,16 @@ public final class SigmaFunctionRegistry {
     private enum Kind { INTERVAL, SET }
 
     /**
-     * @param bodyForLo INTERVAL: {@code E} com a variável ligada substituída por {@code lo}.
-     * @param bodyForHi INTERVAL: {@code E} com a variável ligada substituída por {@code hi} (para o
-     *     lema {@code _peel_last} — a definição descasca pela frente, mas o invariante de loop fala
-     *     do prefixo já percorrido, que descasca pelo fim).
-     * @param filterForLo INTERVAL §2b: {@code Q} (filtro) com a variável ligada substituída por
-     *     {@code lo}; {@code null} ⇒ sem filtro (§2a).
-     * @param filterForHi INTERVAL §2b: idem, substituída por {@code hi}.
-     * @param congrVarName INTERVAL: nome do único parâmetro livre função-tipada quando {@code E}
-     *     tem exatamente a forma {@code function_apply(congrVarName, ...)} — habilita o lema
-     *     {@code _congr}; {@code null} em qualquer outra forma de corpo (uma congruência segura
-     *     exigiria isolar semanticamente qual parâmetro livre varia, o que não é feito em geral).
+     * @param freeVarNames parâmetros livres da definição ({@link HelperBuilder.FreeVars#params()})
+     * @param body INTERVAL: o corpo em cada ponto do molde, traduzido da árvore ({@link
+     *     HelperBuilder#interval}): em {@code lo}, em {@code hi} (lema {@code _peel_last} — a
+     *     definição descasca pela frente, mas o invariante de loop fala do prefixo já percorrido, que
+     *     descasca pelo fim), em {@code k} (lemas de cota e {@code _congr}), filtro §2b opcional.
      * @param boundVarType SET: tipo ACSL do elemento do domínio (ex. {@code island}).
-     * @param bodyForX SET: {@code E} com a variável ligada substituída por {@code x}.
+     * @param bodyForX SET: {@code E} com a variável ligada trocada por {@code x}.
      * @param domainExprText SET: texto ACSL do domínio {@code S} (para o comentário TODO de
      *     finitude).
+     * @param domName SET: nome do parâmetro domínio ({@link HelperBuilder#domainParamName}).
      */
     private record Entry(
             String name,
@@ -83,20 +77,14 @@ public final class SigmaFunctionRegistry {
             List<String> freeVarNames,
             List<String> freeVarTypes,
             String sourceComment,
-            String bodyForLo,
-            String bodyForHi,
-            String filterForLo,
-            String filterForHi,
-            String congrVarName,
-            String congrVarType,
+            HelperBuilder.IntervalBody body,
             String boundVarType,
             String bodyForX,
-            String domainExprText) {}
+            String domainExprText,
+            String domName) {}
 
-    private static final Pattern FUNCTION_APPLY_HEAD =
-            Pattern.compile("^function_apply\\(([A-Za-z_][A-Za-z0-9_]*),\\s*.*\\)$");
-
-    private int counter = 0;
+    /** Contador próprio por prefixo ({@code sigma_func01}, {@code pi_func01}…). */
+    private final Map<Op, Integer> counters = new java.util.EnumMap<>(Op.class);
     private final List<Entry> entries = new ArrayList<>();
     /** Definição (entrada com nome vazio) → nome já dado: o mesmo quantificador traduzido de novo reaproveita a função. */
     private final Map<Entry, String> namesByDefinition = new HashMap<>();
@@ -104,70 +92,45 @@ public final class SigmaFunctionRegistry {
     /** §2/§2b/§4: domínio-intervalo (recursão para SIGMA/PI; declaração+axiomas para MIN/MAX). */
     public String registerInterval(
             Op op, List<String> freeVarNames, List<String> freeVarTypes, String sourceComment,
-            String bodyForLo, String bodyForHi, String filterForLo, String filterForHi,
-            String congrVarName, String congrVarType) {
-        if (Unsupported.in(bodyForLo) || Unsupported.in(bodyForHi) || Unsupported.in(filterForLo) || Unsupported.in(filterForHi) || Unsupported.in(congrVarName) || Unsupported.in(congrVarType)) {
+            HelperBuilder.IntervalBody body) {
+        if (body.unsupported()) {
             return Unsupported.marker("corpo de " + op.name());
         }
-        Entry definition = new Entry(
+        return register(new Entry(
                 "", op, Kind.INTERVAL,
                 List.copyOf(freeVarNames),
                 freeVarTypes == null ? List.of() : List.copyOf(freeVarTypes),
-                sourceComment, bodyForLo, bodyForHi, filterForLo, filterForHi,
-                congrVarName, congrVarType, null, null, null);
+                sourceComment, body, null, null, null, null));
+    }
+
+    /** O nome já dado à mesma definição, ou um novo ({@code <prefixo>NN}). */
+    private String register(Entry definition) {
         String existing = namesByDefinition.get(definition);
         if (existing != null) {
             return existing;
         }
-        counter++;
-        String name = String.format("%s%02d", op.namePrefix, counter);
+        int n = counters.merge(definition.op(), 1, Integer::sum);
+        String name = String.format("%s%02d", definition.op().namePrefix, n);
         entries.add(new Entry(
-                name, op, Kind.INTERVAL,
-                List.copyOf(freeVarNames),
-                freeVarTypes == null ? List.of() : List.copyOf(freeVarTypes),
-                sourceComment, bodyForLo, bodyForHi, filterForLo, filterForHi,
-                congrVarName, congrVarType, null, null, null));
+                name, definition.op(), definition.kind(), definition.freeVarNames(), definition.freeVarTypes(),
+                definition.sourceComment(), definition.body(), definition.boundVarType(), definition.bodyForX(),
+                definition.domainExprText(), definition.domName()));
         namesByDefinition.put(definition, name);
         return name;
-    }
-
-    /** Deteta a forma {@code function_apply(freeVar, ...)} em {@code bodyForLo} (não substituído). */
-    public static String[] detectCongrVar(String rawBodyBeforeSubstitution, List<String> freeVarNames) {
-        if (rawBodyBeforeSubstitution == null) return null;
-        var m = FUNCTION_APPLY_HEAD.matcher(rawBodyBeforeSubstitution.trim());
-        if (m.matches() && freeVarNames.contains(m.group(1))) {
-            return new String[] {m.group(1)};
-        }
-        return null;
     }
 
     /** §3: domínio-conjunto qualquer (axiomatização estrutural {@code empty}/{@code add}). */
     public String registerSet(
             Op op, List<String> freeVarNames, List<String> freeVarTypes, String sourceComment,
-            String boundVarType, String bodyForX, String domainExprText) {
+            String boundVarType, String bodyForX, String domainExprText, String domName) {
         if (Unsupported.in(boundVarType) || Unsupported.in(bodyForX) || Unsupported.in(domainExprText)) {
             return Unsupported.marker("corpo de " + op.name());
         }
-        Entry definition = new Entry(
+        return register(new Entry(
                 "", op, Kind.SET,
                 List.copyOf(freeVarNames),
                 freeVarTypes == null ? List.of() : List.copyOf(freeVarTypes),
-                sourceComment, null, null, null, null, null, null,
-                boundVarType, bodyForX, domainExprText);
-        String existing = namesByDefinition.get(definition);
-        if (existing != null) {
-            return existing;
-        }
-        counter++;
-        String name = String.format("%s%02d", op.namePrefix, counter);
-        entries.add(new Entry(
-                name, op, Kind.SET,
-                List.copyOf(freeVarNames),
-                freeVarTypes == null ? List.of() : List.copyOf(freeVarTypes),
-                sourceComment, null, null, null, null, null, null,
-                boundVarType, bodyForX, domainExprText));
-        namesByDefinition.put(definition, name);
-        return name;
+                sourceComment, null, boundVarType, bodyForX, domainExprText, domName));
     }
 
     public boolean isEmpty() {
@@ -211,9 +174,9 @@ public final class SigmaFunctionRegistry {
         sb.append("  /* ").append(e.sourceComment()).append(" */\n");
 
         if (op.hasNeutral) {
-            String contributionLo = e.filterForLo() != null
-                    ? "(" + e.filterForLo() + " ? " + e.bodyForLo() + " : " + op.neutral + ")"
-                    : e.bodyForLo();
+            String contributionLo = e.body().filterLo() != null
+                    ? "(" + e.body().filterLo() + " ? " + e.body().lo() + " : " + op.neutral + ")"
+                    : e.body().lo();
             sb.append("  logic integer ").append(name).append("(").append(fp)
                     .append("integer lo, integer hi) =\n")
                     .append("      lo > hi ? ").append(op.neutral).append("\n")
@@ -228,22 +191,22 @@ public final class SigmaFunctionRegistry {
                     .append("integer lo, integer hi);\n\n");
             sb.append("  axiom ").append(name).append("_base:\n")
                     .append("    \\forall ").append(fp).append("integer lo;\n");
-            if (e.filterForLo() != null) {
-                sb.append("      (").append(e.filterForLo()).append(") ==> ")
+            if (e.body().filterLo() != null) {
+                sb.append("      (").append(e.body().filterLo()).append(") ==> ")
                         .append(name).append("(").append(fa).append("lo, lo) == ")
-                        .append(e.bodyForLo()).append(";\n\n");
+                        .append(e.body().lo()).append(";\n\n");
             } else {
                 sb.append("      ").append(name).append("(").append(fa).append("lo, lo) == ")
-                        .append(e.bodyForLo()).append(";\n\n");
+                        .append(e.body().lo()).append(";\n\n");
             }
             sb.append("  axiom ").append(name).append("_rec:\n")
                     .append("    \\forall ").append(fp).append("integer lo, hi;\n")
                     .append("      lo < hi ==>\n")
                     .append("        ").append(name).append("(").append(fa).append("lo, hi) == ");
-            String recStep = op.combine(e.bodyForLo(), name + "(" + fa + "lo + 1, hi)");
-            if (e.filterForLo() != null) {
+            String recStep = op.combine(e.body().lo(), name + "(" + fa + "lo + 1, hi)");
+            if (e.body().filterLo() != null) {
                 String skipStep = name + "(" + fa + "lo + 1, hi)";
-                recStep = "(" + e.filterForLo() + " ? " + recStep + " : " + skipStep + ")";
+                recStep = "(" + e.body().filterLo() + " ? " + recStep + " : " + skipStep + ")";
             }
             sb.append(recStep).append(";\n\n");
         }
@@ -269,10 +232,10 @@ public final class SigmaFunctionRegistry {
         }
 
         String bodyHiContribution;
-        if (e.filterForHi() != null && op.hasNeutral) {
-            bodyHiContribution = "(" + e.filterForHi() + " ? " + e.bodyForHi() + " : " + op.neutral + ")";
+        if (e.body().filterHi() != null && op.hasNeutral) {
+            bodyHiContribution = "(" + e.body().filterHi() + " ? " + e.body().hi() + " : " + op.neutral + ")";
         } else {
-            bodyHiContribution = e.bodyForHi();
+            bodyHiContribution = e.body().hi();
         }
         sb.append("  lemma ").append(name).append("_peel_last:\n")
                 .append("    \\forall ").append(fp).append("integer lo, hi;\n")
@@ -288,14 +251,14 @@ public final class SigmaFunctionRegistry {
                 .append(op.combine(name + "(" + fa + "lo, m - 1)", name + "(" + fa + "m, hi)"))
                 .append(";\n  /* prova: indução em hi-lo — Coq/Why3 */\n\n");
 
-        if (e.congrVarName() != null) {
+        if (e.body().congrVar() != null) {
             appendCongrLemma(sb, e, name);
         }
     }
 
     private void appendCongrLemma(StringBuilder sb, Entry e, String name) {
-        String cv = e.congrVarName();
-        String cvType = e.congrVarType() == null || e.congrVarType().isBlank() ? "integer" : e.congrVarType();
+        String cv = e.body().congrVar();
+        String cvType = e.body().congrType() == null || e.body().congrType().isBlank() ? "integer" : e.body().congrType();
         List<String> otherNames = new ArrayList<>();
         List<String> otherTypes = new ArrayList<>();
         for (int i = 0; i < e.freeVarNames().size(); i++) {
@@ -306,9 +269,8 @@ public final class SigmaFunctionRegistry {
         }
         List<String> otherTyped = typedParams(otherNames, otherTypes);
         String otherParamsDecl = otherTyped.isEmpty() ? "" : String.join(", ", otherTyped) + ", ";
-        String bodyForK = replaceWord(e.bodyForLo(), "lo", "k");
-        String bodyForK1 = replaceWord(bodyForK, cv, cv + "1");
-        String bodyForK2 = replaceWord(bodyForK, cv, cv + "2");
+        String bodyForK1 = e.body().congr1();
+        String bodyForK2 = e.body().congr2();
         String args1 = argsWithRenamed(e.freeVarNames(), cv, cv + "1");
         String args2 = argsWithRenamed(e.freeVarNames(), cv, cv + "2");
         sb.append("  lemma ").append(name).append("_congr:\n")
@@ -325,7 +287,7 @@ public final class SigmaFunctionRegistry {
     private void appendBoundLemmas(StringBuilder sb, Entry e, String fp, String fa) {
         Op op = e.op();
         String name = e.name();
-        String bodyForK = replaceWord(e.bodyForLo(), "lo", "k");
+        String bodyForK = e.body().k();
 
         if (op == Op.SIGMA) {
             sb.append("  lemma ").append(name).append("_nonneg:\n")
@@ -371,10 +333,11 @@ public final class SigmaFunctionRegistry {
         String fp = typedFree.isEmpty() ? "" : String.join(", ", typedFree) + ", ";
         String fa = e.freeVarNames().isEmpty() ? "" : String.join(", ", e.freeVarNames()) + ", ";
         String T = e.boundVarType() == null || e.boundVarType().isBlank() ? "integer" : e.boundVarType();
+        String dom = e.domName();
 
         sb.append("  /* ").append(e.sourceComment()).append(" */\n");
         sb.append("  logic integer ").append(name).append("(").append(fp)
-                .append("Set<").append(T).append("> dom);\n\n");
+                .append("Set<").append(T).append("> ").append(dom).append(");\n\n");
 
         if (op.hasNeutral) {
             sb.append("  axiom ").append(name).append("_empty:\n")
@@ -382,12 +345,12 @@ public final class SigmaFunctionRegistry {
                     .append("      ").append(name).append("(").append(fa)
                     .append("empty(witness)) == ").append(op.neutral).append(";\n\n");
             sb.append("  axiom ").append(name).append("_add:\n")
-                    .append("    \\forall ").append(fp).append("Set<").append(T).append("> dom, ")
+                    .append("    \\forall ").append(fp).append("Set<").append(T).append("> ").append(dom).append(", ")
                     .append(T).append(" x;\n")
-                    .append("      is_finite(dom) && not_belongs(x, dom) ==>\n")
+                    .append("      is_finite(").append(dom).append(") && not_belongs(x, ").append(dom).append(") ==>\n")
                     .append("        ").append(name).append("(").append(fa)
-                    .append("set_union(singleton(x), dom)) == ")
-                    .append(op.combine(e.bodyForX(), name + "(" + fa + "dom)")).append(";\n\n");
+                    .append("set_union(singleton(x), ").append(dom).append(")) == ")
+                    .append(op.combine(e.bodyForX(), name + "(" + fa + dom + ")")).append(";\n\n");
         } else {
             // MIN/MAX sobre domínio-conjunto: sem ordem para "descascar" um elemento; axiomatiza-se
             // pelo caso base singleton + indução estrutural por união de dois sub-conjuntos
@@ -432,10 +395,4 @@ public final class SigmaFunctionRegistry {
         return String.join(", ", out) + ", ";
     }
 
-    private static String replaceWord(String text, String name, String replacement) {
-        if (text == null) return null;
-        return text.replaceAll(
-                "(?<![A-Za-z0-9_])" + Pattern.quote(name) + "(?![A-Za-z0-9_])",
-                java.util.regex.Matcher.quoteReplacement(replacement));
-    }
 }

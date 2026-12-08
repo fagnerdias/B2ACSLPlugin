@@ -691,6 +691,9 @@ public final class BxmlExpressionToAcsl {
         String ln = exp.getLocalName();
         return switch (ln) {
             case "Id" -> {
+                // corpo de helper: variável ligada -> parâmetro do molde, livre renomeada (E7a)
+                String helperName = ctx.renames().of(exp);
+                if (helperName != null) yield helperName;
                 String idVal = exp.getAttribute("value");
                 boolean isPreState = "0".equals(exp.getAttribute("suffix"));
                 // Valores enumerados: usar o nome prefixado com cast (ex. (integer)switch__normal).

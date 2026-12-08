@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * Registo de funções lógicas geradas para os quantificadores generalizados de conjunto de B —
@@ -53,19 +52,15 @@ public final class UnionInterFunctionRegistry {
 
     /**
      * @param elementType tipo ACSL do elemento de {@code E(z)} ({@code T} em {@code Set<T>}).
-     * @param bodyForLo INTERVAL: {@code E} com a variável ligada substituída por {@code lo}.
-     * @param bodyForHi INTERVAL: idem, substituída por {@code hi} (lema {@code _peel_last}).
-     * @param filterForLo INTERVAL §2b/§3b: {@code Q} substituído por {@code lo}; {@code null} ⇒
-     *     sem filtro.
-     * @param filterForHi INTERVAL: idem, substituída por {@code hi}.
+     * @param body INTERVAL: o corpo em cada ponto do molde ({@link HelperBuilder#interval}: em
+     *     {@code lo}, {@code hi}, {@code k}, {@code m}, filtro §2b/§3b opcional, congruência).
      * @param hasUniverse INTER apenas: {@code true} ⇒ Estratégia 1 (universo tipado disponível).
      * @param universeExpr INTER com {@code hasUniverse}: expressão ACSL do universo {@code U_T}
      *     (ex. {@code RulerOfTheSeas_ISLAND}).
-     * @param congrVarName INTERVAL: nome do único parâmetro livre função-tipada quando {@code E}
-     *     tem a forma {@code function_apply(congrVarName, ...)} — habilita {@code _congr}.
      * @param boundVarType SET: tipo ACSL do elemento do domínio {@code S} (não de {@code E}).
      * @param bodyForX SET: {@code E} com a variável ligada substituída por {@code x}.
      * @param domainExprText SET: texto ACSL do domínio {@code S}.
+     * @param domName SET: nome do parâmetro domínio ({@link HelperBuilder#domainParamName}).
      */
     private record Entry(
             String name,
@@ -75,22 +70,16 @@ public final class UnionInterFunctionRegistry {
             List<String> freeVarTypes,
             String sourceComment,
             String elementType,
-            String bodyForLo,
-            String bodyForHi,
-            String filterForLo,
-            String filterForHi,
+            HelperBuilder.IntervalBody body,
             boolean hasUniverse,
             String universeExpr,
-            String congrVarName,
-            String congrVarType,
             String boundVarType,
             String bodyForX,
-            String domainExprText) {}
+            String domainExprText,
+            String domName) {}
 
-    private static final Pattern FUNCTION_APPLY_HEAD =
-            Pattern.compile("^function_apply\\(([A-Za-z_][A-Za-z0-9_]*),\\s*.*\\)$");
-
-    private int counter = 0;
+    /** Contador próprio por prefixo ({@code sigma_func01}, {@code pi_func01}…). */
+    private final Map<Op, Integer> counters = new java.util.EnumMap<>(Op.class);
     private final List<Entry> entries = new ArrayList<>();
     /** Definição (entrada com nome vazio) → nome já dado: o mesmo quantificador traduzido de novo reaproveita a função. */
     private final Map<Entry, String> namesByDefinition = new HashMap<>();
@@ -98,70 +87,44 @@ public final class UnionInterFunctionRegistry {
     /** §2/§2b/§3/§3b: domínio-intervalo. */
     public String registerInterval(
             Op op, List<String> freeVarNames, List<String> freeVarTypes, String sourceComment,
-            String elementType, String bodyForLo, String bodyForHi, String filterForLo,
-            String filterForHi, boolean hasUniverse, String universeExpr,
-            String congrVarName, String congrVarType) {
-        if (Unsupported.in(elementType) || Unsupported.in(bodyForLo) || Unsupported.in(bodyForHi) || Unsupported.in(filterForLo) || Unsupported.in(filterForHi) || Unsupported.in(universeExpr) || Unsupported.in(congrVarName) || Unsupported.in(congrVarType)) {
+            String elementType, HelperBuilder.IntervalBody body, boolean hasUniverse, String universeExpr) {
+        if (Unsupported.in(elementType) || body.unsupported() || Unsupported.in(universeExpr)) {
             return Unsupported.marker("corpo de " + op.name());
         }
-        Entry definition = new Entry(
+        return register(new Entry(
                 "", op, Kind.INTERVAL,
                 List.copyOf(freeVarNames),
                 freeVarTypes == null ? List.of() : List.copyOf(freeVarTypes),
-                sourceComment, elementType, bodyForLo, bodyForHi, filterForLo, filterForHi,
-                hasUniverse, universeExpr, congrVarName, congrVarType, null, null, null);
-        String existing = namesByDefinition.get(definition);
-        if (existing != null) {
-            return existing;
-        }
-        counter++;
-        String name = String.format("%s%02d", op.namePrefix, counter);
-        entries.add(new Entry(
-                name, op, Kind.INTERVAL,
-                List.copyOf(freeVarNames),
-                freeVarTypes == null ? List.of() : List.copyOf(freeVarTypes),
-                sourceComment, elementType, bodyForLo, bodyForHi, filterForLo, filterForHi,
-                hasUniverse, universeExpr, congrVarName, congrVarType, null, null, null));
-        namesByDefinition.put(definition, name);
-        return name;
-    }
-
-    /** Deteta a forma {@code function_apply(freeVar, ...)} em {@code bodyForLo} (não substituído). */
-    public static String[] detectCongrVar(String rawBodyBeforeSubstitution, List<String> freeVarNames) {
-        if (rawBodyBeforeSubstitution == null) return null;
-        var m = FUNCTION_APPLY_HEAD.matcher(rawBodyBeforeSubstitution.trim());
-        if (m.matches() && freeVarNames.contains(m.group(1))) {
-            return new String[] {m.group(1)};
-        }
-        return null;
+                sourceComment, elementType, body, hasUniverse, universeExpr, null, null, null, null));
     }
 
     /** §4: domínio-conjunto qualquer. */
     public String registerSet(
             Op op, List<String> freeVarNames, List<String> freeVarTypes, String sourceComment,
-            String elementType, String boundVarType, String bodyForX, String domainExprText) {
+            String elementType, String boundVarType, String bodyForX, String domainExprText, String domName) {
         if (Unsupported.in(elementType) || Unsupported.in(boundVarType) || Unsupported.in(bodyForX) || Unsupported.in(domainExprText)) {
             return Unsupported.marker("corpo de " + op.name());
         }
-        Entry definition = new Entry(
+        return register(new Entry(
                 "", op, Kind.SET,
                 List.copyOf(freeVarNames),
                 freeVarTypes == null ? List.of() : List.copyOf(freeVarTypes),
-                sourceComment, elementType, null, null, null, null, false, null, null, null,
-                boundVarType, bodyForX, domainExprText);
-        String existing = namesByDefinition.get(definition);
+                sourceComment, elementType, null, false, null, boundVarType, bodyForX, domainExprText, domName));
+    }
+
+    /** O nome já dado à mesma definição, ou um novo ({@code <prefixo>NN}). */
+    private String register(Entry d) {
+        String existing = namesByDefinition.get(d);
         if (existing != null) {
             return existing;
         }
-        counter++;
-        String name = String.format("%s%02d", op.namePrefix, counter);
+        int n = counters.merge(d.op(), 1, Integer::sum);
+        String name = String.format("%s%02d", d.op().namePrefix, n);
         entries.add(new Entry(
-                name, op, Kind.SET,
-                List.copyOf(freeVarNames),
-                freeVarTypes == null ? List.of() : List.copyOf(freeVarTypes),
-                sourceComment, elementType, null, null, null, null, false, null, null, null,
-                boundVarType, bodyForX, domainExprText));
-        namesByDefinition.put(definition, name);
+                name, d.op(), d.kind(), d.freeVarNames(), d.freeVarTypes(), d.sourceComment(), d.elementType(),
+                d.body(), d.hasUniverse(), d.universeExpr(), d.boundVarType(), d.bodyForX(), d.domainExprText(),
+                d.domName()));
+        namesByDefinition.put(d, name);
         return name;
     }
 
@@ -211,10 +174,10 @@ public final class UnionInterFunctionRegistry {
         }
 
         if (total) {
-            String neutral = op == Op.UNION ? "empty(" + e.bodyForLo() + ")" : e.universeExpr();
-            String contributionLo = e.filterForLo() != null
-                    ? "(" + e.filterForLo() + " ? " + e.bodyForLo() + " : " + neutral + ")"
-                    : e.bodyForLo();
+            String neutral = op == Op.UNION ? "empty(" + e.body().lo() + ")" : e.universeExpr();
+            String contributionLo = e.body().filterLo() != null
+                    ? "(" + e.body().filterLo() + " ? " + e.body().lo() + " : " + neutral + ")"
+                    : e.body().lo();
             sb.append("  logic ").append(setType).append(" ").append(name).append("(").append(fp)
                     .append("integer lo, integer hi) =\n")
                     .append("      lo > hi ? ").append(neutral).append("\n")
@@ -225,13 +188,13 @@ public final class UnionInterFunctionRegistry {
             if (op == Op.INTER) {
                 sb.append("  lemma ").append(name).append("_typed:\n")
                         .append("    \\forall ").append(fp).append("integer k;\n")
-                        .append("      inclusion(").append(replaceWord(e.bodyForLo(), "lo", "k"))
+                        .append("      inclusion(").append(e.body().k())
                         .append(", ").append(e.universeExpr()).append(");\n\n");
             }
         } else {
             // INTER sem universo: parcial (declaração + axiomas guardados), tal como B rejeita a
             // interseção vazia — lo>hi fica sem axioma, valor não especificado por construção.
-            if (e.filterForLo() != null) {
+            if (e.body().filterLo() != null) {
                 sb.append("  /* nota: INTER com filtro e sem universo tipado — não ")
                         .append("suportado (ver §3b); domínio não convertido para a forma indexada ")
                         .append("por conjunto automaticamente */\n\n");
@@ -242,12 +205,12 @@ public final class UnionInterFunctionRegistry {
             sb.append("  axiom ").append(name).append("_single:\n")
                     .append("    \\forall ").append(fp).append("integer lo;\n")
                     .append("      equals(").append(name).append("(").append(fa)
-                    .append("lo, lo), ").append(e.bodyForLo()).append(");\n\n");
+                    .append("lo, lo), ").append(e.body().lo()).append(");\n\n");
             sb.append("  axiom ").append(name).append("_peel_front:\n")
                     .append("    \\forall ").append(fp).append("integer lo, hi;\n")
                     .append("      lo < hi ==>\n")
                     .append("        equals(").append(name).append("(").append(fa).append("lo, hi), ")
-                    .append(op.combine(e.bodyForLo(), name + "(" + fa + "lo + 1, hi)"))
+                    .append(op.combine(e.body().lo(), name + "(" + fa + "lo + 1, hi)"))
                     .append(");\n\n");
         }
 
@@ -258,8 +221,8 @@ public final class UnionInterFunctionRegistry {
         Op op = e.op();
         String name = e.name();
         String x = e.elementType() + " x";
-        String bodyForK = replaceWord(e.bodyForLo(), "lo", "k");
-        String filterForK = e.filterForLo() != null ? replaceWord(e.filterForLo(), "lo", "k") : null;
+        String bodyForK = e.body().k();
+        String filterForK = e.body().filterK();
 
         // _mem — a caracterização mais importante: provas de igualdade de conjuntos passam por
         // extensionalidade + pertinência (equals já É extensionalidade, por definição na lib), não
@@ -286,7 +249,7 @@ public final class UnionInterFunctionRegistry {
 
         // _empty (só quando o caso vazio é bem definido: UNION sempre, INTER só com universo).
         if (total) {
-            String neutral = op == Op.UNION ? "empty(" + e.bodyForLo() + ")" : e.universeExpr();
+            String neutral = op == Op.UNION ? "empty(" + e.body().lo() + ")" : e.universeExpr();
             sb.append("  lemma ").append(name).append("_empty:\n")
                     .append("    \\forall ").append(fp).append("integer lo, hi;\n")
                     .append("      lo > hi ==> equals(").append(name).append("(").append(fa)
@@ -299,12 +262,12 @@ public final class UnionInterFunctionRegistry {
         // _peel_last — a definição descasca pela frente, mas o invariante de loop fala do prefixo já
         // percorrido, que descasca pelo fim. INTER parcial: só vale para lo<hi (lo==hi já coberto
         // pelo axioma _single; incluir lo==hi aqui pediria inter_funcNN(lo,lo-1), indefinido).
-        String hiContribution = e.filterForHi() != null
+        String hiContribution = e.body().filterHi() != null
                 ? (total
-                        ? "(" + e.filterForHi() + " ? " + e.bodyForHi() + " : "
-                                + (op == Op.UNION ? "empty(" + e.bodyForHi() + ")" : e.universeExpr()) + ")"
-                        : e.bodyForHi())
-                : e.bodyForHi();
+                        ? "(" + e.body().filterHi() + " ? " + e.body().hi() + " : "
+                                + (op == Op.UNION ? "empty(" + e.body().hi() + ")" : e.universeExpr()) + ")"
+                        : e.body().hi())
+                : e.body().hi();
         String peelGuard = (op == Op.INTER && !total) ? "lo < hi" : "lo <= hi";
         sb.append("  lemma ").append(name).append("_peel_last:\n")
                 .append("    \\forall ").append(fp).append("integer lo, hi;\n")
@@ -337,7 +300,7 @@ public final class UnionInterFunctionRegistry {
 
         // _ubound (UNION) / _lbound (INTER) — cerco: cada parcela limita o resultado, direções opostas.
         String boundLemmaName = op == Op.UNION ? "_ubound" : "_lbound";
-        String bodyForM = replaceWord(e.bodyForLo(), "lo", "m");
+        String bodyForM = e.body().m();
         sb.append("  lemma ").append(name).append(boundLemmaName).append(":\n")
                 .append("    \\forall ").append(fp).append("integer lo, hi, m;\n")
                 .append("      lo <= m && m <= hi ==>\n");
@@ -364,14 +327,14 @@ public final class UnionInterFunctionRegistry {
         }
         sb.append("  /* prova: indução em hi-lo — Coq/Why3 */\n\n");
 
-        if (e.congrVarName() != null) {
+        if (e.body().congrVar() != null) {
             appendCongrLemma(sb, e, name);
         }
     }
 
     private void appendCongrLemma(StringBuilder sb, Entry e, String name) {
-        String cv = e.congrVarName();
-        String cvType = e.congrVarType() == null || e.congrVarType().isBlank() ? "integer" : e.congrVarType();
+        String cv = e.body().congrVar();
+        String cvType = e.body().congrType() == null || e.body().congrType().isBlank() ? "integer" : e.body().congrType();
         List<String> otherNames = new ArrayList<>();
         List<String> otherTypes = new ArrayList<>();
         for (int i = 0; i < e.freeVarNames().size(); i++) {
@@ -382,9 +345,8 @@ public final class UnionInterFunctionRegistry {
         }
         List<String> otherTyped = typedParams(otherNames, otherTypes);
         String otherParamsDecl = otherTyped.isEmpty() ? "" : String.join(", ", otherTyped) + ", ";
-        String bodyForK = replaceWord(e.bodyForLo(), "lo", "k");
-        String bodyForK1 = replaceWord(bodyForK, cv, cv + "1");
-        String bodyForK2 = replaceWord(bodyForK, cv, cv + "2");
+        String bodyForK1 = e.body().congr1();
+        String bodyForK2 = e.body().congr2();
         String args1 = argsWithRenamed(e.freeVarNames(), cv, cv + "1");
         String args2 = argsWithRenamed(e.freeVarNames(), cv, cv + "2");
         sb.append("  lemma ").append(name).append("_congr:\n")
@@ -412,10 +374,11 @@ public final class UnionInterFunctionRegistry {
         // o lexer ACSL lê "Set<Set<integer>>" como terminando em ">>" (um único token) e aborta com
         // "[Syntax error] >>." (mesmo caso documentado em BxmlTypeRegistry#wrapSetType).
         String domSetType = BxmlTypeRegistry.wrapSetType(T);
+        String dom = e.domName();
 
         sb.append("  /* ").append(e.sourceComment()).append(" */\n");
         sb.append("  logic ").append(setType).append(" ").append(name).append("(").append(fp)
-                .append(domSetType).append(" dom);\n\n");
+                .append(domSetType).append(" ").append(dom).append(");\n\n");
 
         if (op == Op.UNION) {
             // Dois witnesses de tipos DIFERENTES: "witness" só fixa o tipo do DOMÍNIO (Set<T>, ex.
@@ -432,12 +395,12 @@ public final class UnionInterFunctionRegistry {
             // Sem not_belongs(x, dom): ∪ é idempotente — o axioma vale mesmo com repetição de
             // inserção, ao contrário do análogo em SigmaFunctionRegistry.
             sb.append("  axiom ").append(name).append("_add:\n")
-                    .append("    \\forall ").append(fp).append(domSetType).append(" dom, ")
+                    .append("    \\forall ").append(fp).append(domSetType).append(" ").append(dom).append(", ")
                     .append(T).append(" x;\n")
-                    .append("      is_finite(dom) ==>\n")
+                    .append("      is_finite(").append(dom).append(") ==>\n")
                     .append("        equals(").append(name).append("(").append(fa)
-                    .append("set_union(singleton(x), dom)), ")
-                    .append(op.combine(e.bodyForX(), name + "(" + fa + "dom)")).append(");\n\n");
+                    .append("set_union(singleton(x), ").append(dom).append(")), ")
+                    .append(op.combine(e.bodyForX(), name + "(" + fa + dom + ")")).append(");\n\n");
         } else {
             // INTER: sem axioma de conjunto vazio (mesma razão do caso intervalo — empty_set é o
             // absorvente de ∩, não o neutro). Idempotência ainda dispensa not_belongs no passo.
@@ -446,12 +409,12 @@ public final class UnionInterFunctionRegistry {
                     .append("      equals(").append(name).append("(").append(fa)
                     .append("singleton(x)), ").append(e.bodyForX()).append(");\n\n");
             sb.append("  axiom ").append(name).append("_add:\n")
-                    .append("    \\forall ").append(fp).append(domSetType).append(" dom, ")
+                    .append("    \\forall ").append(fp).append(domSetType).append(" ").append(dom).append(", ")
                     .append(T).append(" x;\n")
-                    .append("      is_finite(dom) && !equals(dom, empty(dom)) ==>\n")
+                    .append("      is_finite(").append(dom).append(") && !equals(").append(dom).append(", empty(").append(dom).append(")) ==>\n")
                     .append("        equals(").append(name).append("(").append(fa)
-                    .append("set_union(singleton(x), dom)), ")
-                    .append(op.combine(e.bodyForX(), name + "(" + fa + "dom)")).append(");\n\n");
+                    .append("set_union(singleton(x), ").append(dom).append(")), ")
+                    .append(op.combine(e.bodyForX(), name + "(" + fa + dom + ")")).append(");\n\n");
         }
 
         sb.append("  /* nota: finitude de ").append(e.domainExprText())
@@ -489,10 +452,4 @@ public final class UnionInterFunctionRegistry {
         return String.join(", ", out) + ", ";
     }
 
-    private static String replaceWord(String text, String name, String replacement) {
-        if (text == null) return null;
-        return text.replaceAll(
-                "(?<![A-Za-z0-9_])" + Pattern.quote(name) + "(?![A-Za-z0-9_])",
-                java.util.regex.Matcher.quoteReplacement(replacement));
-    }
 }

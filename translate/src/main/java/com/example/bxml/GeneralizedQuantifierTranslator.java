@@ -23,14 +23,6 @@ final class GeneralizedQuantifierTranslator {
     private GeneralizedQuantifierTranslator() {}
 
     /**
-     * Nomes B que nunca são variáveis livres de uma lambda (conjuntos primitivos, literais, etc.).
-     * Filtrados durante a detecção de variáveis livres em {@link #translateQuantifiedExp}.
-     */
-    private static final java.util.Set<String> B_NON_PARAM_IDS = java.util.Set.of(
-            "NAT", "NAT1", "INTEGER", "INT", "NATURAL", "NATURAL1", "BOOL", "REAL", "STRING",
-            "TRUE", "FALSE", "MAXINT", "MININT");
-
-    /**
      * B lambda {@code % x.(P | E)} → função lógica nomeada registada em {@link LambdaFunctionRegistry}.
      * Nunca {@code \lambda} nativo do ACSL (não compõe com o sistema de tipos B2ACSL baseado em ADTs).
      *
@@ -105,9 +97,9 @@ final class GeneralizedQuantifierTranslator {
                 : null;
         if (intervalBounds != null && useSequenceBuilder(qe, intervalBounds[0], ctx)) {
             return translateSequenceBuilderLambda(
-                    boundVarNames.get(0), intervalBounds[0], intervalBounds[1], bodyExp, guardPred, ctx);
+                    qe, boundVarNames.get(0), intervalBounds[0], intervalBounds[1], bodyExp, guardPred, ctx);
         }
-        return translateMapLambda(boundVarNames, guardPred, bodyExp, ctx);
+        return translateMapLambda(qe, boundVarNames, guardPred, bodyExp, ctx);
     }
 
     /**
@@ -369,7 +361,7 @@ final class GeneralizedQuantifierTranslator {
         // Variável ligada com o nome do alvo (%cc com saída cc) vira cc_l, como no rules; na guarda
         // e no corpo ela não é o alvo, então não é lida no pré-estado (rhsCtx marca o alvo).
         Set<String> targetNames = new HashSet<>();
-        collectIdValues(varEl, targetNames);
+        HelperBuilder.collectIdValues(varEl, targetNames, Set.of(), null);
         Set<String> boundNames = new HashSet<>();
         Map<String, String> renames = new HashMap<>();
         List<String> boundVarDecls = new ArrayList<>();
@@ -387,18 +379,19 @@ final class GeneralizedQuantifierTranslator {
         Set<String> pre = new LinkedHashSet<>(rhsCtx.annotationScope().preStateNames());
         pre.removeAll(boundNames);
         BxmlTranslateContext innerCtx = rhsCtx.withAnnotationScope(new BxmlAnnotationScope(
-                rhsCtx.annotationScope().kind(), rhsCtx.annotationScope().outputParams(), pre));
+                        rhsCtx.annotationScope().kind(), rhsCtx.annotationScope().outputParams(), pre))
+                .withRenames(new HelperBuilder.Renames(lambdaEl, renames));
         String decls = String.join(", ", boundVarDecls);
         String v = BxmlExpressionToAcsl.translate(varEl, lhsCtx);
         String guard = guardPred != null
-                ? renameBound(BxmlPredicateToAcsl.translatePropertyPred(guardPred, innerCtx), renames)
+                ? BxmlPredicateToAcsl.translatePropertyPred(guardPred, innerCtx)
                 : "\\true";
         String value;
         if (boolPred != null) {
-            String q = renameBound(BxmlPredicateToAcsl.translatePropertyPred(boolPred, innerCtx), renames);
+            String q = BxmlPredicateToAcsl.translatePropertyPred(boolPred, innerCtx);
             value = "((function_apply(" + v + ", " + point + ") == \\true) <==> (" + q + "))";
         } else {
-            String body = renameBound(BxmlExpressionToAcsl.translate(bodyExp, innerCtx), renames);
+            String body = BxmlExpressionToAcsl.translate(bodyExp, innerCtx);
             value = "Quantified_Set".equals(bodyExp.getLocalName())
                     ? "equals(function_apply(" + v + ", " + point + "), " + body + ")"
                     : "(function_apply(" + v + ", " + point + ") == " + body + ")";
@@ -407,16 +400,7 @@ final class GeneralizedQuantifierTranslator {
                 + "; belongs(" + point + ", dom(" + v + ")) <==> (" + guard + "))";
     }
 
-    /** Troca, por palavra inteira, os nomes de variáveis ligadas renomeadas. */
-    private static String renameBound(String text, Map<String, String> renames) {
-        if (text == null || renames.isEmpty()) return text;
-        String out = text;
-        for (Map.Entry<String, String> r : renames.entrySet()) {
-            out = out.replaceAll("(?<![\\w$])" + java.util.regex.Pattern.quote(r.getKey()) + "(?![\\w])",
-                    java.util.regex.Matcher.quoteReplacement(r.getValue()));
-        }
-        return out;
-    }
+
 
     /**
      * Se {@code guardPred} for exactamente {@code boundVarName : lo..hi} ({@code Exp_Comparison
@@ -427,6 +411,20 @@ final class GeneralizedQuantifierTranslator {
      */
     private static String[] intervalDomainBounds(
             Element guardPred, String boundVarName, BxmlTranslateContext ctx) {
+        Element[] bounds = intervalDomainBoundElements(guardPred, boundVarName);
+        if (bounds == null) {
+            return null;
+        }
+        String lo = BxmlExpressionToAcsl.translate(bounds[0], ctx);
+        String hi = BxmlExpressionToAcsl.translate(bounds[1], ctx);
+        if (lo == null || lo.isBlank() || hi == null || hi.isBlank()) {
+            return null;
+        }
+        return new String[] {lo.trim(), hi.trim()};
+    }
+
+    /** Os limites {@code [lo, hi]} (nós BXML) de {@code boundVarName : lo..hi}, ou {@code null}. */
+    private static Element[] intervalDomainBoundElements(Element guardPred, String boundVarName) {
         if (guardPred == null || !"Exp_Comparison".equals(guardPred.getLocalName())) {
             return null;
         }
@@ -448,12 +446,7 @@ final class GeneralizedQuantifierTranslator {
         if (bounds[0] == null || bounds[1] == null) {
             return null;
         }
-        String lo = BxmlExpressionToAcsl.translate(bounds[0], ctx);
-        String hi = BxmlExpressionToAcsl.translate(bounds[1], ctx);
-        if (lo == null || lo.isBlank() || hi == null || hi.isBlank()) {
-            return null;
-        }
-        return new String[] {lo.trim(), hi.trim()};
+        return bounds;
     }
 
     // ══════════════ SIGMA / PI / MIN / MAX (Quantified_Exp type='iSIGMA'/'iPI'/'iMIN'/'iMAX') ══════════════
@@ -470,8 +463,9 @@ final class GeneralizedQuantifierTranslator {
     /** Classificação do domínio {@code D} de {@code OP(z).(z : D | E)} — ver {@link #classifyDomain}. */
     private enum DomainKind { INTERVAL, SET }
 
+    /** {@code filter}: conjuntos da guarda além do intervalo (entram no corpo da função gerada). */
     private record DomainClassification(
-            DomainKind kind, String lo, String hi, String filterTemplate, String domainExprText) {}
+            DomainKind kind, String lo, String hi, java.util.List<Element> filter, String domainExprText) {}
 
     /**
      * B {@code SIGMA/PI/MIN/MAX(z).(P | E)} → função lógica nomeada registada em {@link
@@ -518,7 +512,7 @@ final class GeneralizedQuantifierTranslator {
         }
         if (boundVarNames.size() == 2) {
             return translateNestedGeneralizedSum(
-                    op, boundVarNames.get(0), boundVarNames.get(1), guardPred, bodyExp, ctx, registry);
+                    qe, op, boundVarNames.get(0), boundVarNames.get(1), guardPred, bodyExp, ctx, registry);
         }
 
         String boundVarName = boundVarNames.get(0);
@@ -529,10 +523,9 @@ final class GeneralizedQuantifierTranslator {
         String sourceComment = describeGeneralizedSum(op, boundVarName, guardPred, bodyExp, ctx);
         if (dc.kind() == DomainKind.SET) {
             return registerSetDomainSum(
-                    op, boundVarName, boundVarTyprefs.get(0), dc, bodyExp, guardPred, sourceComment, ctx,
-                    registry);
+                    qe, op, boundVarName, boundVarTyprefs.get(0), dc, bodyExp, sourceComment, ctx, registry);
         }
-        return registerIntervalDomainSum(op, boundVarName, dc, bodyExp, guardPred, sourceComment, ctx, registry);
+        return registerIntervalDomainSum(qe, op, boundVarName, dc, bodyExp, guardPred, sourceComment, ctx, registry);
     }
 
     /** Comentário {@code OP(z).(P | E)} (reconstruído do BXML) citando a construção B de origem. */
@@ -620,13 +613,8 @@ final class GeneralizedQuantifierTranslator {
         if (intervalIdx >= 0) {
             java.util.List<Element> rest = new java.util.ArrayList<>(conjuncts);
             rest.remove(intervalIdx);
-            if (rest.isEmpty()) {
-                return new DomainClassification(DomainKind.INTERVAL, lo, hi, null, null);
-            }
-            java.util.List<String> parts = new java.util.ArrayList<>();
-            // o filtro entra no CORPO da função gerada (filterTemplate), não no ponto de chamada
-            for (Element r : rest) parts.add(BxmlPredicateToAcsl.translatePropertyPred(r, ctx.forHelperBody()));
-            return new DomainClassification(DomainKind.INTERVAL, lo, hi, String.join(" && ", parts), null);
+            // o filtro entra no CORPO da função gerada (HelperBuilder#interval), não no ponto de chamada
+            return new DomainClassification(DomainKind.INTERVAL, lo, hi, java.util.List.copyOf(rest), null);
         }
 
         int setIdx = -1;
@@ -650,39 +638,10 @@ final class GeneralizedQuantifierTranslator {
             }
             setExpr = "set_intersection(" + setExpr + ", " + extra + ")";
         }
-        return new DomainClassification(DomainKind.SET, null, null, null, setExpr);
+        return new DomainClassification(DomainKind.SET, null, null, java.util.List.of(), setExpr);
     }
 
-    /**
-     * Variáveis livres de {@code E}/{@code P} (§2): IDs de {@code scanRoots} menos ligadas/estado/
-     * conjuntos. Pacote-visível: reutilizado por {@link BxmlComprehensionRegistry} para detectar
-     * compreensões {@code { x | P }} cujo {@code P} referencia uma variável de um {@code ANY}/lambda
-     * envolvente (não pode ser axiomatizada como constante global fechada nesse caso).
-     */
-    static java.util.List<String>[] freeVarsAndTypes(
-            java.util.List<String> boundVarNames, BxmlTranslateContext ctx, Element... scanRoots) {
-        java.util.LinkedHashSet<String> allIds = new java.util.LinkedHashSet<>();
-        java.util.Map<String, Element> idTyprefs = new java.util.HashMap<>();
-        for (Element root : scanRoots) {
-            if (root != null) collectIdValues(root, allIds, idTyprefs);
-        }
-        allIds.removeAll(boundVarNames);
-        allIds.removeAll(ctx.helperGlobalLogicNames());
-        allIds.removeAll(ctx.declaredSetNames());
-        // Constantes/conjuntos de máquinas vistas e valores enumerados são globais lógicos lidos
-        // pelo nome, como nas lambdas (railmap: e_OPPOSITION virava parâmetro de sigma_func01).
-        allIds.removeAll(ctx.seenGlobalLogicNames());
-        allIds.removeAll(ctx.enumValueRenames().keySet());
-        allIds.removeAll(B_NON_PARAM_IDS);
-        java.util.List<String> freeVarNames = new java.util.ArrayList<>(allIds);
-        java.util.List<String> freeVarTypes = new java.util.ArrayList<>();
-        for (String v : freeVarNames) {
-            freeVarTypes.add(resolveFreeVarType(v, ctx, idTyprefs));
-        }
-        @SuppressWarnings("unchecked")
-        java.util.List<String>[] out = new java.util.List[] {freeVarNames, freeVarTypes};
-        return out;
-    }
+
 
     /**
      * Argumentos livres de uma chamada a uma função gerada, com vírgula final ({@code ""} se não
@@ -696,63 +655,39 @@ final class GeneralizedQuantifierTranslator {
 
     /** §2/§2b: domínio-intervalo — recursão (SIGMA/PI) ou declaração+axiomas guardados (MIN/MAX). */
     private static String registerIntervalDomainSum(
-            SigmaFunctionRegistry.Op op, String boundVarName, DomainClassification dc, Element bodyExp,
+            Element qe, SigmaFunctionRegistry.Op op, String boundVarName, DomainClassification dc, Element bodyExp,
             Element guardPred, String sourceComment, BxmlTranslateContext ctx, SigmaFunctionRegistry registry) {
-        String bodyStr = BxmlExpressionToAcsl.translate(bodyExp, ctx.forHelperBody());
-        String bodyForLo = replaceWordBoundary(bodyStr, boundVarName, "lo");
-        String bodyForHi = replaceWordBoundary(bodyStr, boundVarName, "hi");
-        String filterForLo = dc.filterTemplate() != null
-                ? replaceWordBoundary(dc.filterTemplate(), boundVarName, "lo") : null;
-        String filterForHi = dc.filterTemplate() != null
-                ? replaceWordBoundary(dc.filterTemplate(), boundVarName, "hi") : null;
-
-        java.util.List<String>[] ft = freeVarsAndTypes(
-                java.util.List.of(boundVarName), ctx, bodyExp, guardPred);
-        java.util.List<String> freeVarNames = ft[0];
-        java.util.List<String> freeVarTypes = ft[1];
-
-        String[] congr = SigmaFunctionRegistry.detectCongrVar(bodyStr, freeVarNames);
-        String congrVar = null;
-        String congrType = null;
-        if (congr != null) {
-            congrVar = congr[0];
-            int idx = freeVarNames.indexOf(congrVar);
-            congrType = idx >= 0 && idx < freeVarTypes.size() ? freeVarTypes.get(idx) : "integer";
-        }
-
-        String name = registry.registerInterval(
-                op, freeVarNames, freeVarTypes, sourceComment, bodyForLo, bodyForHi, filterForLo, filterForHi,
-                congrVar, congrType);
-        return name + "(" + callFreeArgs(freeVarNames, ctx) + dc.lo() + ", " + dc.hi() + ")";
+        HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(
+                java.util.List.of(boundVarName), HelperBuilder.INTERVAL_TEMPLATE_NAMES, ctx, bodyExp, guardPred);
+        HelperBuilder.IntervalBody body =
+                HelperBuilder.interval(bodyExp, dc.filter(), boundVarName, qe, fv, java.util.Map.of(), true, ctx);
+        String name = registry.registerInterval(op, fv.params(), fv.types(), sourceComment, body);
+        return name + "(" + callFreeArgs(fv.names(), ctx) + dc.lo() + ", " + dc.hi() + ")";
     }
 
     /** §3: domínio-conjunto qualquer — axiomatização estrutural sobre {@code empty}/{@code singleton+union}. */
     private static String registerSetDomainSum(
-            SigmaFunctionRegistry.Op op, String boundVarName, Element boundVarTypref, DomainClassification dc,
-            Element bodyExp, Element guardPred, String sourceComment, BxmlTranslateContext ctx,
+            Element qe, SigmaFunctionRegistry.Op op, String boundVarName, Element boundVarTypref,
+            DomainClassification dc, Element bodyExp, String sourceComment, BxmlTranslateContext ctx,
             SigmaFunctionRegistry registry) {
-        String bodyStr = BxmlExpressionToAcsl.translate(bodyExp, ctx.forHelperBody());
-        String bodyForX = replaceWordBoundary(bodyStr, boundVarName, "x");
-
-        // NÃO escanear guardPred aqui: para DomainKind.SET, classifyDomain exige que TODOS os
+        // NÃO escanear a guarda aqui: para DomainKind.SET, classifyDomain exige que TODOS os
         // conjuntos da guarda sejam da forma "z:S_i" (senão devolve null, cai em TODO) — logo a
         // guarda inteira já foi consumida em dc.domainExprText() (o argumento "dom" passado no
-        // call site), sem sobrar nenhum filtro textual que entre no CORPO da função gerada. Incluir
-        // guardPred aqui capturava o próprio identificador do domínio (ex.: FAM em "ss:FAM") como
-        // um parâmetro livre espúrio — duplicado com o "dom" já passado — e o Frama-C rejeitava a
-        // chamada gerada (ex. inter_func01(FAM, FAM)) com "incompatible types" (FAM : Set<Set<A>>
-        // usado onde se esperava o tipo do parâmetro livre espúrio).
-        java.util.List<String>[] ft = freeVarsAndTypes(
-                java.util.List.of(boundVarName), ctx, bodyExp);
-        java.util.List<String> freeVarNames = ft[0];
-        java.util.List<String> freeVarTypes = ft[1];
+        // call site), sem sobrar nenhum filtro que entre no CORPO da função gerada. Incluí-la
+        // capturava o próprio identificador do domínio (ex.: FAM em "ss:FAM") como um parâmetro
+        // livre espúrio — duplicado com o "dom" já passado (inter_func01(FAM, FAM), "incompatible
+        // types" no Frama-C).
+        HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(
+                java.util.List.of(boundVarName), HelperBuilder.SET_TEMPLATE_NAMES, ctx, bodyExp);
+        String bodyForX = HelperBuilder.expressionAt(bodyExp, boundVarName, "x", qe, fv, java.util.Map.of(), ctx);
 
         // tipo do ligador (BinderType): um conjunto B diferido (ex. ISLAND) é 'integer'
         String boundVarType = BinderType.of(boundVarTypref, ctx.types());
 
         String name = registry.registerSet(
-                op, freeVarNames, freeVarTypes, sourceComment, boundVarType, bodyForX, dc.domainExprText());
-        return name + "(" + callFreeArgs(freeVarNames, ctx) + dc.domainExprText() + ")";
+                op, fv.params(), fv.types(), sourceComment, boundVarType, bodyForX, dc.domainExprText(),
+                HelperBuilder.domainParamName(bodyExp, fv));
+        return name + "(" + callFreeArgs(fv.names(), ctx) + dc.domainExprText() + ")";
     }
 
     /**
@@ -764,11 +699,11 @@ final class GeneralizedQuantifierTranslator {
      * em TODO, não é improvisada.
      */
     private static String translateNestedGeneralizedSum(
-            SigmaFunctionRegistry.Op op, String outerVar, String innerVar, Element guardPred, Element bodyExp,
-            BxmlTranslateContext ctx, SigmaFunctionRegistry registry) {
+            Element qe, SigmaFunctionRegistry.Op op, String outerVar, String innerVar, Element guardPred,
+            Element bodyExp, BxmlTranslateContext ctx, SigmaFunctionRegistry registry) {
         java.util.List<Element> conjuncts = conjunctsOf(guardPred);
         String[] outerBounds = null;
-        String[] innerBounds = null;
+        Element[] innerBounds = null;
         java.util.List<Element> rest = new java.util.ArrayList<>();
         for (Element c : conjuncts) {
             if (outerBounds == null) {
@@ -779,7 +714,7 @@ final class GeneralizedQuantifierTranslator {
                 }
             }
             if (innerBounds == null) {
-                String[] b = intervalDomainBounds(c, innerVar, ctx);
+                Element[] b = intervalDomainBoundElements(c, innerVar);
                 if (b != null) {
                     innerBounds = b;
                     continue;
@@ -793,41 +728,38 @@ final class GeneralizedQuantifierTranslator {
                     + ":lo..hi' (sem filtro extra)");
         }
 
-        String bodyStr = BxmlExpressionToAcsl.translate(bodyExp, ctx.forHelperBody());
-        java.util.List<String>[] ft = freeVarsAndTypes(
-                java.util.List.of(outerVar, innerVar), ctx, bodyExp, guardPred);
-        java.util.List<String> freeVarNames = ft[0];
-        java.util.List<String> freeVarTypes = ft[1];
+        HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(
+                java.util.List.of(outerVar, innerVar), HelperBuilder.INTERVAL_TEMPLATE_NAMES, ctx, bodyExp,
+                guardPred);
         // dentro do corpo da função externa: os próprios nomes de parâmetro
-        String freeArgs = freeVarNames.isEmpty() ? "" : String.join(", ", freeVarNames) + ", ";
+        String freeArgs = fv.params().isEmpty() ? "" : String.join(", ", fv.params()) + ", ";
 
         // Interna: parâmetro extra "x" representa o valor corrente da variável externa.
-        java.util.List<String> innerFreeNames = new java.util.ArrayList<>(freeVarNames);
+        java.util.List<String> innerFreeNames = new java.util.ArrayList<>(fv.params());
         innerFreeNames.add("x");
-        java.util.List<String> innerFreeTypes = new java.util.ArrayList<>(freeVarTypes);
+        java.util.List<String> innerFreeTypes = new java.util.ArrayList<>(fv.types());
         innerFreeTypes.add("integer");
-        String innerBodyForLo =
-                replaceWordBoundary(replaceWordBoundary(bodyStr, innerVar, "lo"), outerVar, "x");
-        String innerBodyForHi =
-                replaceWordBoundary(replaceWordBoundary(bodyStr, innerVar, "hi"), outerVar, "x");
+        HelperBuilder.IntervalBody innerBody = HelperBuilder.interval(
+                bodyExp, java.util.List.of(), innerVar, qe, fv, java.util.Map.of(outerVar, "x"), false, ctx);
         String innerComment = opBSyntax(op) + "(" + innerVar + ") interno de "
                 + describeGeneralizedSum(op, outerVar + "," + innerVar, guardPred, bodyExp, ctx);
-        String innerName = registry.registerInterval(
-                op, innerFreeNames, innerFreeTypes, innerComment, innerBodyForLo, innerBodyForHi, null, null,
-                null, null);
+        String innerName = registry.registerInterval(op, innerFreeNames, innerFreeTypes, innerComment, innerBody);
 
-        String innerLoAtLo = replaceWordBoundary(innerBounds[0], outerVar, "lo");
-        String innerHiAtLo = replaceWordBoundary(innerBounds[1], outerVar, "lo");
-        String innerLoAtHi = replaceWordBoundary(innerBounds[0], outerVar, "hi");
-        String innerHiAtHi = replaceWordBoundary(innerBounds[1], outerVar, "hi");
-        String outerBodyForLo = innerName + "(" + freeArgs + "lo, " + innerLoAtLo + ", " + innerHiAtLo + ")";
-        String outerBodyForHi = innerName + "(" + freeArgs + "hi, " + innerLoAtHi + ", " + innerHiAtHi + ")";
-
+        // Externa: o corpo chama a interna com os limites dela (que podem ler a externa) no ponto
+        String[] outerAt = new String[4];
+        String[] points = {"lo", "hi", "k", "m"};
+        for (int i = 0; i < points.length; i++) {
+            java.util.Map<String, String> at = java.util.Map.of(outerVar, points[i]);
+            BxmlTranslateContext body = HelperBuilder.bodyContext(ctx, qe, fv, at);
+            outerAt[i] = innerName + "(" + freeArgs + points[i] + ", "
+                    + BxmlExpressionToAcsl.translate(innerBounds[0], body) + ", "
+                    + BxmlExpressionToAcsl.translate(innerBounds[1], body) + ")";
+        }
+        HelperBuilder.IntervalBody outerBody = new HelperBuilder.IntervalBody(
+                outerAt[0], outerAt[1], outerAt[2], outerAt[3], null, null, null, null, null, null, null);
         String outerComment = describeGeneralizedSum(op, outerVar + "," + innerVar, guardPred, bodyExp, ctx);
-        String outerName = registry.registerInterval(
-                op, freeVarNames, freeVarTypes, outerComment, outerBodyForLo, outerBodyForHi, null, null,
-                null, null);
-        return outerName + "(" + callFreeArgs(freeVarNames, ctx) + outerBounds[0] + ", " + outerBounds[1] + ")";
+        String outerName = registry.registerInterval(op, fv.params(), fv.types(), outerComment, outerBody);
+        return outerName + "(" + callFreeArgs(fv.names(), ctx) + outerBounds[0] + ", " + outerBounds[1] + ")";
     }
 
     // ══════════════ UNION / INTER (Quantified_Exp type='UNION'/'INTER') ══════════════
@@ -899,11 +831,11 @@ final class GeneralizedQuantifierTranslator {
 
         if (dc.kind() == DomainKind.SET) {
             return registerUnionInterSetDomain(
-                    op, boundVarName, boundVarTyprefs.get(0), dc, bodyExp, guardPred, elementType,
+                    qe, op, boundVarName, boundVarTyprefs.get(0), dc, bodyExp, elementType,
                     sourceComment, ctx, registry);
         }
         return registerUnionInterIntervalDomain(
-                op, boundVarName, dc, bodyExp, guardPred, elementType, sourceComment, ctx, registry);
+                qe, op, boundVarName, dc, bodyExp, guardPred, elementType, sourceComment, ctx, registry);
     }
 
     /** Comentário {@code OP(z).(P | E)} citando a construção B de origem — ver {@link #describeGeneralizedSum}. */
@@ -961,21 +893,11 @@ final class GeneralizedQuantifierTranslator {
 
     /** §2/§2b/§3/§3b: domínio-intervalo. */
     private static String registerUnionInterIntervalDomain(
-            UnionInterFunctionRegistry.Op op, String boundVarName, DomainClassification dc, Element bodyExp,
-            Element guardPred, String elementType, String sourceComment, BxmlTranslateContext ctx,
-            UnionInterFunctionRegistry registry) {
-        String bodyStr = BxmlExpressionToAcsl.translate(bodyExp, ctx.forHelperBody());
-        String bodyForLo = replaceWordBoundary(bodyStr, boundVarName, "lo");
-        String bodyForHi = replaceWordBoundary(bodyStr, boundVarName, "hi");
-        String filterForLo = dc.filterTemplate() != null
-                ? replaceWordBoundary(dc.filterTemplate(), boundVarName, "lo") : null;
-        String filterForHi = dc.filterTemplate() != null
-                ? replaceWordBoundary(dc.filterTemplate(), boundVarName, "hi") : null;
-
-        java.util.List<String>[] ft = freeVarsAndTypes(
-                java.util.List.of(boundVarName), ctx, bodyExp, guardPred);
-        java.util.List<String> freeVarNames = ft[0];
-        java.util.List<String> freeVarTypes = ft[1];
+            Element qe, UnionInterFunctionRegistry.Op op, String boundVarName, DomainClassification dc,
+            Element bodyExp, Element guardPred, String elementType, String sourceComment,
+            BxmlTranslateContext ctx, UnionInterFunctionRegistry registry) {
+        HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(
+                java.util.List.of(boundVarName), HelperBuilder.INTERVAL_TEMPLATE_NAMES, ctx, bodyExp, guardPred);
 
         boolean hasUniverse = false;
         String universeExpr = null;
@@ -988,15 +910,6 @@ final class GeneralizedQuantifierTranslator {
             }
         }
 
-        String[] congr = UnionInterFunctionRegistry.detectCongrVar(bodyStr, freeVarNames);
-        String congrVar = null;
-        String congrType = null;
-        if (congr != null) {
-            congrVar = congr[0];
-            int idx = freeVarNames.indexOf(congrVar);
-            congrType = idx >= 0 && idx < freeVarTypes.size() ? freeVarTypes.get(idx) : "integer";
-        }
-
         // INTER sem universo tipado E com filtro: UnionInterFunctionRegistry#appendIntervalEntry
         // (chamado bem mais tarde, ao formatar o bloco axiomático a partir dos Entry acumulados) não
         // gera declaração nenhuma para este caso — só um comentário TODO (ver §3b). Se
@@ -1005,158 +918,107 @@ final class GeneralizedQuantifierTranslator {
         // a um símbolo nunca declarado ("unbound logic function" no -acsl-import, sem pista da causa
         // real). Verificar a MESMA condição aqui, antes de alocar o nome, evita o símbolo pendurado —
         // troca por um TODO visível, igual ao resto deste ficheiro para formas não suportadas.
-        if (op == UnionInterFunctionRegistry.Op.INTER && !hasUniverse && filterForLo != null) {
+        if (op == UnionInterFunctionRegistry.Op.INTER && !hasUniverse && !dc.filter().isEmpty()) {
             return Unsupported.marker("INTER com filtro e sem universo tipado — não suportado (ver "
                     + "UnionInterFunctionRegistry#appendIntervalEntry §3b)");
         }
+        HelperBuilder.IntervalBody body =
+                HelperBuilder.interval(bodyExp, dc.filter(), boundVarName, qe, fv, java.util.Map.of(), true, ctx);
         String name = registry.registerInterval(
-                op, freeVarNames, freeVarTypes, sourceComment, elementType, bodyForLo, bodyForHi,
-                filterForLo, filterForHi, hasUniverse, universeExpr, congrVar, congrType);
-        return name + "(" + callFreeArgs(freeVarNames, ctx) + dc.lo() + ", " + dc.hi() + ")";
+                op, fv.params(), fv.types(), sourceComment, elementType, body, hasUniverse, universeExpr);
+        return name + "(" + callFreeArgs(fv.names(), ctx) + dc.lo() + ", " + dc.hi() + ")";
     }
 
     /** §4: domínio-conjunto qualquer. */
     private static String registerUnionInterSetDomain(
-            UnionInterFunctionRegistry.Op op, String boundVarName, Element boundVarTypref, DomainClassification dc,
-            Element bodyExp, Element guardPred, String elementType, String sourceComment,
+            Element qe, UnionInterFunctionRegistry.Op op, String boundVarName, Element boundVarTypref,
+            DomainClassification dc, Element bodyExp, String elementType, String sourceComment,
             BxmlTranslateContext ctx, UnionInterFunctionRegistry registry) {
-        String bodyStr = BxmlExpressionToAcsl.translate(bodyExp, ctx.forHelperBody());
-        String bodyForX = replaceWordBoundary(bodyStr, boundVarName, "x");
-
-        // NÃO escanear guardPred — mesmo motivo de registerSetDomainSum (SIGMA): para
-        // DomainKind.SET a guarda inteira já foi consumida em dc.domainExprText() (o "dom" passado
-        // no call site), sem filtro residual que entre no corpo da função gerada. Escanear guardPred
-        // capturava o próprio identificador do domínio (ex.: FAM em "ss:FAM") como parâmetro livre
-        // espúrio, gerando chamadas mal tipadas como inter_func01(FAM, FAM) — Frama-C rejeitava com
-        // "incompatible types".
-        java.util.List<String>[] ft = freeVarsAndTypes(
-                java.util.List.of(boundVarName), ctx, bodyExp);
-        java.util.List<String> freeVarNames = ft[0];
-        java.util.List<String> freeVarTypes = ft[1];
+        // NÃO escanear a guarda — mesmo motivo de registerSetDomainSum (SIGMA)
+        HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(
+                java.util.List.of(boundVarName), HelperBuilder.SET_TEMPLATE_NAMES, ctx, bodyExp);
+        String bodyForX = HelperBuilder.expressionAt(bodyExp, boundVarName, "x", qe, fv, java.util.Map.of(), ctx);
 
         // Tipo do elemento do DOMÍNIO (não de E) — para \forall x/Set<T> dom da axiomatização §4:
         // o tipo do ligador (BinderType), como no SIGMA (registerSetDomainSum).
         String boundVarType = BinderType.of(boundVarTypref, ctx.types());
 
         String name = registry.registerSet(
-                op, freeVarNames, freeVarTypes, sourceComment, elementType, boundVarType, bodyForX,
-                dc.domainExprText());
-        return name + "(" + callFreeArgs(freeVarNames, ctx) + dc.domainExprText() + ")";
+                op, fv.params(), fv.types(), sourceComment, elementType, boundVarType, bodyForX,
+                dc.domainExprText(), HelperBuilder.domainParamName(bodyExp, fv));
+        return name + "(" + callFreeArgs(fv.names(), ctx) + dc.domainExprText() + ")";
     }
 
     /**
      * Forma "sequence builder": {@code % x.(x : lo..hi | E)} → função lógica recursiva sobre
      * {@code \list}, registada em {@link LambdaFunctionRegistry#registerSequenceBuilder}. Ver
-     * {@link #translateQuantifiedExp}.
+     * {@link #translateQuantifiedExp}. Variáveis livres: as do corpo e da guarda (que contém lo/hi,
+     * ex. card(array)); a função gerada é pura e genérica (sem reads de variável global), logo uma
+     * variável de outra máquina entra como parâmetro tipado explícito.
      */
     private static String translateSequenceBuilderLambda(
-            String boundVarName, String loExpr, String hiExpr, Element bodyExp, Element guardPred,
+            Element qe, String boundVarName, String loExpr, String hiExpr, Element bodyExp, Element guardPred,
             BxmlTranslateContext ctx) {
-        String bodyStr = BxmlExpressionToAcsl.translate(bodyExp, ctx.forHelperBody());
-
-        // Variáveis livres: IDs no corpo E na guarda (que contém lo/hi, ex. card(array)) que não
-        // são a variável ligada nem estado da PRÓPRIA máquina (reads directo, sem parametrizar).
-        // Ao contrário do modelo de mapa, aqui NÃO se exclui crossMachineVariableNames: a função
-        // gerada é pura e genérica (nunca usa reads de variável global — ver
-        // LambdaFunctionRegistry#registerSequenceBuilder), logo uma variável de OUTRA máquina (ex.
-        // array, de VArray, importada por Fifo_i_2) tem de entrar como parâmetro tipado explícito.
-        java.util.LinkedHashSet<String> allIds = new java.util.LinkedHashSet<>();
-        java.util.Map<String, Element> idTyprefs = new java.util.HashMap<>();
-        collectIdValues(bodyExp, allIds, idTyprefs);
-        if (guardPred != null) collectIdValues(guardPred, allIds, idTyprefs);
-        allIds.remove(boundVarName);
-        allIds.removeAll(ctx.helperGlobalLogicNames());
-        allIds.removeAll(ctx.declaredSetNames());
-        allIds.removeAll(ctx.seenGlobalLogicNames());
-        allIds.removeAll(ctx.enumValueRenames().keySet());
-        allIds.removeAll(B_NON_PARAM_IDS);
-        java.util.List<String> freeVarNames = new java.util.ArrayList<>(allIds);
-        java.util.List<String> freeVarTypes = new java.util.ArrayList<>();
-        for (String v : freeVarNames) {
-            freeVarTypes.add(resolveFreeVarType(v, ctx, idTyprefs));
-        }
-
-        String bodyForLo = replaceWordBoundary(bodyStr, boundVarName, "lo");
-        String bodyForLoPlusK = replaceWordBoundary(bodyStr, boundVarName, "(lo + k)");
+        HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(
+                java.util.List.of(boundVarName), HelperBuilder.SEQUENCE_TEMPLATE_NAMES, ctx, bodyExp, guardPred);
+        String bodyForLo = HelperBuilder.expressionAt(bodyExp, boundVarName, "lo", qe, fv, java.util.Map.of(), ctx);
+        String bodyForLoPlusK =
+                HelperBuilder.expressionAt(bodyExp, boundVarName, "(lo + k)", qe, fv, java.util.Map.of(), ctx);
 
         LambdaFunctionRegistry registry = ctx.lambdaRegistry();
         if (registry == null) {
             return Unsupported.noRegistry("lambda sequencia");
         }
         String name = registry.registerSequenceBuilder(
-                freeVarNames, freeVarTypes, "integer", bodyForLo, bodyForLoPlusK);
-        return name + "(" + callFreeArgs(freeVarNames, ctx) + loExpr + ", " + hiExpr + ")";
+                fv.params(), fv.types(), "integer", bodyForLo, bodyForLoPlusK);
+        return name + "(" + callFreeArgs(fv.names(), ctx) + loExpr + ", " + hiExpr + ")";
     }
 
     /**
      * Forma "mapa": {@code % x.(P | E)} com domínio não-intervalo, ou múltiplas variáveis ligadas —
      * função/predicado ponto-a-ponto registada em {@link LambdaFunctionRegistry#register}/{@link
-     * LambdaFunctionRegistry#registerFunction}. Comportamento anterior a {@link
-     * #translateSequenceBuilderLambda} existir; ver {@link #translateQuantifiedExp}.
+     * LambdaFunctionRegistry#registerFunction}, com as variáveis ligadas como últimos parâmetros. Ver
+     * {@link #translateQuantifiedExp}.
      */
     private static String translateMapLambda(
-            java.util.List<String> boundVarNames, Element guardPred, Element bodyExp,
+            Element qe, java.util.List<String> boundVarNames, Element guardPred, Element bodyExp,
             BxmlTranslateContext ctx) {
-        String guardStr = guardPred != null
-                ? BxmlPredicateToAcsl.translatePropertyPred(guardPred, ctx.forHelperBody()) : null;
-
         boolean isBooleanBody = "Boolean_Exp".equals(bodyExp.getLocalName());
         // % x.(P | {y|Q}): o corpo E é ele próprio uma compreensão — o valor por x é um CONJUNTO,
         // não escalar (ex. player_islands = %pp.(pp:players | {ii|ii:ISLAND&player_islands_i(pp,ii)
-        // =TRUE})). BxmlExpressionToAcsl.translate(bodyExp,ctx) já produz a referência correta (parametrizada por x, ver
-        // BxmlComprehensionRegistry) — só falta (a) não confundir a variável ligada PRÓPRIA da
-        // compreensão (ii) com uma variável livre do % exterior, e (b) não fixar o tipo de retorno
-        // em "integer" (só correto para o caso escalar).
+        // =TRUE})); o tipo de retorno não é "integer" (só correto para o caso escalar).
         boolean isSetValuedBody = "Quantified_Set".equals(bodyExp.getLocalName());
-        String bodyStr;
-        Element scanRoot; // elemento cuja sub-árvore será varrida para IDs livres
+        Element bodyRoot = bodyExp; // elemento cuja sub-árvore é o corpo
         if (isBooleanBody) {
-            Element innerPred = BxmlExpressionToAcsl.firstExpChild(bodyExp);
-            if (innerPred == null) return Unsupported.marker("lambda sem corpo");
-            bodyStr = BxmlPredicateToAcsl.translatePropertyPred(innerPred, ctx.forHelperBody());
-            scanRoot = innerPred;
-        } else {
-            bodyStr = BxmlExpressionToAcsl.translate(bodyExp, ctx.forHelperBody());
-            scanRoot = bodyExp;
+            bodyRoot = BxmlExpressionToAcsl.firstExpChild(bodyExp);
+            if (bodyRoot == null) return Unsupported.marker("lambda sem corpo");
         }
 
-        // Variáveis livres: IDs no corpo E na guarda que não são ligadas nem estado
-        // abstracto/concreto (ex.: card(array) na guarda referencia array, tal como o corpo pode).
-        java.util.Set<String> boundSet = new java.util.LinkedHashSet<>(boundVarNames);
-        if (isSetValuedBody) {
-            boundSet.addAll(quantifiedSetOwnBoundVarNames(bodyExp));
-        }
-        java.util.LinkedHashSet<String> allIds = new java.util.LinkedHashSet<>();
-        java.util.Map<String, Element> idTyprefs = new java.util.HashMap<>();
-        collectIdValues(scanRoot, allIds, idTyprefs);
-        if (guardPred != null) collectIdValues(guardPred, allIds, idTyprefs);
-        allIds.removeAll(boundSet);
-        // Variáveis de estado (desta máquina ou de outra) viram parâmetro, como nos demais helpers:
-        // o axioma _def não tem rótulo e valeria para todo estado de memória.
-        allIds.removeAll(ctx.helperGlobalLogicNames());
-        allIds.removeAll(ctx.declaredSetNames());
-        // Constantes e conjuntos das máquinas vistas e valores enumerados: globais lógicos, lidos
-        // pelo nome (um conjunto como uint32_t não pode nem ser nome de parâmetro: é typedef C).
-        allIds.removeAll(ctx.seenGlobalLogicNames());
-        allIds.removeAll(ctx.enumValueRenames().keySet());
-        allIds.removeAll(B_NON_PARAM_IDS);
-        java.util.List<String> freeVarNames = new java.util.ArrayList<>(allIds);
-        java.util.List<String> freeVarTypes = new java.util.ArrayList<>();
-        for (String v : freeVarNames) {
-            freeVarTypes.add(resolveFreeVarType(v, ctx, idTyprefs));
-        }
+        // Variáveis livres: as do corpo e da guarda (ex.: card(array) na guarda). Variáveis de
+        // estado (desta máquina ou de outra) viram parâmetro, como nos demais helpers: o axioma _def
+        // não tem rótulo e valeria para todo estado de memória.
+        HelperBuilder.FreeVars fv =
+                HelperBuilder.freeVariables(boundVarNames, java.util.Set.of(), ctx, bodyRoot, guardPred);
+        // as variáveis ligadas são os últimos parâmetros, pelo próprio nome B
+        java.util.Map<String, String> self = new java.util.LinkedHashMap<>();
+        for (String v : boundVarNames) self.put(v, v);
+        BxmlTranslateContext body = HelperBuilder.bodyContext(ctx, qe, fv, self);
+        String guardStr = guardPred != null ? BxmlPredicateToAcsl.translatePropertyPred(guardPred, body) : null;
+        String bodyStr = isBooleanBody
+                ? BxmlPredicateToAcsl.translatePropertyPred(bodyRoot, body)
+                : BxmlExpressionToAcsl.translate(bodyExp, body);
 
         LambdaFunctionRegistry registry = ctx.lambdaRegistry();
         if (registry != null) {
             String name;
             if (isBooleanBody) {
-                name = registry.register(freeVarNames, freeVarTypes, boundVarNames, bodyStr, guardStr);
+                name = registry.register(fv.params(), fv.types(), boundVarNames, bodyStr, guardStr);
             } else {
                 String returnType = isSetValuedBody ? setValuedLambdaReturnType(bodyExp, ctx) : "integer";
                 name = registry.registerFunction(
-                        freeVarNames, freeVarTypes, boundVarNames, bodyStr, returnType, guardStr);
+                        fv.params(), fv.types(), boundVarNames, bodyStr, returnType, guardStr);
             }
-            return name + "(" + callFreeArgs(freeVarNames, ctx) + String.join(", ", boundVarNames) + ")";
+            return name + "(" + callFreeArgs(fv.names(), ctx) + String.join(", ", boundVarNames) + ")";
         }
         // Fallback inline (sem registro disponível no contexto)
         java.util.List<String> decls = new java.util.ArrayList<>();
@@ -1164,20 +1026,7 @@ final class GeneralizedQuantifierTranslator {
         return "\\lambda " + String.join(", ", decls) + "; " + bodyStr;
     }
 
-    /** Nomes das variáveis ligadas PRÓPRIAS de {@code { x | P }} (o seu próprio {@code Variables}). */
-    private static java.util.List<String> quantifiedSetOwnBoundVarNames(Element quantifiedSet) {
-        Element vars = BxmlExpressionToAcsl.childByLocalName(quantifiedSet, "Variables");
-        java.util.List<String> names = new java.util.ArrayList<>();
-        if (vars == null) return names;
-        NodeList nl = vars.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element e = (Element) n;
-            if ("Id".equals(e.getLocalName())) names.add(e.getAttribute("value"));
-        }
-        return names;
-    }
+
 
     /** {@code Set<T>} para o corpo {@code { y | Q }} de um lambda "mapa" valorado-em-conjunto. */
     private static String setValuedLambdaReturnType(Element quantifiedSet, BxmlTranslateContext ctx) {
@@ -1253,139 +1102,17 @@ final class GeneralizedQuantifierTranslator {
                 + decls + "; belongs(" + appliedArg + ", dom(" + varStr + ")) <==> (" + guardStr + "))";
     }
 
-    /** Substitui {@code name} por {@code replacement} em {@code text}, por fronteira de palavra. */
-    private static String replaceWordBoundary(String text, String name, String replacement) {
-        return text.replaceAll(
-                "(?<![A-Za-z0-9_])" + java.util.regex.Pattern.quote(name) + "(?![A-Za-z0-9_])",
-                java.util.regex.Matcher.quoteReplacement(replacement));
-    }
 
-    /**
-     * Recolhe recursivamente todos os valores {@code value} de nós {@code Id} que não estejam
-     * ligados por um quantificador ANINHADO (SIGMA/PI/MIN/MAX/UNION/INTER/{@code %}/{@code !}/
-     * {@code #}) dentro da própria subárvore — ex. em {@code SIGMA vv.(vv:0..10|vv*xx)}, {@code
-     * vv} é ligada pelo próprio SIGMA e nunca deve ser reportada como "livre" (só {@code xx} é
-     * genuinamente livre ali). Sem isto, variáveis ligadas por um quantificador interno vazam
-     * como parâmetros espúrios da função gerada para o quantificador externo.
-     */
-    private static void collectIdValues(Element e, java.util.Set<String> out) {
-        collectIdValues(e, out, java.util.Set.of(), null);
-    }
 
-    /**
-     * Como {@link #collectIdValues(Element, java.util.Set)}, mas também regista (1ª ocorrência) o
-     * {@code typref} de cada {@code Id} livre em {@code typrefsOut} — usado por {@link
-     * #resolveFreeVarType} para resolver o tipo de uma variável livre que uma máquina B só liga por
-     * fora (ex.: variável ligada por um {@code \forall}/{@code %} ENVOLVENTE, como {@code ts} em
-     * {@code !(c0,ts).(... & ts:1..9-->X | ...)}), portanto ausente de {@code
-     * ctx.variableLogicTypes()}/{@code ctx.crossMachineVariableLogicTypes()} (que só cobrem estado
-     * de máquina), sem essa informação ficava sempre {@code integer} por omissão — mesmo quando o
-     * {@code typref} do próprio nó {@code Id} já diz o tipo real (ex.: uma relação, usada depois em
-     * {@code dlib_function_apply(ts, ...)}, gerando "incompatible types integer and DRelation<...>"
-     * já dentro do universo isolado de {@code ghost_operations.ci}).
-     */
-    private static void collectIdValues(
-            Element e, java.util.Set<String> out, java.util.Map<String, Element> typrefsOut) {
-        collectIdValues(e, out, java.util.Set.of(), typrefsOut);
-    }
 
-    private static void collectIdValues(
-            Element e, java.util.Set<String> out, java.util.Set<String> locallyBound) {
-        collectIdValues(e, out, locallyBound, null);
-    }
 
-    private static void collectIdValues(
-            Element e,
-            java.util.Set<String> out,
-            java.util.Set<String> locallyBound,
-            java.util.Map<String, Element> typrefsOut) {
-        String localName = e.getLocalName();
-        java.util.Set<String> childScope = locallyBound;
-        // Quantified_Set ({cpt | P}) também liga variáveis: sem isto, o cpt de max({cpt | ...})
-        // dentro de uma lambda vazava como parâmetro livre (railmap lambda_func02).
-        if ("Quantified_Exp".equals(localName) || "Quantified_Pred".equals(localName)
-                || "Quantified_Set".equals(localName)) {
-            java.util.Set<String> ownBoundVars = boundVariableNamesOf(e);
-            if (!ownBoundVars.isEmpty()) {
-                childScope = new java.util.LinkedHashSet<>(locallyBound);
-                childScope.addAll(ownBoundVars);
-            }
-        }
-        if ("Id".equals(localName)) {
-            String v = e.getAttribute("value");
-            if (v != null && !v.isBlank() && !childScope.contains(v.trim())) {
-                // x$0 (pré-estado) é outra variável livre, mesmo que x seja estado da máquina: dentro
-                // de uma função gerada ele vira o parâmetro x__0 (BxmlAnnotationScope#PRE_STATE_PARAM_SUFFIX).
-                String key = "0".equals(e.getAttribute("suffix"))
-                        ? v.trim() + BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX
-                        : v.trim();
-                out.add(key);
-                if (typrefsOut != null && !typrefsOut.containsKey(key)) {
-                    // Id com typref: o tipo é resolvido no ficheiro do próprio Id (resolveFreeVarType).
-                    if (BxmlTypeRegistry.hasTypref(e)) {
-                        typrefsOut.put(key, e);
-                    }
-                }
-            }
-        }
-        NodeList nl = e.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            collectIdValues((Element) n, out, childScope, typrefsOut);
-        }
-    }
 
-    /**
-     * Tipo ACSL de uma variável livre {@code v}, na mesma ordem de precedência usada nos 3 pontos de
-     * tipagem de variável livre deste ficheiro (SIGMA/PI/MIN/MAX/UNION/INTER via {@link
-     * #freeVarsAndTypes}, lambda-mapa via {@link #translateMapLambda}, lambda-sequência via {@link
-     * #translateSequenceBuilderLambda}): (1) variável de estado da PRÓPRIA máquina, (2) variável de
-     * estado de OUTRA máquina (SEES/IMPORTS), (3) {@code typref} do próprio {@code Id} livre (capturado
-     * por {@link #collectIdValues(Element, java.util.Set, java.util.Map)}) — cobre os casos (1) e (2)
-     * não cobrem: uma variável ligada por um quantificador ENVOLVENTE (não é "estado" nenhum) e um
-     * conjunto só {@code SEES} (não tem entrada em nenhum dos dois mapas de variável, só em {@code
-     * declaredSetNames()} — que só cobre a MÁQUINA PRÓPRIA, nunca as vistas). Só cai em {@code
-     * "integer"} se nenhuma das três fontes resolver — igual ao comportamento anterior para os casos
-     * genuinamente escalares.
-     */
-    private static String resolveFreeVarType(
-            String v, BxmlTranslateContext ctx, java.util.Map<String, Element> typrefs) {
-        String t = ctx.variableLogicTypes().get(v);
-        if ((t == null || t.isBlank()) && v.endsWith(BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX)) {
-            String base = v.substring(0, v.length() - BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX.length());
-            t = ctx.variableLogicTypes().get(base);
-            if (t == null || t.isBlank()) t = ctx.crossMachineVariableLogicTypes().get(base);
-        }
-        if (t == null || t.isBlank()) t = ctx.crossMachineVariableLogicTypes().get(v);
-        if ((t == null || t.isBlank()) && typrefs != null && typrefs.containsKey(v)) {
-            t = ctx.types().variableLogicTypeOf(typrefs.get(v));
-        }
-        if (t == null || t.isBlank()) return "integer";
-        String base = v.endsWith(BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX)
-                ? v.substring(0, v.length() - BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX.length())
-                : v;
-        if (ctx.isHelperParameter(base) || ctx.crossMachineVariableNames().contains(base)) {
-            // parâmetro de estado: binder do axioma — forma genérica, não o nome achatado
-            t = ctx.types().expandTupleCodomainAlias(t);
-        }
-        return t;
-    }
 
-    /** Nomes das variáveis ligadas por um {@code Quantified_Exp}/{@code Quantified_Pred}, a partir do seu filho {@code Variables}. */
-    private static java.util.Set<String> boundVariableNamesOf(Element quantifierEl) {
-        Element varsEl = BxmlExpressionToAcsl.childByLocalName(quantifierEl, "Variables");
-        if (varsEl == null) return java.util.Set.of();
-        java.util.Set<String> names = new java.util.LinkedHashSet<>();
-        NodeList nl = varsEl.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element idEl = (Element) n;
-            if ("Attr".equals(idEl.getLocalName()) || !"Id".equals(idEl.getLocalName())) continue;
-            String v = idEl.getAttribute("value");
-            if (v != null && !v.isBlank()) names.add(v.trim());
-        }
-        return names;
-    }
+
+
+
+
+
+
+
 }
