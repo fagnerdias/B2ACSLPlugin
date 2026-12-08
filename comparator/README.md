@@ -48,7 +48,7 @@ flowchart TB
         FCR["FramaCRunner<br/>verifyWithReport() / orderAcslFilesForImport()"]
     end
     subgraph TRANSLATE["translate"]
-        TR["AcslGenerator, SpecificationTypesCollector"]
+        TR["AcslGenerator, LibManifest"]
         LIB[("lib/ — submodule<br/>ACSL2BMethodLib")]
     end
     subgraph CORE["core"]
@@ -77,10 +77,9 @@ flowchart TB
    - runs `java -jar rules/dist/b2acsl.jar <bdp> <lang/c>` as a subprocess, which keeps the OSGi/EMF/ATL classes off the plugin's classpath;
    - collects the `AVISO:` warnings, which mark B constructs the ATL rules do not support yet;
    - copies the B2ACSLLib into `lang/c/import/`;
-   - writes `specification_types.txt`;
    - computes the same import order from the same BXML graphs.
 4. **Snapshot.** Each side copies its specification files to `<side>/spec/` before verification, because verification may rename symbols in place.
-5. **Verification.** `SharedVerifier` builds one set of `WpOptions` and calls `FramaCRunner.verifyWithReport(...)`. That runs `-acsl-import` → `merged_code.c` post-processing → `-wp`, and the structured result is written to `<side>/side-result.json`.
+5. **Verification.** `SharedVerifier` builds one set of `WpOptions` and calls `FramaCRunner.verifyWithReport(...)`. That runs `-acsl-import` → `merged_code.c` post-processing → `-wp`, and the structured result is written to `<side>/side-result.json`. The post-processing instantiates the generic library from the calls in the merged code itself (`LibInstantiator`), so both sides get their instances by the same rule.
 6. **Comparison.** `SpecDiff` compares the two snapshots and `report.json` is written. After each example, `summary.json` is rewritten, and `HtmlReport` renders the HTML pages from the JSON files.
 
 Each side runs in its own JVM, just as the plugin does in a normal run, so static state of the translator never leaks between sides or examples. The sides run one after the other, so the provers never compete for CPU.

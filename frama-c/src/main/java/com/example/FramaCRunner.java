@@ -232,8 +232,11 @@ public final class FramaCRunner {
      *       plans/execute-o-projeto-cv-sets-squishy-patterson.md). MemoryDependentBlockReorderer
      *       (item 16) mantém-se: ortogonal, trata blocos {L}= entre si e face aos seus globais C,
      *       fora do âmbito deste sort.
-     *   <li>-&gt; 15. Monomorphização/renomeação/normalização de blocos {@code axiomatic}
-     *       genéricos para tipos concretos da especificação.
+     *   <li>Instanciação da biblioteca pelas chamadas ({@link LibInstantiator}): cada chamada a um
+     *       símbolo genérico, tipada a partir das declarações do próprio merged code, gera a
+     *       instância da declaração e dos axiomas que ela dispara; os sinônimos genéricos usados com
+     *       tipos fechados viram aliases monomórficos.
+     *   <li>Blocos ligados a memória ({@code {L}}) depois dos globais C que leem.
      * </ol>
      */
     private static final List<MergedCodePostProcessingStage> MERGED_CODE_POST_PROCESSING_STAGES =
@@ -258,15 +261,7 @@ public final class FramaCRunner {
                             LemmaLibraryFilter.appendLemmasAcslLibToMergedEnd(
                                     ctx.mergedC(), ctx.allowedLibSymbolsForLemmas()),
                     ctx -> AxiomaticTierSorter.sortIntoThreeTiers(ctx.mergedC()),
-                    ctx ->
-                            SpecificationAxiomaticInstantiator.monomorphizeGenericAcslBlocks(
-                                    ctx.mergedC(), ctx.specificationUsedTypes()),
-                    ctx ->
-                            SpecificationAxiomaticInstantiator.renameParameterizedTypesToConcrete(
-                                    ctx.mergedC(), ctx.specificationUsedTypes()),
-                    ctx ->
-                            SpecificationAxiomaticInstantiator.normalizeLegacyMachineTypeIdentifiers(
-                                    ctx.mergedC()),
+                    ctx -> LibInstantiator.instantiate(ctx.mergedC()),
                     ctx ->
                             MemoryDependentBlockReorderer.moveMemoryDependentVariableBlocksAfterTheirGlobals(
                                     ctx.mergedC()));
@@ -285,7 +280,6 @@ public final class FramaCRunner {
             BxmlImportsGraph importsGraph,
             List<Path> cFiles,
             Path cDir,
-            List<String> specificationUsedTypes,
             WpOptions wpOptions,
             String projectName)
             throws IOException, InterruptedException {
@@ -305,7 +299,7 @@ public final class FramaCRunner {
                         topLevelAcslFiles,
                         allAcslFiles);
         Path ghostCi = GhostOperationsCiGenerator.targetPath(cDir);
-        return verify(acslImportFiles, ghostCi, cFiles, cDir, specificationUsedTypes, wpOptions, projectName);
+        return verify(acslImportFiles, ghostCi, cFiles, cDir, wpOptions, projectName);
     }
 
     /**
@@ -327,8 +321,6 @@ public final class FramaCRunner {
      *     {@code acslFiles}
      * @param cDir diretório de trabalho — onde {@code merged_code.c} é escrito e onde o {@code -wp}
      *     corre
-     * @param specificationUsedTypes tipos genéricos usados na especificação (para a
-     *     monomorphização de blocos {@code axiomatic} genéricos em {@code merged_code.c})
      * @param wpOptions opções de {@code -wp} (prover, timeouts por-goal e por-função, etc.)
      * @param projectName nome do projeto, só para os relatórios/diálogos de progresso
      * @return código de saída: {@code 0} sucesso, {@code 4} sem {@code .acsl} para importar, {@code
@@ -340,7 +332,6 @@ public final class FramaCRunner {
             Path ghostCi,
             List<Path> cFiles,
             Path cDir,
-            List<String> specificationUsedTypes,
             WpOptions wpOptions,
             String projectName)
             throws IOException, InterruptedException {
@@ -349,7 +340,6 @@ public final class FramaCRunner {
                         ghostCi,
                         cFiles,
                         cDir,
-                        specificationUsedTypes,
                         wpOptions,
                         projectName,
                         true)
@@ -408,8 +398,7 @@ public final class FramaCRunner {
             List<Path> acslFiles,
             Path ghostCi,
             List<Path> cFiles,
-            Path cDir,
-            List<String> specificationUsedTypes)
+            Path cDir)
             throws IOException, InterruptedException {
         Path mergedCode = cDir.resolve(MERGED_CODE_FILE_NAME);
         if (cFiles == null || cFiles.isEmpty()) {
@@ -483,8 +472,7 @@ public final class FramaCRunner {
         // MERGED_CODE_POST_PROCESSING_STAGES para a lista nomeada e comentada de cada etapa.
         GhostNameResolver ghostNames = GhostNameResolver.standard();
         runMergedCodePostProcessingStages(
-                new MergedCodeContext(
-                        mergedCode, ghostCi, specificationUsedTypes, allowedLibSymbolsForLemmas, ghostNames));
+                new MergedCodeContext(mergedCode, ghostCi, allowedLibSymbolsForLemmas, ghostNames));
         return new MergeOutcome(0, VerificationStatus.COMPLETED, mergedCode, String.join(" ", importCmd), "");
     }
 
@@ -500,14 +488,13 @@ public final class FramaCRunner {
             Path ghostCi,
             List<Path> cFiles,
             Path cDir,
-            List<String> specificationUsedTypes,
             WpOptions wpOptions,
             String projectName,
             boolean showReportDialog)
             throws IOException, InterruptedException {
         VerificationReportData reportData = new VerificationReportData();
         long wpStartNanos = System.nanoTime();
-        MergeOutcome merge = buildMergedCode(acslFiles, ghostCi, cFiles, cDir, specificationUsedTypes);
+        MergeOutcome merge = buildMergedCode(acslFiles, ghostCi, cFiles, cDir);
         Path mergedCode = merge.mergedCode();
         if (merge.status() == VerificationStatus.IMPORT_ERROR) {
             PreVerificationErrorDialog.show(

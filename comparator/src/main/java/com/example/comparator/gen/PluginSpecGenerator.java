@@ -43,7 +43,6 @@ public final class PluginSpecGenerator implements SpecGenerator {
                     importOrder,
                     GhostOperationsCiGenerator.targetPath(g.cDir()),
                     g.cFiles(),
-                    g.specificationUsedTypes(),
                     SpecDiff.specFiles(g.cDir()).stream().map(p -> p.getFileName().toString()).toList(),
                     g.warnings(),
                     null);

@@ -21,7 +21,6 @@ public record GeneratedSpec(
         List<Path> acslImportFiles,
         Path ghostCi,
         List<Path> cFiles,
-        List<String> specificationUsedTypes,
         List<String> files,
         List<String> warnings,
         String message) {
@@ -34,7 +33,7 @@ public record GeneratedSpec(
 
     public static GeneratedSpec failed(String status, int exitCode, long elapsedMs, List<String> warnings, String message) {
         return new GeneratedSpec(
-                status, exitCode, elapsedMs, null, List.of(), null, List.of(), List.of(), List.of(), warnings, message);
+                status, exitCode, elapsedMs, null, List.of(), null, List.of(), List.of(), warnings, message);
     }
 
     public GenerationReport toReport() {

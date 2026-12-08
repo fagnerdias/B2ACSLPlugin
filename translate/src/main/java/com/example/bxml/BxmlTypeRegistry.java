@@ -21,10 +21,9 @@ public final class BxmlTypeRegistry {
      * escalar e codomínio tupla de N&gt;=2 elementos, qualquer mistura de inteiro/booleano,
      * aninhada à esquerda: grupo 1 = domínio, grupo 2 = os {@code "_Tuple"} (contagem = N-1), grupo
      * 3 = os N tipos-folha em ordem. {@code Tuple} maiúsculo garante que nunca colide com o padrão
-     * legado {@code Relation_X_Y} (só aceita segmentos minúsculos). Partilhado por
-     * {@link DummyGhostAxiomaticBuilder} (mesmo pacote) e {@code
-     * com.example.SpecificationAxiomaticInstantiator} (pacote diferente — referência pública) para
-     * reconhecer o mesmo nome na direção inversa (nome → par de tipos).
+     * legado {@code Relation_X_Y} (só aceita segmentos minúsculos). Usado por
+     * {@link DummyGhostAxiomaticBuilder} para reconhecer o mesmo nome na direção inversa (nome → par
+     * de tipos).
      */
     public static final Pattern TUPLE_CODOMAIN_RELATION_NAME = Pattern.compile(
             "^(?:Relation|Function)_(integer|boolean)((?:_Tuple)+)((?:_(?:integer|boolean))+)$");
@@ -342,12 +341,10 @@ public final class BxmlTypeRegistry {
     /**
      * Achata uma expressão de tipo genérico concreto (ex.: {@code "Relation<integer,
      * Tuple<Tuple<integer,integer>,integer>>"}) para um identificador ACSL válido (ex.: {@code
-     * "Relation_integer_Tuple_Tuple_integer_integer_integer"}). Tem de replicar byte-a-byte o
-     * algoritmo de {@code SpecificationAxiomaticInstantiator#typeToIdentifier} (achata {@code <},
-     * {@code >}, vírgula e espaço para {@code "_"}, colapsa repetições, remove {@code "_"} final) —
-     * a monomorphização (fase separada, sobre {@code merged_code.c}) usa aquele algoritmo para
-     * nomear o MESMO par de tipos de forma independente; um nome que não bata dá "no such type" no
-     * Frama-C mesmo com {@code -acsl-import} já tendo aceitado a declaração original.
+     * "Relation_integer_Tuple_Tuple_integer_integer_integer"}). O mesmo nome sai do
+     * achatamento dos sinônimos genéricos no {@code merged_code.c} ({@code LibInstantiator}: {@code
+     * Relation<T1,T2>} → {@code Relation_T1_T2}, cada argumento com {@code <}, {@code >}, vírgula e
+     * espaço achatados para {@code "_"}), que então não redeclara o alias que já existe.
      */
     static String flattenGenericTypeExprToIdentifier(String genericTypeExpr) {
         String s = genericTypeExpr;

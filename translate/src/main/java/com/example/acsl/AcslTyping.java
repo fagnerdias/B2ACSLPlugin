@@ -68,7 +68,8 @@ public final class AcslTyping {
         switch (e.kind) {
             case ID -> {
                 if (e.op.equals("\\true") || e.op.equals("\\false")) return BOOLEAN;
-                if (e.op.equals("\\result") || e.op.startsWith("\\")) return UNKNOWN;
+                if (e.op.equals("\\result")) return env.getOrDefault("\\result", UNKNOWN);
+                if (e.op.startsWith("\\")) return UNKNOWN;
                 AcslType bound = env.get(e.op);
                 if (bound != null) return bound;
                 return call(e, List.of(), env);
@@ -83,6 +84,11 @@ public final class AcslTyping {
             case BIN -> {
                 AcslType l = infer(e.args.get(0), env);
                 AcslType r = infer(e.args.get(1), env);
+                // aritmética de ponteiro: *(a + i) é o elemento de a
+                if (l instanceof AcslType.Pointer && (e.op.equals("+") || e.op.equals("-"))) return l;
+                if (r instanceof AcslType.Pointer && e.op.equals("+")) return r;
+                // l1 ^ l2 entre listas é a concatenação
+                if (e.op.equals("^") && (isList(l) || isList(r))) return isList(l) && !isUnknownList(l) ? l : r;
                 return switch (e.op) {
                     case "+", "-", "*", "/", "%" -> REAL.equals(l) || REAL.equals(r) ? REAL : INTEGER;
                     case "<<", ">>", "&", "|", "^" -> INTEGER;
@@ -188,6 +194,15 @@ public final class AcslTyping {
         Map<String, AcslType> subst = new LinkedHashMap<>(substs.get(0));
         for (String g : s.generics()) subst.putIfAbsent(g, UNKNOWN);
         return s.result().substitute(subst);
+    }
+
+    private static boolean isList(AcslType t) {
+        return t instanceof AcslType.Named n && n.name().equals("\\list") && n.args().size() == 1;
+    }
+
+    /** {@code [| |]}: lista de elemento ainda desconhecido. */
+    private static boolean isUnknownList(AcslType t) {
+        return isList(t) && UNKNOWN.equals(((AcslType.Named) t).args().get(0));
     }
 
     /** Genérico que não é da declaração atual (resto de uma assinatura) vale como desconhecido. */

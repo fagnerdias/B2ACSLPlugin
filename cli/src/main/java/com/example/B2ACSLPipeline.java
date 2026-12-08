@@ -141,50 +141,45 @@ public final class B2ACSLPipeline {
             BxmlSeesGraph seesGraph,
             BxmlImportsGraph importsGraph,
             List<Path> cFiles,
-            List<String> specificationUsedTypes,
             String projectName,
             List<String> warnings) {
 
         static GenerationResult failed(int exitCode, Path bdp) {
             return new GenerationResult(
-                    exitCode, bdp, null, null, List.of(), List.of(), null, null, List.of(), List.of(),
+                    exitCode, bdp, null, null, List.of(), List.of(), null, null, List.of(),
                     inferProjectNameFromBdp(bdp), com.example.bxml.TranslationWarnings.all());
         }
     }
 
     /**
-     * Estrutura de um projeto B lida dos {@code .bxml} (grafos SEES/IMPORTS e máquinas abstratas
-     * raiz), sem gerar nada — para quem precisa ordenar/verificar {@code .acsl} produzidos por outra
+     * Estrutura de um projeto B lida dos {@code .bxml} (grafos SEES/IMPORTS e máquinas de topo do
+     * {@code -acsl-import}), sem gerar nada — para quem precisa ordenar/verificar {@code .acsl} produzidos por outra
      * ferramenta a partir da mesma entrada BXML.
      */
     public record ProjectStructure(
             BxmlSeesGraph seesGraph,
             BxmlImportsGraph importsGraph,
-            List<String> topLevelMachineNames,
-            List<Element> abstractMachineRoots) {}
+            List<String> topLevelMachineNames) {}
 
-    /** Lê a estrutura (SEES/IMPORTS, máquinas abstratas raiz) dos {@code .bxml} de {@code bdp}. */
+    /** Lê a estrutura (SEES/IMPORTS, máquinas de topo) dos {@code .bxml} de {@code bdp}. */
     public static ProjectStructure loadProjectStructure(Path bdpPath) throws Exception {
         Path bdp = bdpPath.toAbsolutePath().normalize();
         List<Path> bxmlFiles = findBxmlFiles(bdp);
         BxmlComponentGraph componentGraph = BxmlComponentGraph.fromBxmlDirectory(bdp);
         BxmlSeesGraph seesGraph = componentGraph.seesGraph();
         BxmlImportsGraph importsGraph = componentGraph.importsGraph();
-        List<Element> abstractMachineRoots = new ArrayList<>();
         Set<String> abstractMachineNames = new LinkedHashSet<>();
         for (Path f : bxmlFiles) {
             Element root = AcslGenerator.parseMachineElement(f);
             if (AcslGenerator.getAbstractionReferenceName(root).isPresent()) {
                 continue;
             }
-            abstractMachineRoots.add(root);
             abstractMachineNames.add(root.getAttribute("name"));
         }
         List<String> topLevel =
                 topLevelImportMachineNames(
                         abstractMachineNames, dependencyOnlyMachineNames(seesGraph, importsGraph));
-        return new ProjectStructure(
-                seesGraph, importsGraph, topLevel, List.copyOf(abstractMachineRoots));
+        return new ProjectStructure(seesGraph, importsGraph, topLevel);
     }
 
     /**
@@ -222,7 +217,6 @@ public final class B2ACSLPipeline {
                             generation.importsGraph(),
                             generation.cFiles(),
                             generation.cDir(),
-                            generation.specificationUsedTypes(),
                             wpOptions,
                             selectedProjectName);
         }
@@ -505,18 +499,6 @@ public final class B2ACSLPipeline {
 
             // Step 2: ghost_operations.ci já gerado no pre-step; cDir já calculado acima.
 
-            // Step 2.1: Lista de tipos utilizados na especificação (.acsl + ghost_operations.ci + BXML)
-            List<Element> abstractMachineRoots = new ArrayList<>();
-            for (MachineFile mf : machines) {
-                Element machineRoot = mf.machine().getMachineElement();
-                if (AcslGenerator.getAbstractionReferenceName(machineRoot).isPresent()) {
-                    continue;
-                }
-                abstractMachineRoots.add(machineRoot);
-            }
-            List<String> specificationUsedTypes =
-                    writeSpecificationTypesList(acslDir, cDir, acslFiles, abstractMachineRoots);
-
             List<Path> cFiles = findCFiles(cDir);
 
             if (cFiles.isEmpty() && !MOCK_MODE) {
@@ -534,7 +516,6 @@ public final class B2ACSLPipeline {
                     seesGraph,
                     importsGraph,
                     cFiles,
-                    specificationUsedTypes,
                     inferProjectNameFromBdp(bdp),
                     printTranslationWarnings());
         } finally {
@@ -549,33 +530,6 @@ public final class B2ACSLPipeline {
                     .sorted(Comparator.comparing(Path::toString))
                     .toList();
         }
-    }
-
-    /**
-     * Passo 2.1: identifica tipos ACSL e tipos B ({@code TypeInfos}) usados na especificação e grava
-     * {@link SpecificationTypesCollector#OUTPUT_FILE_NAME} em {@code cDir}.
-     */
-    private static List<String> writeSpecificationTypesList(
-            Path acslDir,
-            Path cDir,
-            List<Path> acslFiles,
-            List<Element> abstractMachineRoots)
-            throws IOException {
-        List<String> specTexts = new ArrayList<>();
-        for (Path p : acslFiles) {
-            if (Files.isRegularFile(p)) {
-                specTexts.add(Files.readString(p, StandardCharsets.UTF_8));
-            }
-        }
-        Path ghostCi = GhostOperationsCiGenerator.targetPath(cDir);
-        if (Files.isRegularFile(ghostCi)) {
-            specTexts.add(Files.readString(ghostCi, StandardCharsets.UTF_8));
-        }
-        List<String> types =
-                SpecificationTypesCollector.collectUsedTypes(specTexts, abstractMachineRoots);
-        Path typesFile = cDir.resolve(SpecificationTypesCollector.OUTPUT_FILE_NAME);
-        SpecificationTypesCollector.writeTypesList(typesFile, types);
-        return types;
     }
 
     private static List<Path> findCFiles(Path root) throws IOException {
