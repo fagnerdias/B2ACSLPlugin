@@ -237,4 +237,32 @@ class LibInstantiatorTest {
         assertTrue(out.contains("predicate belongs(integer xx"), out);
         assertTrue(out.contains("logic Tuple<integer, integer> couple(integer x, integer y)"), out);
     }
+
+    @Test
+    void axiomOverConsIsInstantiatedForTheListType() {
+        String text = TYPES + """
+                /*@
+                axiomatic sequence_ran {
+                  logic Set<A> sequence_ran<A>(\\list<A> l) ;
+                }
+                 */
+                /*@
+                axiomatic sequence_ran_axioms {
+                  axiom ran_cons<A>:
+                    \\forall A h, \\list<A> t; belongs(h, sequence_ran(\\Cons(h, t)));
+                }
+                 */
+                /*@
+                axiomatic M_constants {
+                  logic \\list<integer> l0;
+                }
+                 */
+                /*@ predicate M_inv = belongs(1, sequence_ran(l0));
+                 */
+                """;
+        LibInstantiator.Result r = LibInstantiator.instantiate(text);
+        assertEquals(java.util.List.of(), r.warnings());
+        assertTrue(r.text().contains("\\forall integer h, \\list<integer> t; belongs(h, sequence_ran(\\Cons(h, t)))"),
+                r.text());
+    }
 }

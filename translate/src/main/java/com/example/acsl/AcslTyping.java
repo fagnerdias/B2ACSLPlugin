@@ -162,7 +162,10 @@ public final class AcslTyping {
             case "\\length", "\\abs", "\\numof" -> INTEGER;
             case "\\nth" -> first instanceof AcslType.Named n && n.name().equals("\\list") && n.args().size() == 1
                     ? n.args().get(0) : UNKNOWN;
-            case "\\concat", "\\old", "\\at", "\\max", "\\min" -> first;
+            case "\\concat", "\\old", "\\at", "\\max", "\\min", "\\repeat" -> first;
+            // \Cons(h, t): a lista t, ou a lista dos elementos do tipo de h
+            case "\\Cons" -> args.size() == 2 && isList(args.get(1)) && !isUnknownList(args.get(1))
+                    ? args.get(1) : AcslType.named("\\list", first.logical());
             default -> UNKNOWN;
         };
     }
