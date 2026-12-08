@@ -746,7 +746,6 @@ public final class GhostOperationsCiGenerator {
                             GhostNamespacePrefixer.rewriteAnySubEnsureForGhost(
                                     existsForm, ghostLogicVars, concreteConstants, enumeratedSetsForGhost,
                                     op, anySub, ctx);
-                    existsForm = rewriteBoolOutputPredicateTernary(existsForm);
                     String opSlug = GhostNames.slug(abstractMachineEl.getAttribute("name"), opName);
                     if (Unsupported.in(existsForm)) {
                         // corpo sem tradução (ex. produto paralelo de relações no WHERE): a função
@@ -799,8 +798,6 @@ public final class GhostOperationsCiGenerator {
                     ge = stripBTypingCommentsForGhost(ge);
                     ge = normalizeBooleanLiteralsForGhost(ge);
                     ge = GhostNamespacePrefixer.dereferenceScalarOutputParams(ge, op);
-                    ge = rewriteBoolOutputPredicateTernary(ge);
-                    ge = rewriteIntegerTernaryPredicateConditionForGhost(ge);
                     // binders com Function<..>/Relation<..> (railmap: \forall integer c0,
                     // Function<integer,integer> ts) não existem no front-end ghost isolado
                     ge = GhostTypes.inText(ge);
@@ -961,88 +958,6 @@ public final class GhostOperationsCiGenerator {
         return text.replaceAll("\\s*/\\*\\s*:[^*]*\\*/", "");
     }
 
-    /**
-     * {@code *param == (pred ? \true : \false)} → {@code (*param != 0) <==> pred}.
-     *
-     * <p>Em ACSL, predicados ({@code dlib_equals}, {@code dlib_belongs}, etc.) não podem ser usados
-     * como condição de ternário (contexto de termo). Converte para bicondicional.
-     *
-     * <p>Visibilidade de pacote: também usada por {@link BxmlOperationsTranslator} para o mesmo
-     * padrão fora do universo ghost (ex.: {@code equals(...)} da B2ACSLLib) quando {@code
-     * bodyEnsuresOnly} passa a ser mantido no contrato real da função.
-     */
-    static String rewriteBoolOutputPredicateTernary(String ensure) {
-        if (ensure == null || ensure.isEmpty() || !ensure.contains("\\true")) return ensure;
-        return ensure.replaceAll(
-                "(\\*\\w+)\\s*==\\s*\\((.+?)\\s*\\?\\s*\\\\true\\s*:\\s*\\\\false\\)",
-                "(($1 != 0) <==> $2)");
-    }
-
-    /**
-     * {@code \forall T z; X == (P ? A : B)} (X/A/B termos INTEIROS quaisquer, {@code P} um predicado
-     * da lib como {@code dlib_belongs}) → {@code \forall T z; (P ==> X == A) && (!(P) ==> X == B)}.
-     *
-     * <p>Irmã de {@link #rewriteBoolOutputPredicateTernary}, mesma causa raiz (front-end isolado de
-     * {@code .ci} rejeita predicado em posição de termo — "symbol dlib_X is a predicate, not a
-     * function" — condição de ternário É posição de termo) mas forma diferente: aquela é para
-     * ensures {@code boolean} (produz bicondicional); esta é para {@code X}/{@code A}/{@code B}
-     * inteiros (ex.: vindos de {@link BxmlExpressionToAcsl#formatOverwriteWithLambdaAssignment}, B
-     * {@code v := v <+ %z.(...)} ) — não há bicondicional que sirva, precisa da forma com duas
-     * implicações. Só reescreve quando o ternário ocupa TODO o lado direito de um {@code \forall}
-     * simples (não tenta cobrir aninhamento arbitrário); nas demais formas não mexe.
-     *
-     * <p>Visibilidade de pacote: também usada por {@link BxmlOperationsTranslator} para o mesmo
-     * padrão fora do universo ghost — o contrato REAL de {@code v := v <+ %z.(...)} passa pelo
-     * mesmo {@link BxmlExpressionToAcsl#formatOverwriteWithLambdaAssignment} e sofre exatamente o
-     * mesmo erro do kernel (ex.: {@code RulerOfTheSeas__NextTurn}, {@code player_coins := player_coins
-     * <+ %pp.(pp:players | player_coins(pp)+1)} — {@code players} é variável de máquina, não conjunto
-     * literal, então a guarda {@code pp:players} traduz para {@code belongs(pp, players)}, um
-     * predicado da lib, não uma função).
-     */
-    static String rewriteIntegerTernaryPredicateConditionForGhost(String ensure) {
-        if (ensure == null || !ensure.startsWith("\\forall ") || !ensure.contains(" ? ")) {
-            return ensure;
-        }
-        int semi = ensure.indexOf(';');
-        if (semi < 0) return ensure;
-        String forallPrefix = ensure.substring(0, semi + 1);
-        String rest = ensure.substring(semi + 1).trim();
-        int eqIdx = rest.indexOf(" == (");
-        if (eqIdx < 0) return ensure;
-        String funcApplyPart = rest.substring(0, eqIdx).trim();
-        int openParen = eqIdx + " == (".length() - 1;
-        int closeParen = findMatchingClose(rest, openParen);
-        if (closeParen < 0 || closeParen != rest.length() - 1) {
-            return ensure;
-        }
-        String inner = rest.substring(openParen + 1, closeParen);
-        int qMark = findTopLevelChar(inner, '?', 0);
-        if (qMark < 0) return ensure;
-        int colon = findTopLevelChar(inner, ':', qMark + 1);
-        if (colon < 0) return ensure;
-        String pred = inner.substring(0, qMark).trim();
-        String a = stripOuterParens(inner.substring(qMark + 1, colon).trim());
-        String b = stripOuterParens(inner.substring(colon + 1).trim());
-        return forallPrefix + " (" + pred + " ==> " + funcApplyPart + " == " + a + ")"
-                + " && (!(" + pred + ") ==> " + funcApplyPart + " == " + b + ")";
-    }
-
-    /** Como {@link #findTopLevelComma}, mas procura {@code target} em vez de vírgula. */
-    private static int findTopLevelChar(String s, char target, int start) {
-        int depth = 0;
-        for (int i = start; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '(') depth++;
-            else if (c == ')') {
-                if (depth == 0) return -1;
-                depth--;
-            } else if (c == target && depth == 0) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
     /** {@code TRUE}/{@code FALSE} B restantes → {@code \\true}/{@code \\false} no universo lógico ghost. */
     private static String normalizeBooleanLiteralsForGhost(String text) {
         if (text == null || text.isEmpty()) {
@@ -1068,41 +983,6 @@ public final class GhostOperationsCiGenerator {
         }
 
         if (!s.startsWith("equals(")) {
-            // "\forall T z; function_apply(v, z) == rhs" vem de BxmlExpressionToAcsl's
-            // formatOverwriteWithLambdaAssignment (B "v := v <+ %z.(...)", sobreposição relacional
-            // por lambda) — a MESMA razão do caso "function_apply(v, idx) == rhs" logo abaixo: "v"
-            // aqui já denota o pós-estado (o \old(...) relevante já foi aplicado ao "rhs" pelo passo
-            // partilhado em BxmlInitialisationTranslator, ANTES desta função ver o texto), então
-            // cair no fallback genérico rewriteAbstractIdsWithOld também envolveria "v" errado
-            // (\old(dummy_v) em vez de dummy_v) — e nem SEQUER bateria o formato "\forall" que esse
-            // fallback assume (foi desenhado para o "cond" de uma implicação simples).
-            if (s.startsWith("\\forall ")) {
-                int semi = s.indexOf(';');
-                if (semi > 0) {
-                    String forallPrefix = s.substring(0, semi + 1);
-                    String rest = s.substring(semi + 1).trim();
-                    if (rest.startsWith("function_apply(")) {
-                        int fnOpen = rest.indexOf('(');
-                        int fnClose = findMatchingClose(rest, fnOpen);
-                        if (fnClose > fnOpen) {
-                            String argsPart = rest.substring(fnOpen + 1, fnClose);
-                            int argComma = findTopLevelComma(argsPart, 0);
-                            String tail = rest.substring(fnClose + 1).trim();
-                            if (argComma >= 0 && tail.startsWith("==")) {
-                                String v = argsPart.substring(0, argComma).trim();
-                                String boundVarRef = argsPart.substring(argComma + 1).trim();
-                                String rhs = tail.substring(2).trim();
-                                if (abstractVars.contains(v)) {
-                                    String vGhost = "dummy_" + v;
-                                    String rhsGhost = GhostNamespacePrefixer.prefixAbstractVarsForGhost(rhs, abstractVars);
-                                    return forallPrefix + " function_apply(" + vGhost + ", "
-                                            + boundVarRef + ") == " + rhsGhost;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             // "function_apply(v, idx) == rhs" comes from B's relational-override assignment sugar
             // (f(x) := y, e.g. Price_i.setprice's "price(gg) := pp") via BxmlInitialisationTranslator's
             // generic body-to-ensures translation. Since ACSL "ensures" already denotes post-state,

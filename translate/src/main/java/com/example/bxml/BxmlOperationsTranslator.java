@@ -692,17 +692,6 @@ public final class BxmlOperationsTranslator {
         List<String> scalarOutputs = new ArrayList<>(outputParams);
         scalarOutputs.removeAll(funcTypedOutputs);
         applyStarPrefixToEnsures(ensures, scalarOutputs);
-        // "*p == (pred ? \true : \false)" vindo de outro produtor (chamada de operação) pode ter
-        // um predicado da lib na condição do ternário, que o Frama-C rejeita ("symbol X is a
-        // predicate, not a function"): vira bicondicional. A atribuição p := bool(P) já sai
-        // ((p != 0) <==> P) de BxmlExpressionToAcsl#formatBoolEquality.
-        // rewriteIntegerTernaryPredicateConditionForGhost cobre a forma irmã (ternário INTEIRO,
-        // ex. "v := v <+ %z.(...)" via formatOverwriteWithLambdaAssignment).
-        for (int ei = 0; ei < ensures.size(); ei++) {
-            String e = GhostOperationsCiGenerator.rewriteBoolOutputPredicateTernary(ensures.get(ei));
-            e = GhostOperationsCiGenerator.rewriteIntegerTernaryPredicateConditionForGhost(e);
-            ensures.set(ei, e);
-        }
         removeEnsuresForFunctionTypedOutputs(ensures, funcTypedOutputs);
         // Captura ANTES da substituição por marcador (abaixo): bodyEnsuresOnly alimenta a
         // varredura de símbolos da lib para o lado ghost (appendLibScanGhostOperationBodies) — o
