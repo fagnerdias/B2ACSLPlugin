@@ -694,22 +694,17 @@ public final class BxmlOperationsTranslator {
         List<String> scalarOutputs = new ArrayList<>(outputParams);
         scalarOutputs.removeAll(funcTypedOutputs);
         applyStarPrefixToEnsures(ensures, scalarOutputs);
-        // Antes de rewriteEnsuresBoolOutputEquality (que só troca o LHS "*p" por "(integer)(*p !=
-        // 0)"): "*p == (pred ? \true : \false)" pode ter um predicado da lib (ex.: equals(...))
-        // na condição do ternário, que o Frama-C rejeita ("symbol X is a predicate, not a
-        // function") — precisa virar bicondicional ANTES, enquanto o LHS ainda é "*p" (o regex
-        // desta função exige esse formato). Mesma correção já usada no lado ghost; só nunca
-        // apareceu aqui porque este ensures era descartado do contrato real (ver abaixo).
+        // "*p == (pred ? \true : \false)" vindo de outro produtor (chamada de operação) pode ter
+        // um predicado da lib na condição do ternário, que o Frama-C rejeita ("symbol X is a
+        // predicate, not a function"): vira bicondicional. A atribuição p := bool(P) já sai
+        // ((p != 0) <==> P) de BxmlExpressionToAcsl#formatBoolEquality.
         // rewriteIntegerTernaryPredicateConditionForGhost cobre a forma irmã (ternário INTEIRO,
-        // não booleano — ex. "v := v <+ %z.(...)" via formatOverwriteWithLambdaAssignment,
-        // mesmo erro do kernel "symbol X is a predicate, not a function" quando a guarda B
-        // testa pertença a uma variável de máquina em vez de um conjunto literal).
+        // ex. "v := v <+ %z.(...)" via formatOverwriteWithLambdaAssignment).
         for (int ei = 0; ei < ensures.size(); ei++) {
             String e = GhostOperationsCiGenerator.rewriteBoolOutputPredicateTernary(ensures.get(ei));
             e = GhostOperationsCiGenerator.rewriteIntegerTernaryPredicateConditionForGhost(e);
             ensures.set(ei, e);
         }
-        rewriteEnsuresBoolOutputEquality(ensures, outputParams, child, opCtx);
         removeEnsuresForFunctionTypedOutputs(ensures, funcTypedOutputs);
         // Captura ANTES da substituição por marcador (abaixo): bodyEnsuresOnly alimenta a
         // varredura de símbolos da lib para o lado ghost (appendLibScanGhostOperationBodies) — o
@@ -1211,40 +1206,6 @@ public final class BxmlOperationsTranslator {
         }
     }
 
-    /**
-     * Saída C {@code bool}/{@code _Bool} vs variável lógica {@code integer} (0/1): evita mistura bool/int no WP.
-     */
-    private static void rewriteEnsuresBoolOutputEquality(
-            List<String> ensures, List<String> outputParams, Element operation, BxmlTranslateContext ctx) {
-        if (ensures == null || ensures.isEmpty() || outputParams == null || outputParams.isEmpty()) {
-            return;
-        }
-        Set<String> boolOut = boolOutputParameterNames(operation, ctx);
-        if (boolOut.isEmpty()) {
-            return;
-        }
-        for (int i = 0; i < ensures.size(); i++) {
-            String s = ensures.get(i);
-            if (s == null || s.isBlank()) {
-                continue;
-            }
-            int eq = s.indexOf(" == ");
-            if (eq < 0) {
-                continue;
-            }
-            String lhs = s.substring(0, eq).trim();
-            if (!lhs.startsWith("*")) {
-                continue;
-            }
-            String param = lhs.substring(1).trim();
-            if (!boolOut.contains(param)) {
-                continue;
-            }
-            String rhs = s.substring(eq + 4).trim();
-            ensures.set(i, "(integer)(*" + param + " != 0) == " + rhs);
-        }
-    }
-
     private static Set<String> functionTypedOutputParamNames(Element operation, BxmlTranslateContext ctx) {
         Set<String> out = new HashSet<>();
         Element outEl = BxmlDomUtils.firstChildElement(operation, "Output_Parameters");
@@ -1468,33 +1429,6 @@ public final class BxmlOperationsTranslator {
             s = s.replaceAll("function_apply\\(" + q + ",\\s*([^)]+)\\)", p + "[$1]");
         }
         return s;
-    }
-
-    private static Set<String> boolOutputParameterNames(Element operation, BxmlTranslateContext ctx) {
-        Set<String> out = new HashSet<>();
-        Element outEl = BxmlDomUtils.firstChildElement(operation, "Output_Parameters");
-        if (outEl == null || ctx == null) {
-            return out;
-        }
-        NodeList ch = outEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) {
-                continue;
-            }
-            Element e = (Element) n;
-            if (!"Id".equals(e.getLocalName())) {
-                continue;
-            }
-            String name = e.getAttribute("value");
-            if (name == null || name.isBlank()) {
-                continue;
-            }
-            if (CValueToLogic.isBool(e, ctx)) {
-                out.add(name.trim());
-            }
-        }
-        return out;
     }
 
     private static String sanitize(String name) {

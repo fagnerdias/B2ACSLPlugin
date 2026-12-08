@@ -35,18 +35,4 @@ public final class GhostSpecText {
                 .replaceAll("\\bDRelation<", "Relation<");
     }
 
-    /**
-     * Comparações com {@code \true}/{@code \false} dos blocos ghost de operação em 0/1, alinhadas a
-     * {@code _Bool} (só para esses blocos, não para o merged code inteiro).
-     */
-    static String normalizeIntegerBoolComparisons(String ghostText) {
-        if (ghostText == null || ghostText.isEmpty()) {
-            return ghostText;
-        }
-        return ghostText
-                .replaceAll("==\\s*\\\\false\\b", "== 0")
-                .replaceAll("==\\s*\\\\true\\b", "== 1")
-                .replaceAll("!=\\s*\\\\false\\b", "!= 0")
-                .replaceAll("!=\\s*\\\\true\\b", "!= 1");
-    }
 }

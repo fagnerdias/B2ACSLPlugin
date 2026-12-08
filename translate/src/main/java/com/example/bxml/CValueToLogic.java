@@ -72,6 +72,25 @@ final class CValueToLogic {
         return kind == Kind.BOOL ? "(" + text + " != 0)" : "(integer)" + text;
     }
 
+    /**
+     * Um lado de uma igualdade de tipo B {@code BOOL}: o valor C ({@code bool}) vira o termo
+     * {@code boolean} {@code (x != 0)}, como em {@link #coerce}; o termo lógico (estado, constante,
+     * {@code function_apply}) e o literal ficam como estão. Assim {@code ok := TRUE} sai {@code
+     * ((*ok != 0) == \true)} em qualquer posição do contrato, real ou ghost.
+     */
+    static String boolOperand(Element exp, String text, BxmlTranslateContext ctx) {
+        return kindOf(exp, ctx) == Kind.BOOL ? coerce(exp, text, ctx) : text;
+    }
+
+    /**
+     * Um termo de tipo B {@code BOOL} como predicado (o lado esquerdo de {@code x = bool(P)}): o
+     * valor C vira {@code (x != 0)}; o termo lógico {@code boolean}, {@code (t == \true)} — nunca
+     * {@code t != 0}, que compara {@code boolean} com inteiro.
+     */
+    static String asPredicate(Element exp, String text, BxmlTranslateContext ctx) {
+        return kindOf(exp, ctx) == Kind.BOOL ? coerce(exp, text, ctx) : "(" + text + " == \\true)";
+    }
+
     /** Expressão de tipo B {@code BOOL} (pelo {@code typref} do nó, no documento dele). */
     static boolean isBool(Element exp, BxmlTranslateContext ctx) {
         return exp != null

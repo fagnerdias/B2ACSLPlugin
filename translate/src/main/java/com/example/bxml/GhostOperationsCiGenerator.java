@@ -1421,6 +1421,15 @@ public final class GhostOperationsCiGenerator {
             return GhostNamespacePrefixer.prefixAbstractVarsForGhost(
                     BxmlExpressionToAcsl.formatEquality(lhsExp, rhsExp, ctx), abstractSet);
         }
+        // v := bool(P): a decisão BOOL única do contrato real (BxmlExpressionToAcsl#formatBoolEquality)
+        if ("Boolean_Exp".equals(rhsExp.getLocalName())) {
+            Element predEl = BxmlDomUtils.firstNonAttrElementChild(rhsExp);
+            if (predEl != null) {
+                String p = rewriteAbstractIdsWithOld(
+                        BxmlPredicateToAcsl.translatePropertyPred(predEl, ctx), abstractSet);
+                return "(" + CValueToLogic.asPredicate(lhsExp, "dummy_" + v, ctx) + " <==> " + p + ")";
+            }
+        }
         String rhs = BxmlExpressionToAcsl.translate(rhsExp, ctx);
         String rhsGhost = rewriteAbstractIdsWithOld(rhs, abstractSet);
         // igualdade pelo tipo, como o contrato real (BxmlExpressionToAcsl.formatEquality) e o rules:

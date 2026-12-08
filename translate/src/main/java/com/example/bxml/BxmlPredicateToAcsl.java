@@ -212,6 +212,10 @@ public final class BxmlPredicateToAcsl {
             return translateEqualityComparison(leftEl, rightEl, left, right, ctx);
         }
         if ("!=".equals(op)) {
+            String bool = BxmlExpressionToAcsl.formatBoolEquality(leftEl, rightEl, ctx);
+            if (bool != null) {
+                return "!" + bool;
+            }
             String listRelation = BxmlOperandShapes.listRelationEquality(leftEl, left, rightEl, right, ctx);
             if (listRelation != null) {
                 return "!" + listRelation;
@@ -475,41 +479,11 @@ public final class BxmlPredicateToAcsl {
 
     private static String translateEqualityComparison(
             Element leftEl, Element rightEl, String left, String right, BxmlTranslateContext ctx) {
-        // <==> tem precedência menor que && em ACSL: sem parênteses envolvendo TODA a
-        // bicondicional, "A && flag != 0 <==> B && C" analisa como "(A && flag != 0) <==>
-        // (B && C)" em vez de "A && (flag != 0 <==> B) && C" quando este predicado é um
-        // conjunto de um Nary_Pred op='&' maior (ex.: invariante de loop). O operador nativo
-        // "<=>" do B (mais abaixo) já envolve o resultado inteiro; esta forma derivada
-        // ("v = bool(P)" -> "v <==> P") precisa do mesmo tratamento.
-        if ("Boolean_Exp".equals(rightEl.getLocalName())) {
-            Element predEl = BxmlDomUtils.firstNonAttrElementChild(rightEl);
-            if (predEl != null) {
-                return "((" + left + " != 0) <==> " + translatePred(predEl, ctx) + ")";
-            }
-        }
-        if ("Boolean_Exp".equals(leftEl.getLocalName())) {
-            Element predEl = BxmlDomUtils.firstNonAttrElementChild(leftEl);
-            if (predEl != null) {
-                return "((" + right + " != 0) <==> " + translatePred(predEl, ctx) + ")";
-            }
-        }
-        if ("Id".equals(leftEl.getLocalName())
-                && "Boolean_Literal".equals(rightEl.getLocalName())) {
-            return "("
-                    + BxmlExpressionToAcsl.translate(leftEl, ctx)
-                    + " == "
-                    + BxmlExpressionToAcsl.booleanLiteralRhsForVariable(
-                            leftEl, rightEl.getAttribute("value"), ctx)
-                    + ")";
-        }
-        if ("Id".equals(rightEl.getLocalName())
-                && "Boolean_Literal".equals(leftEl.getLocalName())) {
-            return "("
-                    + BxmlExpressionToAcsl.translate(rightEl, ctx)
-                    + " == "
-                    + BxmlExpressionToAcsl.booleanLiteralRhsForVariable(
-                            rightEl, leftEl.getAttribute("value"), ctx)
-                    + ")";
+        // x = bool(P), valor C = E: a decisão BOOL única (BxmlExpressionToAcsl#formatBoolEquality);
+        // termo lógico = TRUE/FALSE cai no == geral abaixo
+        String bool = BxmlExpressionToAcsl.formatBoolEquality(leftEl, rightEl, ctx);
+        if (bool != null) {
+            return bool;
         }
         String listRelation = BxmlOperandShapes.listRelationEquality(leftEl, left, rightEl, right, ctx);
         if (listRelation != null) {

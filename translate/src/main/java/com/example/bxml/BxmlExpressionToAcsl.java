@@ -50,13 +50,12 @@ public final class BxmlExpressionToAcsl {
         if (listRelation != null) {
             return listRelation;
         }
+        String bool = formatBoolEquality(leftExp, rightExp, ctx);
+        if (bool != null) {
+            return bool;
+        }
         String l = translate(leftExp, ctx);
         String r = translate(rightExp, ctx);
-        if ("Boolean_Literal".equals(rightExp.getLocalName())) {
-            r = booleanLiteralRhsForVariable(leftExp, rightExp.getAttribute("value"), ctx);
-        } else if ("Boolean_Literal".equals(leftExp.getLocalName())) {
-            l = booleanLiteralRhsForVariable(rightExp, leftExp.getAttribute("value"), ctx);
-        }
         if (ExpressionSort.equalsBySort(leftExp, rightExp, ctx)) {
             return "equals(" + l + ", " + r + ")";
         }
@@ -660,25 +659,35 @@ public final class BxmlExpressionToAcsl {
     }
 
     /**
-     * Comparação com variável BOOL modelada como {@code integer} (0/1) alinhada a {@code _Bool} em C.
+     * Igualdade de tipo B {@code BOOL}, decidida num só lugar para o predicado {@code x = E} e a
+     * atribuição {@code x := E}, no contrato real e no ghost: {@code bool(P)} de um lado vira
+     * {@code (pred(x) <==> P)} ({@link CValueToLogic#asPredicate}); um valor C de um lado vira
+     * {@code ((x != 0) == E)} ({@link CValueToLogic#boolOperand}). {@code null} quando não é nenhum
+     * dos dois (termo lógico {@code ==} termo lógico ou literal fica no {@code ==} geral).
      */
-    public static String booleanLiteralRhsForVariable(
-            Element varExp, String bLiteralValue, BxmlTranslateContext ctx) {
-        if (varExp != null
-                && "Id".equals(varExp.getLocalName())
-                && ctx != null
-                && ctx.variableLogicTypes() != null) {
-            String v = varExp.getAttribute("value");
-            if ("integer".equals(ctx.variableLogicTypes().get(v))) {
-                return "TRUE".equalsIgnoreCase(bLiteralValue == null ? "" : bLiteralValue.trim())
-                        ? "1"
-                        : "0";
-            }
+    static String formatBoolEquality(Element leftExp, Element rightExp, BxmlTranslateContext ctx) {
+        String iff = boolExpIff(leftExp, rightExp, ctx);
+        if (iff == null) iff = boolExpIff(rightExp, leftExp, ctx);
+        if (iff != null) return iff;
+        if (CValueToLogic.kindOf(leftExp, ctx) != CValueToLogic.Kind.BOOL
+                && CValueToLogic.kindOf(rightExp, ctx) != CValueToLogic.Kind.BOOL) {
+            return null;
         }
-        return translateBooleanLiteral(bLiteralValue);
+        return "(" + CValueToLogic.boolOperand(leftExp, translate(leftExp, ctx), ctx) + " == "
+                + CValueToLogic.boolOperand(rightExp, translate(rightExp, ctx), ctx) + ")";
     }
 
-    public static String translate(Element exp, BxmlTranslateContext ctx) {
+    /** {@code x = bool(P)} → {@code (pred(x) <==> P)}; {@code null} se {@code boolExp} não é {@code bool(P)}. */
+    private static String boolExpIff(Element x, Element boolExp, BxmlTranslateContext ctx) {
+        if (!"Boolean_Exp".equals(boolExp.getLocalName())) return null;
+        Element predEl = BxmlDomUtils.firstNonAttrElementChild(boolExp);
+        if (predEl == null) return null;
+        // parênteses em toda a bicondicional: <==> liga menos que && ("A && x <==> B && C")
+        return "(" + CValueToLogic.asPredicate(x, translate(x, ctx), ctx) + " <==> "
+                + BxmlPredicateToAcsl.translatePropertyPred(predEl, ctx) + ")";
+    }
+
+        public static String translate(Element exp, BxmlTranslateContext ctx) {
         String ln = exp.getLocalName();
         return switch (ln) {
             case "Id" -> {

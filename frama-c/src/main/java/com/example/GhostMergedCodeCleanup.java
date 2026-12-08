@@ -325,9 +325,7 @@ final class GhostMergedCodeCleanup {
             return;
         }
         String merged = Files.readString(mergedC, StandardCharsets.UTF_8);
-        String ghostText =
-                GhostSpecText.normalizeIntegerBoolComparisons(
-                        GhostSpecText.toReal(Files.readString(ghostCi, StandardCharsets.UTF_8), names));
+        String ghostText = GhostSpecText.toReal(Files.readString(ghostCi, StandardCharsets.UTF_8), names);
 
         Matcher bm = GHOST_OP_BLOCK_IN_CI.matcher(ghostText);
         List<String> opNames = new ArrayList<>();
