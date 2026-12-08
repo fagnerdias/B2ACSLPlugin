@@ -273,33 +273,6 @@ public final class LibManifest {
         return topological(emitted, deps);
     }
 
-    /**
-     * Todos os arquivos da API (fora dos legados) na ordem de declaração: cada um depois dos que as
-     * suas declarações usam e dos que o incluem; empate pela ordem dos caminhos.
-     */
-    public List<String> declarationOrder() {
-        List<String> all = files.values().stream().filter(f -> !f.legacy()).map(LibFile::path).sorted().toList();
-        Map<String, Set<String>> deps = new LinkedHashMap<>();
-        for (String f : all) deps.put(f, new LinkedHashSet<>(usedFiles(f)));
-        for (String f : all) {
-            for (String i : files.get(f).includes()) {
-                if (deps.containsKey(i) && !i.equals(f)) deps.get(i).add(f);
-            }
-        }
-        return topological(all, deps);
-    }
-
-    /** Nomes dos blocos {@code axiomatic} da API, na {@link #declarationOrder}. */
-    public List<String> axiomaticOrder() {
-        List<String> out = new ArrayList<>();
-        for (String f : declarationOrder()) {
-            for (Decl d : decls) {
-                if (d.file().equals(f) && d.axiomatic() != null && !out.contains(d.axiomatic())) out.add(d.axiomatic());
-            }
-        }
-        return out;
-    }
-
     /** Ordem topológica de {@code nodes} ({@code deps}: nó → os que vêm antes), empate pela ordem dos caminhos. */
     private static List<String> topological(List<String> nodes, Map<String, Set<String>> deps) {
         Map<String, Integer> pending = new LinkedHashMap<>();

@@ -213,9 +213,9 @@ public final class AcslLibIncludes {
     }
 
     /**
-     * Símbolos da biblioteca conhecidos cujo ficheiro definidor está no fecho transitivo calculado
-     * por {@link #transitiveLibRelativePathsForScan} (o primeiro arquivo das suas sobrecargas, no
-     * manifesto).
+     * Símbolos da biblioteca declarados no fecho transitivo calculado por {@link
+     * #transitiveLibRelativePathsForScan}: algum arquivo das suas sobrecargas, no manifesto, está no
+     * fecho.
      */
     public static Set<String> allowedLibSymbolsForTransitiveIncludes(
             String acslText, String extraTextForSymbolScan) {
@@ -226,17 +226,11 @@ public final class AcslLibIncludes {
         com.example.acsl.LibManifest m = com.example.acsl.LibManifest.load();
         Set<String> out = new LinkedHashSet<>();
         for (String sym : m.symbolNames()) {
-            List<String> defs = m.filesOf(sym);
-            if (!defs.isEmpty() && paths.contains(defs.get(0))) {
+            if (m.filesOf(sym).stream().anyMatch(paths::contains)) {
                 out.add(sym);
             }
         }
         return out;
-    }
-
-    /** Nomes dos blocos {@code axiomatic} da biblioteca, na ordem de declaração do manifesto. */
-    public static List<String> orderedLibFunctionAxiomaticNames() {
-        return LibManifest.load().axiomaticOrder();
     }
 
     /**

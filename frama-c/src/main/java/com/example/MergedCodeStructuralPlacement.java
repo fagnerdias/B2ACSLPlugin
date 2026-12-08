@@ -12,13 +12,7 @@ import java.util.regex.Pattern;
  * B2ACSLPipeline} (WMC=607) por extract-class puro: nenhuma linha de lógica mudou, só o arquivo em
  * que vive.
  *
- * <p>Os outros dois métodos que viviam aqui — {@code moveNewTypesAxiomaticBlockAfterPreamble} e
- * {@code moveTupleCodomainAxiomaticBlocksAfterNewTypes} — foram retirados na Fase B do plano de
- * padronização de ordem de axiomáticas ({@code
- * plans/execute-o-projeto-cv-sets-squishy-patterson.md}): {@link AxiomaticTierSorter} já garante,
- * por construção, que {@code new_types} e os blocos {@code *_tuple_types} (ambos TIPO puro, ver
- * {@link AxiomaticBlockClassifier}) ficam no início da camada TIPO, sem precisar de um passe
- * dedicado para cada um.
+ * <p>A ordem das declarações é do {@link MergedCodeOrderer}.
  */
 final class MergedCodeStructuralPlacement {
 

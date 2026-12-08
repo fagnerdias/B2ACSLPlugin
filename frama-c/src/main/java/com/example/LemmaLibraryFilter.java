@@ -1,5 +1,7 @@
 package com.example;
 
+import com.example.acsl.AcslParser;
+import com.example.acsl.AcslStatements;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -9,14 +11,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * Filtragem de lemas da lib ACSL para {@code merged_code.c} (só anexa {@code admit lemma} cujas
- * chamadas estejam no fecho de includes deduzido) e correção de ordem de declaração de
- * {@code sequence_list_to_function}. Extraído de {@code B2ACSLPipeline} (WMC=607) por extract-class
- * puro: nenhuma linha de lógica mudou, só o arquivo em que vive.
+ * Lemas da biblioteca no {@code merged_code.c}: anexa os {@code admit lemma} de {@code lemmas.acsl}
+ * cujos símbolos (pelo manifesto) estão todos declarados nos arquivos incluídos.
  */
 final class LemmaLibraryFilter {
 
@@ -26,13 +24,11 @@ final class LemmaLibraryFilter {
     private static final String ACSL_LIB_LEMMAS_RESOURCE = B2AcslLibraryPaths.classpathResource("lemmas.acsl");
 
     /**
-     * Passo 10–11: lê {@code ACSL_Lib/lemmas.acsl}; passo 11 remove cada {@code admit lemma} que invoque
-     * (como chamada {@code nome(}) algum símbolo de biblioteca mapeado em {@link AcslLibIncludes} que não
-     * esteja no fecho de includes deduzido do texto dos ficheiros {@code .acsl} importados e do
-     * {@code ghost_operations.ci}. Passo 10 anexa o resultado ao fim de {@code merged_code.c} num
-     * comentário ACSL.
+     * Anexa ao fim de {@code merged_code.c} os lemas de {@code lemmas.acsl} que só usam símbolos de
+     * {@code allowedLibSymbols}.
      *
-     * @param allowedLibSymbols símbolos permitidos (ex.: {@code belongs}, {@code ran}); vazio → não anexa
+     * @param allowedLibSymbols símbolos declarados pelos arquivos incluídos (ex.: {@code belongs},
+     *     {@code ran}); vazio → não anexa
      */
     static void appendLemmasAcslLibToMergedEnd(Path mergedC, Set<String> allowedLibSymbols)
             throws IOException {
@@ -47,100 +43,93 @@ final class LemmaLibraryFilter {
         if (filtered.isBlank()) {
             return;
         }
-        // filtered already contains individually wrapped /*@ axiomatic X { ... } */ blocks
         String existing = Files.readString(mergedC, StandardCharsets.UTF_8);
         String sep = existing.endsWith("\n") ? "" : "\n";
         Files.writeString(mergedC, existing + sep + filtered, StandardCharsets.UTF_8);
     }
 
     /**
-     * Chamadas {@code identificador(} típicas da ACSL_Lib (identificador ASCII minúsculo, não precedido
-     * de {@code \} nem de carácter alfanumérico).
+     * Mantém de cada bloco {@code axiomatic} de {@code lemmas.acsl} os lemas que só usam símbolos
+     * de {@code allowed}. Os símbolos de um lema são os nomes livres do seu corpo usados como termo
+     * (pela árvore, sem os ligadores, os tipos e os rótulos): chamadas e constantes ({@code BOOL},
+     * {@code NAT}). Um nome que nenhum arquivo incluído declara (o {@code ran} dos arquivos
+     * legados) tira o lema. Cada bloco que fica sai num {@code /*@ axiomatic X { ... } *&#47;}
+     * próprio.
      */
-    private static final Pattern LEMMA_LIB_STYLE_CALL =
-            Pattern.compile("(?<![A-Za-z0-9_\\\\])([a-z][a-z0-9_]*)\\s*\\(");
-
-    private static final Pattern LEMMA_AXIOMATIC_HEADER =
-            Pattern.compile("(?m)^\\s*axiomatic\\s+(\\w+)\\s*\\{");
-
-    /**
-     * Mantém apenas lemas cujo corpo não contém chamadas a símbolos de lib fora de {@code allowed}.
-     *
-     * <p>Processa cada bloco {@code axiomatic} do ficheiro de lemas individualmente, emitindo
-     * cada um como um bloco {@code /*@ axiomatic X \{ … \} *\/} separado. Isso evita que o
-     * conteúdo estrutural (fechamentos {@code \}} e cabeçalhos {@code axiomatic Name \{}) dos
-     * blocos intermédios seja copiado repetidamente durante a monomorphização genérica.
-     */
-    private static String filterLemmasByAllowedLibSymbols(String lemmasFileText, Set<String> allowed) {
-        Matcher headerMatcher = LEMMA_AXIOMATIC_HEADER.matcher(lemmasFileText);
+    static String filterLemmasByAllowedLibSymbols(String lemmasFile, Set<String> allowed) {
+        String lemmasFileText = unwrapAnnotations(lemmasFile);
         StringBuilder result = new StringBuilder();
+        List<String> kept = new ArrayList<>();
+        String[] block = {null};
+        AcslStatements.walk(lemmasFileText, new AcslStatements.Visitor() {
+            @Override
+            public void text(int from, int to) {}
 
-        while (headerMatcher.find()) {
-            String blockName = headerMatcher.group(1);
-            int bodyStart = headerMatcher.end(); // posição após '{'
-
-            // Encontra o '}' correspondente (profundidade de chaves)
-            int depth = 1;
-            int pos = bodyStart;
-            while (pos < lemmasFileText.length() && depth > 0) {
-                char c = lemmasFileText.charAt(pos);
-                if (c == '{') depth++;
-                else if (c == '}') depth--;
-                pos++;
+            @Override
+            public void axiomaticOpen(String name, int from, int bodyFrom) {
+                block[0] = name;
+                kept.clear();
             }
-            if (depth != 0) continue; // chave sem par — ignora
 
-            String blockBody = lemmasFileText.substring(bodyStart, pos - 1);
-
-            // Filtra os lemas deste bloco individualmente
-            String[] chunks = blockBody.split("(?m)(?=^\\s*admit\\s+lemma\\s+)");
-            List<String> kept = new ArrayList<>();
-            for (String chunk : chunks) {
-                String t = chunk.trim();
-                if (t.isEmpty() || !t.startsWith("admit")) continue;
-                if (!lemmaBodyUsesDisallowedLibCall(t, allowed)) {
-                    kept.add(t);
+            @Override
+            public void axiomaticClose(int at) {
+                if (!kept.isEmpty()) {
+                    result.append("/*@\n")
+                            .append("axiomatic ").append(block[0]).append(" {\n\n    ")
+                            .append(String.join("\n\n    ", kept))
+                            .append("\n\n}\n */\n");
                 }
+                block[0] = null;
             }
-            if (kept.isEmpty()) continue;
 
-            // Cada bloco axiomatic é emitido como um /*@ ... */ independente
-            result.append("/*@\n")
-                    .append("axiomatic ").append(blockName).append(" {\n\n    ")
-                    .append(String.join("\n\n    ", kept))
-                    .append("\n\n}\n */\n");
-        }
+            @Override
+            public void label(int from, int to) {}
 
+            @Override
+            public void statement(int from, int to, boolean inAxiomatic) {
+                String t = lemmasFileText.substring(from, to).strip();
+                if (inAxiomatic && t.startsWith("admit") && usesOnly(t, allowed)) kept.add(t);
+            }
+        });
         return result.toString();
     }
 
     /**
-     * Constantes da biblioteca ({@code NAT}, {@code BOOL}, {@code succ}…, as {@code logic} sem
-     * parâmetros do manifesto) referenciadas como identificador NU (sem parênteses), ex.: {@code
-     * inclusion(s, BOOL)} — {@link #LEMMA_LIB_STYLE_CALL} só apanha dependências no estilo chamada
-     * ({@code nome(}), então um lema cuja única chamada permitida esconde uma dependência de {@code
-     * BOOL} sobrevivia em projetos que nunca usam boolean, dando "unbound logic variable BOOL".
+     * {@code lemmas.acsl} tem blocos soltos e blocos dentro de {@code /*@ ... *&#47;}: os
+     * delimitadores viram espaço (mesmas posições), para o caminhante ver todos os blocos.
      */
-    private static final Set<String> BARE_LIB_CONSTANT_NAMES = com.example.acsl.LibManifest.load().constantNames();
+    private static String unwrapAnnotations(String text) {
+        StringBuilder b = new StringBuilder(text);
+        int i = text.indexOf("/*@");
+        while (i >= 0) {
+            int end = text.indexOf("*/", i + 3);
+            if (end < 0) break;
+            b.replace(i, i + 3, "   ");
+            b.replace(end, end + 2, "  ");
+            i = text.indexOf("/*@", end + 2);
+        }
+        return b.toString();
+    }
 
-    private static boolean lemmaBodyUsesDisallowedLibCall(String admitLemmaChunk, Set<String> allowed) {
-        Matcher m = LEMMA_LIB_STYLE_CALL.matcher(admitLemmaChunk);
-        while (m.find()) {
-            String name = m.group(1);
-            if (allowed.contains(name)) {
-                continue;
-            }
-            return true;
+    /** Rótulos predefinidos do ACSL ({@code \\at(x, Here)}). */
+    private static final Set<String> BUILTIN_LABELS =
+            Set.of("Here", "Old", "Pre", "Post", "LoopEntry", "LoopCurrent", "Init");
+
+    /** Os nomes que o lema usa como termo estão todos em {@code allowed}. */
+    private static boolean usesOnly(String lemma, Set<String> allowed) {
+        String text = lemma.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("//[^\n]*", " ").strip();
+        if (text.endsWith(";")) text = text.substring(0, text.length() - 1);
+        try {
+            AcslParser.Proposition p = AcslParser.proposition(text);
+            Set<String> used = AcslParser.parse(text.substring(p.bodyOffset())).freeTermNames();
+            used.removeAll(p.labels());
+            used.removeAll(BUILTIN_LABELS);
+            return allowed.containsAll(used);
+        } catch (RuntimeException ex) {
+            System.err.println("[B2ACSL] AVISO: lema da biblioteca não analisa, fica de fora ("
+                    + ex.getMessage() + "): " + text.lines().findFirst().orElse(text));
+            return false;
         }
-        for (String bareName : BARE_LIB_CONSTANT_NAMES) {
-            if (allowed.contains(bareName)) {
-                continue;
-            }
-            if (Pattern.compile("\\b" + bareName + "\\b").matcher(admitLemmaChunk).find()) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static Optional<String> readAcslLibLemmasText() throws IOException {
@@ -155,5 +144,4 @@ final class LemmaLibraryFilter {
         }
         return Optional.empty();
     }
-
 }

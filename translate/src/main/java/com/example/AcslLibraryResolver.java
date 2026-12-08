@@ -10,7 +10,7 @@ import java.util.Set;
  * Abstraction over deciding which {@code B2ACSLLib} files to include/copy for a generated {@code
  * .acsl} file. Extracted as a pure interface over the static methods of {@link AcslLibIncludes}
  * (and, transitively, {@link AcslLibSymbolDependencyMap}) actually invoked across class
- * boundaries by {@link B2ACSLPipeline}, {@link FramaCRunner}, {@link AxiomaticTierSorter} and
+ * boundaries by {@link B2ACSLPipeline}, {@link FramaCRunner} and
  * {@link AcslGenerator} — no behavior change, only a seam for those callers to depend on an
  * interface instead of the static methods directly.
  */
@@ -39,8 +39,6 @@ public interface AcslLibraryResolver {
 
     Set<String> allowedLibSymbolsForTransitiveIncludes(String acslText, String extraTextForSymbolScan)
             throws IOException;
-
-    List<String> orderedLibFunctionAxiomaticNames() throws IOException;
 
     void resetLibraryBundleUnderOutput(Path outputDirectory) throws IOException;
 

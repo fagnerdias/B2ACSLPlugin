@@ -218,25 +218,13 @@ public final class FramaCRunner {
      *   <li>-&gt; 9. Limpeza/transformação de construções ghost (ver {@link GhostMergedCodeCleanup}
      *       para o porquê de viverem numa classe dedicada).
      *   <li>Anexa lemas da biblioteca ACSL permitidos ao fim do ficheiro.
-     *   <li>Fase A do plano de padronização de ordem de axiomáticas: reorganiza o conteúdo ACSL
-     *       seguro de mover em 3 regiões contíguas (TIPO, ASSINATURA+MISTO, AXIOMA), substituindo
-     *       por classificação de CONTEÚDO a heurística de NOME que os passes antigos usavam. Blocos
-     *       ligados a memória (NOME{L}= ou "reads GLOBAL;") e tudo que os referencia
-     *       transitivamente ficam de fora, exatamente onde já estão (ver
-     *       AxiomaticTierSorter#computeTransitivelyAnchoredExclusions). Fase B do plano: os passes
-     *       antigos que este passe único substitui — MergedCodeStructuralPlacement#
-     *       moveNewTypesAxiomaticBlockAfterPreamble/#moveTupleCodomainAxiomaticBlocksAfterNewTypes,
-     *       LibAxiomaticBlockReorderer#reorderLibAxiomaticBlocksPerAcslLibIncludesOrder (8
-     *       sub-passes) e LemmaLibraryFilter#ensureSequenceListToFunctionDeclBeforeFirstUse — foram
-     *       retirados daqui após validação (suite completa de 17 exemplos sem regressão, ver
-     *       plans/execute-o-projeto-cv-sets-squishy-patterson.md). MemoryDependentBlockReorderer
-     *       (item 16) mantém-se: ortogonal, trata blocos {L}= entre si e face aos seus globais C,
-     *       fora do âmbito deste sort.
      *   <li>Instanciação da biblioteca pelas chamadas ({@link LibInstantiator}): cada chamada a um
      *       símbolo genérico, tipada a partir das declarações do próprio merged code, gera a
      *       instância da declaração e dos axiomas que ela dispara; os sinônimos genéricos usados com
      *       tipos fechados viram aliases monomórficos.
-     *   <li>Blocos ligados a memória ({@code {L}}) depois dos globais C que leem.
+     *   <li>Ordem pelo grafo de dependência ({@link MergedCodeOrderer}): cada bloco lógico vem
+     *       depois do que declara os nomes que ele usa (blocos lógicos e globais C) e antes de quem
+     *       usa os nomes dele; as unidades C ficam na ordem do Frama-C.
      * </ol>
      */
     private static final List<MergedCodePostProcessingStage> MERGED_CODE_POST_PROCESSING_STAGES =
@@ -260,11 +248,8 @@ public final class FramaCRunner {
                     ctx ->
                             LemmaLibraryFilter.appendLemmasAcslLibToMergedEnd(
                                     ctx.mergedC(), ctx.allowedLibSymbolsForLemmas()),
-                    ctx -> AxiomaticTierSorter.sortIntoThreeTiers(ctx.mergedC()),
                     ctx -> LibInstantiator.instantiate(ctx.mergedC()),
-                    ctx ->
-                            MemoryDependentBlockReorderer.moveMemoryDependentVariableBlocksAfterTheirGlobals(
-                                    ctx.mergedC()));
+                    ctx -> MergedCodeOrderer.order(ctx.mergedC()));
 
     private static void runMergedCodePostProcessingStages(MergedCodeContext ctx) throws IOException {
         for (MergedCodePostProcessingStage stage : MERGED_CODE_POST_PROCESSING_STAGES) {
@@ -440,8 +425,7 @@ public final class FramaCRunner {
         // -acsl-import, em vez da ordem dada por cFiles: senão, os globais C de uma máquina
         // "vista"/"importada" (ex.: main_fuel) podem acabar impressos DEPOIS da função de outra
         // máquina que a usa (ex.: entry_point), e nenhum reordenamento de comentários ACSL
-        // (MemoryDependentBlockReorderer.moveMemoryDependentVariableBlocksAfterTheirGlobals) resolve isso — a própria função C
-        // já está na ordem errada.
+        // (MergedCodeOrderer) resolve isso — a própria função C já está na ordem errada.
         for (Path cFile : orderCFilesByAcslImportOrder(cFiles, acslImportFiles, cDir)) {
             importCmd.add(cFile.toString());
         }
