@@ -568,7 +568,8 @@ public final class AcslGenerator {
         if (initGhostAssert) {
             for (String e : initBare.ensures()) {
                 if (e != null && !e.isBlank()) {
-                    libScanRemovedBodies.append(e).append('\n');
+                    // como cláusula, para o LibUsage tipar as chamadas (sobrecarga por tipo)
+                    libScanRemovedBodies.append("ensures ").append(e).append(";\n");
                 }
             }
         }

@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -16,19 +15,20 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.example.acsl.LibManifest;
+import com.example.acsl.LibUsage;
+
 /**
  * Detecta símbolos da {@code B2ACSLLib} no texto ACSL gerado e produz linhas {@code include "..."}
  * para os ficheiros correspondentes. Toda a resolução de dependências é feita exclusivamente a
  * partir do manifesto da biblioteca ({@link com.example.acsl.LibManifest}, {@code
  * b2acsl/lib_manifest.json}, gravado por {@code make lib-manifest}).
  *
- * <p>Para cada símbolo {@code s} chamado no texto da especificação gerada, entram os arquivos das
- * sobrecargas de {@code s} e o seu fecho no grafo de arquivos do manifesto: includes explícitos e os
- * arquivos das declarações que as suas usam, resolvidas por tipo ({@code is_partial_function} usa o
- * {@code ran} de relação; {@code disjoint}, o {@code equals} de conjunto).
- *
- * <p>Usos de {@code NAT}, {@code NAT1}, {@code INT} ou {@code BOOL} como identificadores incluem
- * {@code set_functions/variables.acsl}.
+ * <p>Entram os arquivos das declarações que o texto usa ({@link LibUsage}: chamadas de símbolos, com a
+ * sobrecarga resolvida por aridade e tipo, e constantes soltas como {@code NAT} ou {@code succ}) e o
+ * seu fecho no grafo de arquivos do manifesto: includes explícitos e os arquivos das declarações que
+ * as suas usam, resolvidas por tipo ({@code is_partial_function} usa o {@code ran} de relação;
+ * {@code disjoint}, o {@code equals} de conjunto).
  *
  * <p>Propriedades opcionais (JVM / {@code META-INF/b2acsl.properties}, lidas via {@link
  * B2AcslConfig}):
@@ -42,145 +42,19 @@ import java.util.regex.Pattern;
  * target/b2acsl-acsl}) já não é uma property — é o parâmetro {@code Path targetAcslDir} explícito
  * de {@link #copyReferencedLibraryFiles(String, Path, Path)} e suas sobrecargas.
  *
- * <p>O bloco {@code include} inserido na especificação lista o fecho transitivo dos ficheiros da lib
- * (ordem estável com {@link #FILE_ORDER}), exceto ficheiros em pastas {@code *_axioms/} — esses
- * entram apenas via {@code include} nos ficheiros-pai na cópia {@code import/}.
+ * <p>O bloco {@code include} inserido na especificação lista os arquivos do fecho que nenhum outro do
+ * fecho inclui (os {@code *_axioms/} entram pelo {@code include} do arquivo de funções na cópia
+ * {@code import/}), em ordem topológica ({@link LibManifest#includeOrder}).
  */
 public final class AcslLibIncludes {
 
     private AcslLibIncludes() {}
 
-    /** Ficheiros da lib que não devem aparecer no bloco include do .acsl gerado. */
-    private static final Set<String> OMIT_FROM_EMITTED_SPEC_INCLUDES =
-            Set.of("function_functions/singleton.acsl");
-
     private static final Pattern INCLUDE_IN_LIB =
             Pattern.compile("include\\s+\"([^\"]+)\"\\s*;", Pattern.MULTILINE);
 
-    private static final Pattern FIRST_AXIOMATIC_NAME_IN_LIB_FILE =
-            Pattern.compile("axiomatic\\s+(\\w+)\\s*\\{");
-
     /** {@code types.acsl} — tipos base {@code Set}, {@code Tuple}, {@code Relation}, {@code Function}. */
     private static final String TYPES_LIB_REL = "types.acsl";
-
-    /** Funções matemáticas auxiliares (ex.: {@code pow(...)}). */
-    private static final String MATH_LIB_REL = "math.acsl";
-
-    /** Conjuntos globais {@code NAT}, {@code NAT1}, {@code INT}, {@code BOOL}. */
-    private static final String VARIABLES_LIB_REL = "set_functions/variables.acsl";
-
-    private static final Pattern GLOBAL_SET_CONSTANT_ID =
-            Pattern.compile("(?<![A-Za-z0-9_])(?:NAT1|NAT|INT|BOOL)(?![A-Za-z0-9_])");
-
-    /** Relação predefinida do B {@code succ} ({@code Function<integer,integer>}, {@code x |-> x+1}). */
-    private static final String SUCC_LIB_REL = "relation_functions/succ.acsl";
-
-    /** Relação predefinida do B {@code pred} ({@code Function<integer,integer>}, {@code x |-> x-1}). */
-    private static final String PRED_LIB_REL = "relation_functions/pred.acsl";
-
-    /**
-     * {@code succ}/{@code pred} do B usados como identificador solto (ex.: {@code (nn|->nn+1):succ}
-     * → {@code belongs(couple(nn, nn+1), succ)}) — mesmo esquema de deteção por identificador bare
-     * usado para {@link #GLOBAL_SET_CONSTANT_ID}, já que nenhum dos dois aparece em forma de chamada
-     * {@code succ(...)}/{@code pred(...)} no texto ACSL gerado.
-     */
-    private static final Pattern SUCC_ID =
-            Pattern.compile("(?<![A-Za-z0-9_])succ(?![A-Za-z0-9_])");
-
-    private static final Pattern PRED_ID =
-            Pattern.compile("(?<![A-Za-z0-9_])pred(?![A-Za-z0-9_])");
-
-    /**
-     * Ordem preferida dos {@code include} para o {@code .acsl} gerado: dependências lógicas
-     * da {@code B2ACSLLib} (tuple → set → relation → function → sequence).
-     */
-    private static final List<String> FILE_ORDER = List.of(
-            "types.acsl",
-            "math.acsl",
-            "tuple_functions/tuple_couple.acsl",
-            "tuple_functions/accessors.acsl",
-            "tuple_functions/equals.acsl",
-            "set_functions/belongs.acsl",
-            "set_functions/variables.acsl",
-            "set_functions/interval_set.acsl",
-            "set_functions/empty.acsl",
-            "set_functions/singleton.acsl",
-            "set_functions/union.acsl",
-            "set_functions/pair.acsl",
-            "set_functions/intersection.acsl",
-            "set_functions/difference.acsl",
-            "set_functions/card.acsl",
-            "set_functions/finite.acsl",
-            "set_functions/inclusion.acsl",            
-            "set_functions/pow.acsl",            
-            "set_functions/equals.acsl",
-            "set_functions/min.acsl",
-            "set_functions/max.acsl",
-            "set_functions/cartesian_product.acsl",
-            "set_functions/pow_set.acsl",
-            "set_functions/generalized_union_intersection.acsl",
-            "set_functions/disjoint.acsl",
-            "relation_functions/singleton.acsl",
-            "relation_functions/domain.acsl",
-            "relation_functions/range.acsl",
-            "relation_functions/inverse.acsl",
-            "relation_functions/apply.acsl",
-            "relation_functions/domain_restriction.acsl",
-            "relation_functions/range_restriction.acsl",
-            "relation_functions/is_relation.acsl",
-            "relation_functions/domain_subtraction.acsl",
-            "relation_functions/range_subtraction.acsl",
-            "relation_functions/overwrite.acsl",
-            "relation_functions/rel.acsl",
-            "relation_functions/fnc.acsl",
-            "relation_functions/prj1.acsl",
-            "relation_functions/prj2.acsl",
-            "relation_functions/direct_product.acsl",
-            "relation_functions/parallel_product.acsl",
-            "relation_functions/composition.acsl",
-            "relation_functions/closure1.acsl",
-            "relation_functions/succ.acsl",
-            "relation_functions/pred.acsl",
-            "function_functions/is_function.acsl",
-            "function_functions/is_function_of.acsl",
-            "function_functions/is_partial.acsl",
-            "function_functions/is_total.acsl",
-            "function_functions/apply.acsl",
-            "function_functions/id.acsl",
-            // closure/iterate dependem de id() (identidade) — precisam de vir DEPOIS de
-            // function_functions/id.acsl na lista de includes (a ordem de FILE_ORDER é a ordem
-            // textual de "include" no .acsl gerado; sem isto, "unbound logic function id" em
-            // relation_axioms/relation_closure.acsl, id() referenciado antes de declarado).
-            "relation_functions/closure.acsl",
-            "relation_functions/iterate.acsl",
-            "function_functions/is_injective.acsl",
-            "function_functions/is_surjective.acsl",
-            "function_functions/is_bijective.acsl",
-            "function_functions/becomes_element_of.acsl",
-            "function_functions/array_to_function_int.acsl",
-            "function_functions/array_to_function_bool.acsl",
-            "function_functions/array2d_to_relation_int.acsl",
-            "function_functions/array2d_to_relation_bool.acsl",
-            "sequence_functions/first.acsl",
-            "sequence_functions/front.acsl",
-            "sequence_functions/conc.acsl",
-            "sequence_functions/rev.acsl",
-            "sequence_functions/is_sequence.acsl",
-            "sequence_functions/length.acsl",
-            "sequence_functions/function_to_list.acsl",
-            "sequence_functions/get.acsl",
-            "sequence_functions/is_seq_of.acsl",
-            "sequence_functions/seq.acsl",
-            "sequence_functions/seq1.acsl",
-            "sequence_functions/range.acsl",
-            "sequence_functions/iseq.acsl",
-            "sequence_functions/last.acsl",
-            "sequence_functions/list_to_function.acsl",
-            "sequence_functions/restrict_front.acsl",
-            "sequence_functions/restrict_tail.acsl",
-            "sequence_functions/tail.acsl",
-            "sequence_axioms/utils_axioms.acsl"
-    );
 
     public static String formatIncludeBlock(String acslText) {
         return formatIncludeBlock(acslText, null);
@@ -333,22 +207,9 @@ public final class AcslLibIncludes {
         return acslText;
     }
 
-    /**
-     * Caminhos relativos na {@code B2ACSLLib} no fecho transitivo de {@code include}.
-     */
-    public static Set<String> transitiveLibRelativePathsForScan(String acslText, String extraTextForSymbolScan)
-            throws IOException {
-        String scan = acslText == null ? "" : acslText;
-        if (extraTextForSymbolScan != null && !extraTextForSymbolScan.isBlank()) {
-            scan = scan + "\n" + extraTextForSymbolScan;
-        }
-        List<String> seeds = orderedLibRelativePaths(scan);
-        List<String> seedsWithTypes = new ArrayList<>(seeds.size() + 1);
-        seedsWithTypes.add(TYPES_LIB_REL);
-        seedsWithTypes.addAll(seeds);
-        Path diskRoot = resolveAcslLibRootOnDisk();
-        List<String> all = transitiveAcslLibPaths(diskRoot, seedsWithTypes);
-        return new LinkedHashSet<>(all);
+    /** Os arquivos da biblioteca de que o texto (mais {@code extraTextForSymbolScan}) precisa. */
+    public static Set<String> transitiveLibRelativePathsForScan(String acslText, String extraTextForSymbolScan) {
+        return libClosure(scanText(acslText, extraTextForSymbolScan), null);
     }
 
     /**
@@ -357,7 +218,7 @@ public final class AcslLibIncludes {
      * manifesto).
      */
     public static Set<String> allowedLibSymbolsForTransitiveIncludes(
-            String acslText, String extraTextForSymbolScan) throws IOException {
+            String acslText, String extraTextForSymbolScan) {
         Set<String> paths = transitiveLibRelativePathsForScan(acslText, extraTextForSymbolScan);
         if (paths.isEmpty()) {
             return Set.of();
@@ -373,24 +234,9 @@ public final class AcslLibIncludes {
         return out;
     }
 
-    /**
-     * Nomes dos blocos {@code axiomatic} definidos nos ficheiros de {@link #FILE_ORDER},
-     * na mesma ordem que os {@code include} da lib.
-     */
-    public static List<String> orderedLibFunctionAxiomaticNames() throws IOException {
-        List<String> names = new ArrayList<>();
-        Path diskRoot = resolveAcslLibRootOnDisk();
-        for (String rel : FILE_ORDER) {
-            String text = readAcslLibText(diskRoot, rel);
-            if (text == null) {
-                continue;
-            }
-            Matcher m = FIRST_AXIOMATIC_NAME_IN_LIB_FILE.matcher(text);
-            if (m.find()) {
-                names.add(m.group(1));
-            }
-        }
-        return List.copyOf(names);
+    /** Nomes dos blocos {@code axiomatic} da biblioteca, na ordem de declaração do manifesto. */
+    public static List<String> orderedLibFunctionAxiomaticNames() {
+        return LibManifest.load().axiomaticOrder();
     }
 
     /**
@@ -446,7 +292,7 @@ public final class AcslLibIncludes {
             java.util.Collection<String> additionalLibRelPaths,
             Path targetAcslDir)
             throws IOException {
-        LinkedHashSet<String> toCopy =
+        Set<String> toCopy =
                 collectLibRelativePathsToMaterialize(
                         acslText, extraTextForSymbolScan, additionalLibRelPaths);
         if (toCopy.isEmpty()) {
@@ -484,53 +330,17 @@ public final class AcslLibIncludes {
     }
 
     /**
-     * Conjunto de caminhos relativos na {@code B2ACSLLib} a materializar em {@code import/}:
-     * includes do preâmbulo do {@code .acsl}, varredura de símbolos e fecho transitivo interno
-     * (inclui {@code *_axioms/} referenciados pelos ficheiros copiados).
+     * Os arquivos da biblioteca a materializar em {@code import/}: o fecho dos includes do preâmbulo do
+     * {@code .acsl}, das declarações usadas no texto e dos caminhos dados. O fecho já segue os
+     * {@code include} internos (os {@code *_axioms/} vêm com o arquivo de funções que os inclui).
      */
-    private static LinkedHashSet<String> collectLibRelativePathsToMaterialize(
+    private static Set<String> collectLibRelativePathsToMaterialize(
             String acslText,
             String extraTextForSymbolScan,
-            java.util.Collection<String> additionalLibRelPaths)
-            throws IOException {
-        LinkedHashSet<String> fileSeeds = new LinkedHashSet<>();
-        fileSeeds.addAll(parseLibIncludeRelativePathsFromPreamble(acslText));
-
-        String scan = acslText == null ? "" : acslText;
-        if (extraTextForSymbolScan != null && !extraTextForSymbolScan.isBlank()) {
-            scan = scan + "\n" + extraTextForSymbolScan;
-        }
-        fileSeeds.addAll(orderedLibRelativePaths(scan));
-        if (additionalLibRelPaths != null) {
-            for (String rel : additionalLibRelPaths) {
-                if (rel != null && !rel.isBlank()) {
-                    fileSeeds.add(rel.replace('\\', '/').trim());
-                }
-            }
-        }
-        if (fileSeeds.isEmpty()) {
-            return new LinkedHashSet<>();
-        }
-
-        Path diskRoot = resolveAcslLibRootOnDisk();
-        fileSeeds.add(TYPES_LIB_REL);
-        fileSeeds.removeIf(rel -> !libFileExists(diskRoot, rel));
-
-        List<String> seedsWithTypes = new ArrayList<>(fileSeeds.size());
-        if (fileSeeds.contains(TYPES_LIB_REL)) {
-            seedsWithTypes.add(TYPES_LIB_REL);
-        }
-        for (String s : fileSeeds) {
-            if (!TYPES_LIB_REL.equals(s)) {
-                seedsWithTypes.add(s);
-            }
-        }
-
-        LinkedHashSet<String> toCopy = new LinkedHashSet<>();
-        toCopy.add(TYPES_LIB_REL);
-        toCopy.addAll(transitiveAcslLibPaths(diskRoot, seedsWithTypes));
-        toCopy.removeIf(rel -> !libFileExists(diskRoot, rel.replace('\\', '/')));
-        return toCopy;
+            java.util.Collection<String> additionalLibRelPaths) {
+        List<String> seeds = new ArrayList<>(parseLibIncludeRelativePathsFromPreamble(acslText));
+        if (additionalLibRelPaths != null) seeds.addAll(additionalLibRelPaths);
+        return libClosure(scanText(acslText, extraTextForSymbolScan), seeds);
     }
 
     static List<String> collectIncludeLines(String acslText) {
@@ -541,205 +351,60 @@ public final class AcslLibIncludes {
         return collectIncludeLines(acslText, extraTextForSymbolScan, null);
     }
 
+    /**
+     * As linhas {@code include} da especificação: o fecho dos arquivos de que o texto e os caminhos
+     * dados precisam, sem os arquivos que outro do fecho já inclui, em ordem topológica ({@link
+     * LibManifest#includeOrder}).
+     */
     static List<String> collectIncludeLines(
             String acslText,
             String extraTextForSymbolScan,
             java.util.Collection<String> additionalLibRelPaths) {
-        String scan = acslText == null ? "" : acslText;
-        if (extraTextForSymbolScan != null && !extraTextForSymbolScan.isBlank()) {
-            scan = scan + "\n" + extraTextForSymbolScan;
-        }
-        LinkedHashSet<String> fileSeeds = new LinkedHashSet<>(orderedLibRelativePaths(scan));
-        if (additionalLibRelPaths != null) {
-            for (String rel : additionalLibRelPaths) {
-                if (rel != null && !rel.isBlank()) {
-                    fileSeeds.add(rel.replace('\\', '/').trim());
-                }
-            }
-        }
-        return emitIncludeLinesFromLibFileSeeds(fileSeeds);
-    }
-
-    private static List<String> emitIncludeLinesFromLibFileSeeds(LinkedHashSet<String> fileSeeds) {
-        if (fileSeeds.isEmpty()) {
+        Set<String> closure = libClosure(scanText(acslText, extraTextForSymbolScan), additionalLibRelPaths);
+        if (closure.isEmpty()) {
             return List.of();
         }
-        fileSeeds.add(TYPES_LIB_REL);
-
-        Path diskRoot = resolveAcslLibRootOnDisk();
-        fileSeeds.removeIf(rel -> !libFileExists(diskRoot, rel));
-        if (fileSeeds.isEmpty()) {
-            return List.of();
-        }
-
-        List<String> orderedSeeds = new ArrayList<>();
-        for (String path : FILE_ORDER) {
-            if (fileSeeds.contains(path)) {
-                orderedSeeds.add(path);
-            }
-        }
-        for (String f : fileSeeds) {
-            if (!orderedSeeds.contains(f)) {
-                orderedSeeds.add(f);
-            }
-        }
-
-        List<String> seedsWithTypes = new ArrayList<>(orderedSeeds.size() + 1);
-        seedsWithTypes.add(TYPES_LIB_REL);
-        for (String s : orderedSeeds) {
-            if (!TYPES_LIB_REL.equals(s)) {
-                seedsWithTypes.add(s);
-            }
-        }
-
-        List<String> transitive;
-        try {
-            transitive = transitiveAcslLibPaths(diskRoot, seedsWithTypes);
-        } catch (IOException e) {
-            transitive = seedsWithTypes;
-        }
-
-        transitive = omitAxiomFolderIncludesFromEmittedSpec(transitive);
-
-        List<String> merged = mergeTransitiveIncludesForEmit(transitive);
-
         B2AcslConfig cfg = B2AcslConfig.fromSystemProperties();
         String base = cfg.acslLibIncludeBase();
         String middle = cfg.acslLibIncludeMiddle();
-
-        List<String> lines = new ArrayList<>(merged.size());
-        for (String rel : merged) {
+        List<String> lines = new ArrayList<>();
+        for (String rel : LibManifest.load().includeOrder(closure)) {
             lines.add(buildIncludeLine(base, middle, rel));
         }
         return lines;
     }
 
-    /**
-     * Ordena o fecho transitivo para emissão: {@link #TYPES_LIB_REL} primeiro, depois entradas de
-     * {@link #FILE_ORDER} presentes no fecho, depois o restante na ordem do BFS.
-     */
-    private static List<String> mergeTransitiveIncludesForEmit(List<String> transitiveBfsOrder) {
-        LinkedHashSet<String> present = new LinkedHashSet<>(transitiveBfsOrder);
-        List<String> out = new ArrayList<>(transitiveBfsOrder.size());
-        if (present.contains(TYPES_LIB_REL)) {
-            out.add(TYPES_LIB_REL);
+    private static String scanText(String acslText, String extraTextForSymbolScan) {
+        String scan = acslText == null ? "" : acslText;
+        if (extraTextForSymbolScan != null && !extraTextForSymbolScan.isBlank()) {
+            scan = scan + "\n" + extraTextForSymbolScan;
         }
-        for (String path : FILE_ORDER) {
-            if (present.contains(path) && !TYPES_LIB_REL.equals(path)) {
-                out.add(path);
-            }
-        }
-        for (String f : transitiveBfsOrder) {
-            if (!out.contains(f)) {
-                out.add(f);
-            }
-        }
-        return out;
+        return scan;
     }
 
     /**
-     * Não emite {@code include "…_axioms/…"} na especificação gerada — esses axiomas são puxados
-     * pelos {@code include} relativos dentro dos ficheiros de funções/definições.
+     * O fecho, no grafo de arquivos do manifesto, dos arquivos das declarações da biblioteca usadas em
+     * {@code text} ({@link LibUsage}: sobrecarga resolvida por aridade e tipo) e dos arquivos {@code
+     * seedFiles}. Semente que não é arquivo da biblioteca: AVISO.
      */
-    private static List<String> omitAxiomFolderIncludesFromEmittedSpec(List<String> relPaths) {
-        List<String> out = new ArrayList<>(relPaths.size());
-        for (String rel : relPaths) {
-            String normalized = rel == null ? "" : rel.replace('\\', '/');
-            if (!isUnderLibAxiomFolder(normalized)
-                    && !OMIT_FROM_EMITTED_SPEC_INCLUDES.contains(normalized)) {
-                out.add(rel);
-            }
+    private static Set<String> libClosure(String text, java.util.Collection<String> seedFiles) {
+        LibManifest m = LibManifest.load();
+        Set<String> files = new LinkedHashSet<>();
+        for (String id : LibUsage.declarations(text, m)) {
+            files.addAll(m.fileClosure(m.decl(id).file()));
         }
-        return out;
-    }
-
-    /** {@code true} para caminhos sob {@code *_axioms/} na B2ACSLLib. */
-    static boolean isUnderLibAxiomFolder(String relativeLibPath) {
-        if (relativeLibPath == null || relativeLibPath.isBlank()) {
-            return false;
-        }
-        return relativeLibPath.replace('\\', '/').contains("_axioms/");
-    }
-
-    /**
-     * Arquivos da biblioteca de que o texto ACSL dado precisa: para cada símbolo do {@link
-     * com.example.acsl.LibManifest} chamado no texto, os arquivos das suas sobrecargas e tudo de que
-     * dependem (includes e usos resolvidos por tipo).
-     */
-    private static List<String> orderedLibRelativePaths(String acslText) {
-        com.example.acsl.LibManifest m = com.example.acsl.LibManifest.load();
-        LinkedHashSet<String> files = new LinkedHashSet<>();
-        for (String sym : m.symbolNames()) {
-            if (containsSymbolCall(acslText, sym)) {
-                for (String f : m.filesOf(sym)) files.addAll(m.fileClosure(f));
-            }
-        }
-
-        if (GLOBAL_SET_CONSTANT_ID.matcher(acslText).find()) {
-            files.add(VARIABLES_LIB_REL);
-        }
-        if (SUCC_ID.matcher(acslText).find()) {
-            files.add(SUCC_LIB_REL);
-        }
-        if (PRED_ID.matcher(acslText).find()) {
-            files.add(PRED_LIB_REL);
-        }
-        if (containsSymbolCall(acslText, "integer_pow")) {
-            files.add(MATH_LIB_REL);
-        }
-
-        if (files.isEmpty()) return List.of();
-
-        files.add(TYPES_LIB_REL);
-
-        Path diskRoot = resolveAcslLibRootOnDisk();
-        files.removeIf(rel -> !libFileExists(diskRoot, rel));
-        if (files.isEmpty()) return List.of();
-
-        List<String> ordered = new ArrayList<>();
-        for (String path : FILE_ORDER) {
-            if (files.contains(path)) ordered.add(path);
-        }
-        for (String f : files) {
-            if (!ordered.contains(f)) ordered.add(f);
-        }
-        return List.copyOf(ordered);
-    }
-
-    private static List<String> transitiveAcslLibPaths(Path diskRoot, List<String> seeds)
-            throws IOException {
-        ArrayDeque<String> q = new ArrayDeque<>();
-        LinkedHashSet<String> all = new LinkedHashSet<>();
-        for (String s : seeds) {
-            String n = s.replace('\\', '/');
-            if (libFileExists(diskRoot, n)) {
-                q.add(n);
-                all.add(n);
-            }
-        }
-        while (!q.isEmpty()) {
-            String rel = q.removeFirst();
-            String text = readAcslLibText(diskRoot, rel);
-            if (text == null) continue;
-            Path parent = Path.of(rel).getParent();
-            if (parent == null) {
-                parent = Path.of("");
-            }
-            Matcher m = INCLUDE_IN_LIB.matcher(text);
-            while (m.find()) {
-                String inc = m.group(1).trim();
-                if (inc.isEmpty() || inc.startsWith("/")) continue;
-                if (inc.startsWith("import/")) continue;
-                Path child = parent.resolve(inc).normalize();
-                String childStr = child.toString().replace('\\', '/');
-                if (childStr.startsWith("..")) continue;
-                if (!libFileExists(diskRoot, childStr)) continue;
-                if (all.add(childStr)) {
-                    q.add(childStr);
+        if (seedFiles != null) {
+            for (String seed : seedFiles) {
+                if (seed == null || seed.isBlank()) continue;
+                String rel = seed.replace('\\', '/').trim();
+                if (!m.files().containsKey(rel)) {
+                    System.err.println("[B2ACSL] AVISO: include \"" + rel + "\" não é arquivo da B2ACSLLib; ignorado.");
+                    continue;
                 }
+                files.addAll(m.fileClosure(rel));
             }
         }
-        return new ArrayList<>(all);
+        return files;
     }
 
     private static boolean libFileExists(Path diskRoot, String rel) {
@@ -747,19 +412,6 @@ public final class AcslLibIncludes {
             return true;
         }
         return openClasspathAcslLib(rel) != null;
-    }
-
-    private static String readAcslLibText(Path diskRoot, String rel) throws IOException {
-        if (diskRoot != null) {
-            Path f = diskRoot.resolve(rel);
-            if (Files.isRegularFile(f)) {
-                return Files.readString(f);
-            }
-        }
-        try (InputStream in = openClasspathAcslLib(rel)) {
-            if (in == null) return null;
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
     }
 
     private static InputStream openClasspathAcslLib(String rel) {
@@ -884,37 +536,4 @@ public final class AcslLibIncludes {
         }
         return "include \"" + path + "\";";
     }
-
-    /**
-     * Identifica chamadas {@code symbol(} no texto. O operador E-ACSL {@code \\length(...)} sobre
-     * {@code \\list} não é confundido com {@code length} da biblioteca (sequência como função).
-     */
-    private static boolean containsSymbolCall(String text, String symbol) {
-        if ("length".equals(symbol)) {
-            return containsLibraryLengthCall(text);
-        }
-        Pattern pat =
-                Pattern.compile("(?<![A-Za-z0-9_])" + Pattern.quote(symbol) + "\\s*\\(");
-        return pat.matcher(text).find();
-    }
-
-    /**
-     * {@code true} se existir {@code length(} como símbolo da lib; {@code false} para apenas
-     * {@code \\length(} (comprimento de lista em lógica ACSL).
-     */
-    private static boolean containsLibraryLengthCall(String text) {
-        if (text == null || text.isEmpty()) {
-            return false;
-        }
-        Matcher m = Pattern.compile("(?<![A-Za-z0-9_])length\\s*\\(").matcher(text);
-        while (m.find()) {
-            int i = m.start();
-            if (i > 0 && text.charAt(i - 1) == '\\') {
-                continue;
-            }
-            return true;
-        }
-        return false;
-    }
-
 }

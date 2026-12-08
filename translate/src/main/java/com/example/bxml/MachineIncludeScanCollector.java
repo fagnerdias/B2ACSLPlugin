@@ -188,7 +188,7 @@ public final class MachineIncludeScanCollector {
             String body =
                     com.example.bxml.BxmlPredicateToAcsl.translateInvariantContent(inv, ctx);
             if (body != null && !body.isBlank()) {
-                sb.append(body).append('\n');
+                appendClause(sb, "ensures", body);
             }
         }
         NodeList opsNl = machineEl.getElementsByTagNameNS("*", "Operations");
@@ -214,7 +214,7 @@ public final class MachineIncludeScanCollector {
                                     com.example.bxml.BxmlPredicateToAcsl.translatePredicateBlock(pre, opCtx));
                     for (String clause : clauses) {
                         if (clause != null && !clause.isBlank()) {
-                            sb.append(clause).append('\n');
+                            appendClause(sb, "requires", clause);
                         }
                     }
                 }
@@ -227,13 +227,22 @@ public final class MachineIncludeScanCollector {
                     }
                     for (String clause : ensures) {
                         if (clause != null && !clause.isBlank()) {
-                            sb.append(clause).append('\n');
+                            appendClause(sb, "ensures", clause);
                         }
                     }
                 }
             }
         }
         return sb.toString();
+    }
+
+    /**
+     * Um termo traduzido vai para a varredura como cláusula ({@code requires E;}/{@code ensures E;}),
+     * para o {@code LibUsage} tipar as suas chamadas: expressões soltas em sequência formam um só
+     * statement que não analisa, e uma chamada sem tipo mantém todas as sobrecargas.
+     */
+    private static void appendClause(StringBuilder sb, String keyword, String term) {
+        sb.append(keyword).append(' ').append(term.strip()).append(";\n");
     }
 
     /** {@code false} para refinamento/implementação com {@code <Abstraction>} preenchido. */

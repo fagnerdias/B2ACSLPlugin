@@ -115,15 +115,13 @@ final class LemmaLibraryFilter {
     }
 
     /**
-     * Conjuntos lógicos globais da ACSL_Lib ({@code set_functions/variables.acsl}) referenciados
-     * como identificador NU (sem parênteses), ex.: {@code inclusion(s, BOOL)} — {@link
-     * #LEMMA_LIB_STYLE_CALL} só apanha dependências no estilo chamada ({@code nome(}), então um
-     * lema cuja única chamada permitida (ex.: {@code inclusion}) esconde uma dependência de {@code
-     * BOOL} escapava ao filtro por completo, sobrevivendo mesmo em projetos (ex.:
-     * BirthdayRegister) que nunca usam boolean em lado nenhum — "BOOL" nunca fica {@code allowed},
-     * mas o lema não era rejeitado, dando "unbound logic variable BOOL" no Frama-C.
+     * Constantes da biblioteca ({@code NAT}, {@code BOOL}, {@code succ}…, as {@code logic} sem
+     * parâmetros do manifesto) referenciadas como identificador NU (sem parênteses), ex.: {@code
+     * inclusion(s, BOOL)} — {@link #LEMMA_LIB_STYLE_CALL} só apanha dependências no estilo chamada
+     * ({@code nome(}), então um lema cuja única chamada permitida esconde uma dependência de {@code
+     * BOOL} sobrevivia em projetos que nunca usam boolean, dando "unbound logic variable BOOL".
      */
-    private static final List<String> BARE_GLOBAL_LOGIC_SET_NAMES = List.of("BOOL", "NAT1", "NAT", "INT");
+    private static final Set<String> BARE_LIB_CONSTANT_NAMES = com.example.acsl.LibManifest.load().constantNames();
 
     private static boolean lemmaBodyUsesDisallowedLibCall(String admitLemmaChunk, Set<String> allowed) {
         Matcher m = LEMMA_LIB_STYLE_CALL.matcher(admitLemmaChunk);
@@ -134,7 +132,7 @@ final class LemmaLibraryFilter {
             }
             return true;
         }
-        for (String bareName : BARE_GLOBAL_LOGIC_SET_NAMES) {
+        for (String bareName : BARE_LIB_CONSTANT_NAMES) {
             if (allowed.contains(bareName)) {
                 continue;
             }

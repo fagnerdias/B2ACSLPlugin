@@ -108,6 +108,8 @@ make lib-manifest
 
 `LibManifestTest` fails when the recorded manifest no longer matches the library.
 
+The same target writes B2ACSLRules' copy of the library data: `transformations/LibManifest.atl` (files, symbols and dummy signatures for the ATL rules) and `tools/src/b2acsl/LibGrafo.java` (the file graph used to order the includes), under `RULES_DIR` (default `rules`). Both translators then choose and order the library includes from the same data.
+
 ## Prerequisites
 
 - **JDK 21+** (bundles `jpackage`)

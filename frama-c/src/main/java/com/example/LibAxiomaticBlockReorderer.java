@@ -4,7 +4,7 @@ import java.util.Map;
 
 /**
  * {@code libAxiomaticRank}: usado por {@link AxiomaticTierSorter} para ordenar blocos ASSINATURA
- * de biblioteca pela mesma ordem de {@link AcslLibIncludes#FILE_ORDER}.
+ * de biblioteca pela ordem de declaração do manifesto ({@link AcslLibIncludes#orderedLibFunctionAxiomaticNames()}).
  *
  * <p>Os 8 sub-passes que davam nome a esta classe (reordenação heurística por NOME de blocos
  * axiomáticos de biblioteca/máquina em {@code merged_code.c}) foram retirados na Fase B do plano
@@ -18,8 +18,8 @@ final class LibAxiomaticBlockReorderer {
     private LibAxiomaticBlockReorderer() {}
 
     /**
-     * Rank de {@code axiomaticName} em {@link AcslLibIncludes#FILE_ORDER} (via {@code rank}, já
-     * calculado a partir de {@link AcslLibIncludes#orderedLibFunctionAxiomaticNames()}) — direto,
+     * Rank de {@code axiomaticName} na ordem de declaração do manifesto ({@code rank}, calculado a
+     * partir de {@link AcslLibIncludes#orderedLibFunctionAxiomaticNames()}) — direto,
      * ou pelo nome-base sem sufixo {@code _axioms} (ex.: {@code range_axioms} -> {@code
      * range_function}). {@link Integer#MAX_VALUE} se não for um bloco de biblioteca conhecido
      * (empurra para o fim da ordenação por rank, nunca para erro).

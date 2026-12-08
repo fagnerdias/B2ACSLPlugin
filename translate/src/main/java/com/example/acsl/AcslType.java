@@ -205,6 +205,7 @@ public sealed interface AcslType {
         }
         AcslType p = syn.expand(pattern);
         AcslType a = syn.expand(actual.logical());
+        if (isUnknown(a) || isUnknown(p)) return true; // sinônimo de tipo desconhecido
         if (!(p instanceof Named pn) || !(a instanceof Named an)) {
             return p instanceof Var && unifyInto(p, a, s, syn);
         }

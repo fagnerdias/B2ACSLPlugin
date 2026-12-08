@@ -85,15 +85,18 @@ run: build-jar
 # needs the Eclipse ATL/EMF jars (ECLIPSE_PLUGINS, default ~/.p2/pool/plugins). -B because a fresh
 # clone gives the committed jar the same mtime as its sources; the committed .asm files are kept.
 build-rules:
-	$(MAKE) -C rules -B -o transformations/BXML2ACSL.asm -o transformations/ACSL2Text.asm jar
+	$(MAKE) -C rules -B -o transformations/BXML2ACSL.asm -o transformations/ACSL2Text.asm -o transformations/LibManifest.asm jar
 
 # Manifesto da B2ACSLLib (com.example.acsl.LibManifest): cada declaração com tipos, arquivo, bloco
 # axiomatic e as declarações que usa, resolvidas por tipo. Regravar depois de mudar a biblioteca;
-# o LibManifestTest falha quando o manifesto gravado não bate com ela.
+# o LibManifestTest falha quando o manifesto gravado não bate com ela. Também grava, no B2ACSLRules
+# (RULES_DIR), transformations/LibManifest.atl e tools/src/b2acsl/LibGrafo.java (LibManifestRules).
 LIB_DIR := translate/src/main/resources/lib/B2ACSLLib
+RULES_DIR ?= rules
 lib-manifest:
 	$(MVN) -q -DskipTests -pl cli -am package
 	java -cp "$(UBER_JAR)" com.example.acsl.LibManifest "$(LIB_DIR)" translate/src/main/resources/b2acsl/lib_manifest.json
+	java -cp "$(UBER_JAR)" com.example.bxml.LibManifestRules "$(LIB_DIR)" "$(RULES_DIR)"
 
 # B2ACSLPlugin x B2ACSLRules comparison (comparator/README.md), e.g.:
 #   make compare COMPARE_ARGS="--example AddRunner"

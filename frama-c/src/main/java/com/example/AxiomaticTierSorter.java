@@ -137,8 +137,8 @@ final class AxiomaticTierSorter {
         // estável — Collections/List.sort do Java garante estabilidade).
         typeSpans.sort(Comparator.comparingInt(s -> "new_types".equals(s.axiomaticName) ? 0 : 1));
 
-        // ASSINATURA: blocos de lib pela ordem de FILE_ORDER (mesmo rank que os passes antigos já
-        // usavam) primeiro — sempre seguro, biblioteca é genérica e nunca depende de nada
+        // ASSINATURA: blocos de lib pela ordem de declaração do manifesto (LibManifest.axiomaticOrder)
+        // primeiro — sempre seguro, biblioteca é genérica e nunca depende de nada
         // específico de máquina —, depois TODO o resto (assinatura de máquina + MISTO,
         // já em ordem de ficheiro original graças ao laço acima).
         sigLibSpans.sort(

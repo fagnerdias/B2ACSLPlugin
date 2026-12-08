@@ -107,6 +107,8 @@ make lib-manifest
 
 O `LibManifestTest` falha quando o manifesto gravado não bate mais com a biblioteca.
 
+O mesmo alvo grava a cópia dos dados da biblioteca no B2ACSLRules: `transformations/LibManifest.atl` (arquivos, símbolos e assinaturas dummy para as regras ATL) e `tools/src/b2acsl/LibGrafo.java` (o grafo de arquivos que ordena os includes), em `RULES_DIR` (padrão `rules`). Assim, os dois tradutores escolhem e ordenam os includes da biblioteca pelos mesmos dados.
+
 ## Pré-requisitos
 
 - **JDK 21+** (inclui `jpackage`)

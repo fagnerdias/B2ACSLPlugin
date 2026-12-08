@@ -802,7 +802,8 @@ public final class BxmlOperationsTranslator {
         if (libScanGhostOperationBodies != null && !ghostSlug.isBlank()) {
             for (String line : bodyEnsuresOnly) {
                 if (line != null && !line.isBlank()) {
-                    libScanGhostOperationBodies.append(line).append('\n');
+                    // como cláusula, para o LibUsage tipar as chamadas (sobrecarga por tipo)
+                    libScanGhostOperationBodies.append("ensures ").append(line).append(";\n");
                 }
             }
         }
