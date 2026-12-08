@@ -163,7 +163,7 @@ public final class GhostHelperAlignment {
         String head = real.signature();
         if (head == null) return null;
         head = head.replaceFirst("(?<!\\w)" + Pattern.quote(real.name()) + "\\s*\\(", "dummy_" + real.name() + "(");
-        return GhostNamespacePrefixer.prefixFunctionTypesForGhost(head).replaceAll("\\s+", " ") + ";";
+        return GhostTypes.inText(head).replaceAll("\\s+", " ") + ";";
     }
 
     /** Duas fases (marcador) para não trocar 01↔02 ao renomear. */

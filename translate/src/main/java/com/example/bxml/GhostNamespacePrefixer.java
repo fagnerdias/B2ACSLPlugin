@@ -24,29 +24,6 @@ final class GhostNamespacePrefixer {
     private GhostNamespacePrefixer() {}
 
     /**
-     * Em contratos ghost ({@code ghost_operations.ci}), tipos de função na biblioteca ACSL aparecem
-     * com prefixo {@code dummy_} (ex.: {@code Function_int_int} → {@code dummy_Function_int_int}),
-     * alinhados ao alias declarado em {@link DummyGhostAxiomaticBuilder} dentro de {@code dummy_ghost}.
-     *
-     * <p>Apenas reescreve o token quando não está já prefixado por {@code dummy_}.
-     */
-    static String prefixFunctionTypesForGhost(String text) {
-        if (text == null || text.isEmpty()) {
-            return text;
-        }
-        String s = text.replaceAll("(?<!dummy_)\\bFunction_(\\w+)\\b", "dummy_Function_$1");
-        // Set<A> → DSet<A>, Tuple<A,B> → DTuple<A,B> no mundo ghost
-        s = s.replaceAll("(?<!D)\\bSet<", "DSet<");
-        s = s.replaceAll("(?<!D)\\bTuple<", "DTuple<");
-        // Instanciação genérica Relation<A,B>/Function<A,B> → DRelation<A,B> (mesmo alvo do lado
-        // achatado — ver DummyGhostAxiomaticBuilder#dummyAxiomaticLogicType): o front-end ghost
-        // isolado não vê type Relation<A,B>/Function<A,B> de types.acsl.
-        s = s.replaceAll("(?<!D)\\bRelation<", "DRelation<");
-        s = s.replaceAll("(?<!D)\\bFunction<", "DRelation<");
-        return s;
-    }
-
-    /**
      * Prefixa cada variável abstrata com {@code dummy_} sem usar {@code \\old(...)}: aplicável a
      * contratos ghost de operações que NÃO mutam o estado abstrato (ex.: corpo {@code ANY_Sub} sem
      * atribuição a variáveis abstratas — {@code dummy_<v>} é igual a {@code \\old(dummy_<v>)} aqui).
@@ -87,7 +64,7 @@ final class GhostNamespacePrefixer {
             Element anySub,
             BxmlTranslateContext ctx,
             Map<String, List<String>> abstractConstParams) {
-        String s = prefixFunctionTypesForGhost(text);
+        String s = GhostTypes.inText(text);
         s = uncurryAbstractConstantApplications(s, abstractConstParams);
         s = fixForallQuantifierTypeAfterUncurry(s, abstractConstParams);
         s = prefixAcslLibFunctionsForGhost(s);
@@ -302,14 +279,13 @@ final class GhostNamespacePrefixer {
         s = prefixAcslLibFunctionsForGhost(s);
         s = GhostNamespace.of(ctx, enumeratedSets, concreteConstantNames, abstractVars).apply(s);
         // Set<A>/Relation<A,B>/Function<A,B>/Tuple<A,B> não existem neste front-end isolado — só os
-        // tipos-sombra DSet<A>/DRelation<A,B>/DTuple<A,B> (ver
-        // DummyGhostAxiomaticBuilder#dummyAxiomaticLogicType, mesmo alvo). Antes só se convertia
+        // tipos-sombra DSet<A>/DRelation<A,B>/DTuple<A,B> (GhostTypes, a conversão única). Antes só se convertia
         // Set<, deixando Relation</Function< (ex.: o tipo de uma variável livre de
         // GeneralizedQuantifierTranslator#resolveFreeVarType resolvido via typref, nunca "integer")
         // crus neste bloco — "unexpected token 'Relation'" no -acsl-import, já dentro do universo
         // isolado. \list<T> é builtin nativo da ACSL (não da lib), por isso não precisa de sombra
         // equivalente.
-        return prefixFunctionTypesForGhost(s);
+        return GhostTypes.inText(s);
     }
 
     /**

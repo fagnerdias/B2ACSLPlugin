@@ -32,8 +32,6 @@ final class DummyGhostAxiomaticBuilder {
     private static final Pattern GHOST_LIB_SYMBOL =
             Pattern.compile("\\b" + GhostNamespace.LIB_PREFIX + "([A-Za-z][A-Za-z0-9_]*)\\b");
 
-    private static final Pattern DUMMY_FUNCTION_TYPE =
-            Pattern.compile("\\bdummy_(Function_\\w+)\\b");
 
     private static final Pattern DECL_LINE =
             Pattern.compile(
@@ -121,7 +119,6 @@ final class DummyGhostAxiomaticBuilder {
                                         seesGraph, importsGraph)
                                 : BxmlSetsTranslator.listEnumeratedSets(machineEl);
         Set<String> libSymbols = collectGhostLibSymbols(ghostText);
-        Set<String> functionTypeAliases = collectFunctionTypeAliases(ghostText);
         boolean needsNat = Pattern.compile("\\bdlib_NAT\\b").matcher(ghostText).find();
         boolean needsNat1 = Pattern.compile("\\bdlib_NAT1\\b").matcher(ghostText).find();
         boolean needsInt = Pattern.compile("\\bdlib_INT\\b").matcher(ghostText).find();
@@ -136,13 +133,8 @@ final class DummyGhostAxiomaticBuilder {
                 || needsNat1
                 || needsInt
                 || needsBool
-                || !functionTypeAliases.isEmpty()
                 || !enumeratedSets.isEmpty()) {
             appendBaseDummyTypes(sb);
-        }
-
-        for (String fnType : functionTypeAliases) {
-            sb.append("        type dummy_").append(fnType).append(" = DRelation<integer, integer>;\n\n");
         }
 
         // Predicados/funções da lib (ex. dlib_belongs) antes dos axiomas que os referenciam.
@@ -151,8 +143,7 @@ final class DummyGhostAxiomaticBuilder {
         appendDummyEnumeratedSets(sb, enumeratedSets);
 
         for (String v : abstractVarNames) {
-            String t = varTypes.getOrDefault(v, "integer");
-            String d = dummyAxiomaticLogicType(t);
+            String d = GhostTypes.of(varTypes.get(v));
             sb.append("        logic ").append(d).append(" dummy_").append(v).append(";\n\n");
         }
 
@@ -177,7 +168,7 @@ final class DummyGhostAxiomaticBuilder {
                                 ? ctx.comprehensions().setTypeForIndex(k)
                                 : null;
                 String ghostSetType =
-                        realSetType == null ? "DSet<integer>" : dummyComprehensionParamType(realSetType);
+                        GhostTypes.of(realSetType);
                 sb.append("        logic ").append(ghostSetType).append(" dummy_")
                         .append(BxmlComprehensionRegistry.comprehensionSetName(machineName, k));
                 // Aridade tem de bater com a declaração REAL (referenceName/formatAxiomaticBlock):
@@ -191,7 +182,7 @@ final class DummyGhostAxiomaticBuilder {
                         sb.append("(");
                         for (int i = 0; i < free[0].size(); i++) {
                             if (i > 0) sb.append(", ");
-                            sb.append(dummyComprehensionParamType(free[1].get(i)))
+                            sb.append(GhostTypes.of(free[1].get(i)))
                                     .append(" ")
                                     .append(free[0].get(i));
                         }
@@ -282,18 +273,6 @@ final class DummyGhostAxiomaticBuilder {
             if (symMap.definingFile(m.group(1)) != null) {
                 out.add(m.group(1));
             }
-        }
-        return out;
-    }
-
-    private static Set<String> collectFunctionTypeAliases(String ghostText) {
-        LinkedHashSet<String> out = new LinkedHashSet<>();
-        if (ghostText == null || ghostText.isBlank()) {
-            return out;
-        }
-        Matcher m = DUMMY_FUNCTION_TYPE.matcher(ghostText);
-        while (m.find()) {
-            out.add(m.group(1));
         }
         return out;
     }
@@ -393,7 +372,7 @@ final class DummyGhostAxiomaticBuilder {
         rest = rest.replaceFirst(
                 "(?<![\\w\\\\.])" + Pattern.quote(libSymbol) + "(?=\\s*(?:<[^()]*>)?\\s*\\()",
                 GhostNamespace.LIB_PREFIX + libSymbol);
-        rest = rewriteDummyTypes(rest);
+        rest = GhostTypes.inText(rest);
         rest = prefixLibCallsInSignature(rest);
         return kind + rest;
     }
@@ -408,206 +387,11 @@ final class DummyGhostAxiomaticBuilder {
         return m.find() ? m.group(1) : null;
     }
 
-    private static String rewriteDummyTypes(String sig) {
-        String s = sig;
-        s = s.replaceAll("\\b(Function_int_\\w+)\\b", "dummy_$1");
-        s = s.replaceAll("\\bRelation_int_\\w+\\b", "DRelation<integer, integer>");
-        s = s.replaceAll("\\bFunction<", "DRelation<");
-        s = s.replaceAll("\\bRelation<", "DRelation<");
-        s = s.replaceAll("\\bSet<", "DSet<");
-        s = s.replaceAll("\\bTuple<", "DTuple<");
-        return s;
-    }
-
     /** Ver {@link GhostNamespace#prefixLibrary}: só as chamadas e as constantes de aridade 0. */
     static String prefixLibCallsInSignature(String sig) {
         return GhostNamespace.prefixLibrary(sig);
     }
 
-
-    /**
-     * Tipo da variável {@code dummy_<v>} no axiomatic ghost: alinhado a
-     * {@link BxmlMachineVariables#inferVariableLogicTypes} (bloco {@code _variables} do .acsl).
-     * Tipos da B2ACSLLib ({@code Set}, {@code Relation_*}, {@code Function_*}) mapeiam para
-     * {@code DSet} / {@code DRelation}; escalares e outros tipos não-lib mantêm-se iguais
-     * ({@code integer}, {@code boolean}, {@code \list<…>}, …). Visibilidade de pacote: também usado
-     * por {@link GhostParamTypeResolver#buildAbstractConstantDecls} para as constantes abstratas
-     * declaradas no bloco {@code axiomatic <M>_ci_abstract_constants} (fora do {@code dummy_ghost}
-     * principal, mas com a MESMA necessidade de tipos D-prefixados/genéricos do universo isolado).
-     */
-    /**
-     * Tipo de um parâmetro de {@code dummy_<M>__set_comprehension_k}. Um parâmetro de estado tem
-     * tipo genérico aninhado (ex. {@code Set<Tuple<integer, Set<integer> > >}, ver {@link
-     * BxmlTypeRegistry#expandTupleCodomainAlias}), e o universo ghost isolado precisa de D-tipos em
-     * todos os níveis — {@link #dummyAxiomaticLogicType} só troca a cabeça do tipo.
-     */
-    static String dummyComprehensionParamType(String inferred) {
-        if (inferred == null || inferred.indexOf('<') < 0 || inferred.trim().startsWith("\\list")) {
-            return dummyAxiomaticLogicType(inferred);
-        }
-        String s = inferred.trim();
-        s = s.replaceAll("\\b(?:Relation|Function)<", "DRelation<");
-        s = s.replaceAll("(?<!D)\\bSet<", "DSet<");
-        s = s.replaceAll("(?<!D)\\bTuple<", "DTuple<");
-        return BxmlComprehensionRegistry.normalizeTypeSpacing(s);
-    }
-
-    static String dummyAxiomaticLogicType(String inferred) {
-        if (inferred == null || inferred.isBlank()) {
-            return "integer";
-        }
-        String t = inferred.trim();
-        if (t.startsWith("\\list")) {
-            return t;
-        }
-        if (isScalarLogicType(t)) {
-            return t;
-        }
-        if (t.startsWith("Set<") && t.endsWith(">")) {
-            String elem = t.substring(4, t.length() - 1).trim();
-            return "DSet<" + elem + ">";
-        }
-        // par/n-upla (pos : A * B): DTuple em todos os níveis
-        if (t.startsWith("Tuple<")) {
-            return dummyComprehensionParamType(t);
-        }
-        // Instanciação genérica Relation<A,B>/Function<A,B> (ver
-        // BxmlTypeRegistry#powCartesianProductToAcslRelationType, par escalar-escalar) — o universo
-        // ghost isolado não vê "type Relation<A,B> = Set<Tuple<A,B> >;" de types.acsl (front-end
-        // isolado, sem símbolos de -acsl-import), por isso precisa do equivalente local DRelation<A,B>.
-        if ((t.startsWith("Relation<") || t.startsWith("Function<")) && t.endsWith(">")) {
-            String inner = t.substring(t.indexOf('<') + 1, t.length() - 1).trim();
-            return "DRelation<" + inner + ">";
-        }
-        // Alias de relação já gerado: DRelation pelos tipos de que ele foi gerado
-        // (TupleCodomainTypeRegistry#pairOf), sem decodificar o nome achatado. Os ramos de
-        // decodificação abaixo ficam só para um nome que nenhum tipo gerou.
-        List<String> pair = TupleCodomainTypeRegistry.pairOf(t);
-        if (pair != null) {
-            return ("DRelation<" + dummyPart(pair.get(0)) + ", " + dummyPart(pair.get(1)) + " >")
-                    .replaceAll(">(?=>)", "> ");
-        }
-        // Nome achatado (ver BxmlTypeRegistry#powCartesianProductToAcslRelationType /
-        // #flattenGenericTypeExprToIdentifier) para um codomínio tupla de N>=2 elementos, qualquer
-        // mistura de inteiro/booleano — tem múltiplos segmentos com "Tuple" maiúsculo, não pode
-        // passar por acslTypeParamName/split("_",2) como o caso simples abaixo; desfaz o
-        // achatamento e reconstrói a forma ghost diretamente (DTuple aninhado à esquerda, mesma
-        // associação usada no lado real). Ao contrário do lado real, o universo ghost aceita
-        // instanciação genérica inline sem precisar de nenhum alias pré-declarado.
-        Matcher tupleCodomainMatch = BxmlTypeRegistry.TUPLE_CODOMAIN_RELATION_NAME.matcher(t);
-        if (tupleCodomainMatch.matches()) {
-            String domain = tupleCodomainMatch.group(1);
-            List<String> leaves = new ArrayList<>();
-            for (String leaf : tupleCodomainMatch.group(3).split("_")) {
-                if (!leaf.isBlank()) leaves.add(leaf);
-            }
-            String codomain = leaves.get(0);
-            for (int i = 1; i < leaves.size(); i++) {
-                codomain = "DTuple<" + codomain + ", " + leaves.get(i) + ">";
-            }
-            return "DRelation<" + domain + ", " + codomain + " >";
-        }
-        // Espelho do ramo acima para o caso oposto: domínio composto (matriz característica, ex.
-        // player_islands_i : PLAYER*ISLAND --> BOOL) + codomínio escalar — ver
-        // BxmlTypeRegistry#TUPLE_DOMAIN_RELATION_NAME.
-        Matcher tupleDomainMatch = BxmlTypeRegistry.TUPLE_DOMAIN_RELATION_NAME.matcher(t);
-        if (tupleDomainMatch.matches()) {
-            List<String> domainLeaves = new ArrayList<>();
-            for (String leaf : tupleDomainMatch.group(2).split("_")) {
-                if (!leaf.isBlank()) domainLeaves.add(leaf);
-            }
-            String codomain = tupleDomainMatch.group(3);
-            String domain = domainLeaves.get(0);
-            for (int i = 1; i < domainLeaves.size(); i++) {
-                domain = "DTuple<" + domain + ", " + domainLeaves.get(i) + ">";
-            }
-            String result = "DRelation<" + domain + ", " + codomain + " >";
-            return result.replaceAll(">(?=>)", "> ");
-        }
-        // Domínio composto (como o ramo acima) + codomínio POW(escalar) (ex.: railmap's
-        // C_contrainteDeplacementReel : (INTEGER*NATURAL) --> POW(INTEGER)) — ver
-        // BxmlTypeRegistry#TUPLE_DOMAIN_SET_CODOMAIN_RELATION_NAME; sem este ramo caía no
-        // fallback genérico Relation_/Function_ abaixo, que trata "Tuple" como domainToken sozinho
-        // (perdendo a aridade do domínio) e "integer_integer_Set_integer" inteiro como
-        // codomainSuffix — produzindo um tipo nunca declarado ("no such type").
-        Matcher tupleDomainSetCodomainMatch =
-                BxmlTypeRegistry.TUPLE_DOMAIN_SET_CODOMAIN_RELATION_NAME.matcher(t);
-        if (tupleDomainSetCodomainMatch.matches()) {
-            List<String> domainLeaves = new ArrayList<>();
-            for (String leaf : tupleDomainSetCodomainMatch.group(2).split("_")) {
-                if (!leaf.isBlank()) domainLeaves.add(leaf);
-            }
-            String domain = domainLeaves.get(0);
-            for (int i = 1; i < domainLeaves.size(); i++) {
-                domain = "DTuple<" + domain + ", " + domainLeaves.get(i) + ">";
-            }
-            String codomain = "DSet<" + tupleDomainSetCodomainMatch.group(3) + ">";
-            String result = "DRelation<" + domain + ", " + codomain + " >";
-            return result.replaceAll(">(?=>)", "> ");
-        }
-        if (t.startsWith("Relation_") || t.startsWith("Function_")) {
-            String suffix =
-                    t.startsWith("Relation_")
-                            ? t.substring("Relation_".length())
-                            : t.substring("Function_".length());
-            int firstUnderscore = suffix.indexOf('_');
-            if (firstUnderscore > 0) {
-                String domainToken = suffix.substring(0, firstUnderscore);
-                String codomainSuffix = suffix.substring(firstUnderscore + 1);
-                String result =
-                        "DRelation<"
-                                + acslTypeParamName(domainToken)
-                                + ", "
-                                + dummyTypeFromFlattenedSuffix(codomainSuffix)
-                                + ">";
-                // Codomínio DSet<...> aninhado produz ">>" adjacente (ex.: "DSet<integer>>") — o
-                // lexer do Frama-C tokeniza-o como shift, não dois fechos de genérico (mesmo
-                // problema que BxmlTypeRegistry#spaceOutAdjacentClosingAngleBrackets evita do lado
-                // real); lookahead para lidar com 2+ fechos consecutivos numa só passagem.
-                return result.replaceAll(">(?=>)", "> ");
-            }
-            return "DRelation<integer, integer>";
-        }
-        return t;
-    }
-
-    /**
-     * Parte achatada de um codomínio (ver {@code BxmlTypeRegistry#resolveCartesianPartType}), ex.
-     * {@code Set_integer} (de {@code Set<integer>}, um domínio/codomínio ele próprio um conjunto —
-     * {@code PLAYER --> POW(ISLAND)}) → {@code DSet<integer>}, recursivo para {@code POW(POW(...))}
-     * ({@code Set_Set_integer} → {@code DSet<DSet<integer>>}). Sem isto, {@code split("_", 2)}
-     * simples tratava {@code "Set_integer"} inteiro como um único nome de tipo escalar desconhecido,
-     * caindo no default silencioso de {@link #acslTypeParamName} ({@code integer}) — {@code
-     * DRelation<integer, integer>} errado em vez de {@code DRelation<integer, DSet<integer>>}, só
-     * rejeitado tarde pelo front-end isolado com "incompatible types".
-     */
-    private static String dummyTypeFromFlattenedSuffix(String suffix) {
-        if (suffix.startsWith("Set_") && suffix.length() > 4) {
-            return "DSet<" + dummyTypeFromFlattenedSuffix(suffix.substring(4)) + ">";
-        }
-        return acslTypeParamName(suffix);
-    }
-
-    /** Parte de uma relação no ghost: escalar como está, genérico com D-tipos em todos os níveis. */
-    private static String dummyPart(String acslType) {
-        String t = acslType.trim();
-        return isScalarLogicType(t) ? t : dummyComprehensionParamType(t).replaceAll(",\\s*", ", ");
-    }
-
-    private static boolean isScalarLogicType(String t) {
-        return switch (t) {
-            case "integer", "boolean", "real", "int" -> true;
-            default -> false;
-        };
-    }
-
-    private static String acslTypeParamName(String token) {
-        return switch (token.toLowerCase()) {
-            case "int", "integer" -> "integer";
-            case "bool", "boolean" -> "boolean";
-            default -> "integer";
-        };
-    }
 
     /**
      * Para cada constante concreta das máquinas em {@code SEES} que apareça como identificador bare
@@ -638,7 +422,7 @@ final class DummyGhostAxiomaticBuilder {
                             "(?<![A-Za-z0-9_])dummy_" + Pattern.quote(name) + "(?![A-Za-z0-9_])");
             if (pat.matcher(ghostText).find()) {
                 sb.append("        logic ")
-                        .append(dummyAxiomaticLogicType(entry.getValue()))
+                        .append(GhostTypes.of(entry.getValue()))
                         .append(" dummy_")
                         .append(name)
                         .append(";\n\n");
@@ -698,7 +482,7 @@ final class DummyGhostAxiomaticBuilder {
                     if (t != null && !t.isBlank()) logicType = t;
                 }
             }
-            sb.append("        logic ").append(dummyComprehensionParamType(logicType))
+            sb.append("        logic ").append(GhostTypes.of(logicType))
                     .append(" dummy_").append(name).append(";\n\n");
         }
     }
@@ -732,14 +516,9 @@ final class DummyGhostAxiomaticBuilder {
             if (!"Id".equals(e.getLocalName())) continue;
             String name = e.getAttribute("value");
             if (name == null || name.isBlank()) continue;
-            String logicType = "integer";
-            if (BxmlTypeRegistry.hasTypref(e)) {
-                String t = ctx.types().variableLogicTypeOf(e);
-                if (t != null && !t.isBlank()) {
-                    logicType = t;
-                }
-            }
-            sb.append("        logic ").append(logicType).append(" dummy_").append(name.trim()).append(";\n\n");
+            // tipo ghost da constante pelo tipo real (Set<..> -> DSet<..>): o .ci é lido isolado
+            String logicType = BxmlTypeRegistry.hasTypref(e) ? ctx.types().variableLogicTypeOf(e) : null;
+            sb.append("        logic ").append(GhostTypes.of(logicType)).append(" dummy_").append(name.trim()).append(";\n\n");
         }
     }
 

@@ -408,7 +408,7 @@ public final class BxmlComprehensionRegistry {
      * RulerOfTheSeas's InvestOnResources) ficava com uma declaração ghost desencontrada, sempre
      * emitida como constante de aridade zero independentemente da real: "too many arguments"
      * quando o texto ghost chama {@code dummy_set_comprehension_2(pp)} contra essa declaração.
-     * {@code dummyAxiomaticLogicType}-style conversão (Set→DSet) é responsabilidade do CHAMADOR —
+     * a conversão GhostTypes (Set→DSet) é responsabilidade do CHAMADOR —
      * esta função devolve os tipos do universo REAL tal e qual.
      */
     @SuppressWarnings("unchecked")

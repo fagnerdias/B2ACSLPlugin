@@ -697,7 +697,7 @@ public final class GhostOperationsCiGenerator {
                 ge = stripBTypingCommentsForGhost(ge);
                 ge = normalizeBooleanLiteralsForGhost(ge);
                 // binders de \forall/\exists com tipo genérico: DRelation/DSet no front-end isolado
-                ge = GhostNamespacePrefixer.prefixFunctionTypesForGhost(ge);
+                ge = GhostTypes.inText(ge);
                 prefixedInitEnsures.add(ge);
             }
             String initSlug = GhostNames.initialisationSlug(abstractMachineEl.getAttribute("name"));
@@ -809,7 +809,7 @@ public final class GhostOperationsCiGenerator {
                     ge = rewriteIntegerTernaryPredicateConditionForGhost(ge);
                     // binders com Function<..>/Relation<..> (railmap: \forall integer c0,
                     // Function<integer,integer> ts) não existem no front-end ghost isolado
-                    ge = GhostNamespacePrefixer.prefixFunctionTypesForGhost(ge);
+                    ge = GhostTypes.inText(ge);
                     ghostEnsures.add(ge);
                 }
 
