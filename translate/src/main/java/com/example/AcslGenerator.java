@@ -478,7 +478,6 @@ public final class AcslGenerator {
         Set<String> collapsedVariableNames = state.collapsedVariableNames;
         Set<String> abstractVariableNamesForGhost = state.abstractVariableNamesForGhost;
         List<String> transitiveImportedMachineNames = state.transitiveImportedMachineNames;
-        List<String> transitiveSeenMachineNames = state.transitiveSeenMachineNames;
         Set<String> invariantSourceMachineNames = state.invariantSourceMachineNames;
 
         List<String> allInvariantPredicateNames =
@@ -492,9 +491,8 @@ public final class AcslGenerator {
         implementationAssignTargets.addAll(
                 BxmlMachineVariables.listImportedMachineConcreteAssigns(
                         transitiveImportedMachineNames, bxmlDirectory));
-        Map<String, List<String>> importedOpAssigns =
-                BxmlMachineVariables.buildImportedOperationAssignsMap(
-                        transitiveImportedMachineNames, transitiveSeenMachineNames, bxmlDirectory);
+        com.example.bxml.CalleeFrames calleeFrames =
+                com.example.bxml.CalleeFrames.forRoot(baseName, bxmlDirectory);
         boolean useGhostAbstraction =
                 BxmlMachineVariables.needsGhostAbstraction(machineEl, mergedMachineElements);
         state.useGhostAbstraction = useGhostAbstraction;
@@ -590,7 +588,7 @@ public final class AcslGenerator {
                                         mergedMachineElements,
                                         gluing,
                                         useGhostAbstraction,
-                                        importedOpAssigns,
+                                        calleeFrames,
                                         importedInvariantPredicateNames,
                                         bxmlDirectory,
                                         new ArrayList<>(invariantSourceMachineNames),
@@ -609,7 +607,7 @@ public final class AcslGenerator {
                     operations.addAll(
                             BxmlOperationsTranslator.translateLocalOperations(
                                     mel, baseName, ctx, allInvariantPredicateNames,
-                                    importedInvariantPredicateNames));
+                                    importedInvariantPredicateNames, calleeFrames));
                 }
             }
         }

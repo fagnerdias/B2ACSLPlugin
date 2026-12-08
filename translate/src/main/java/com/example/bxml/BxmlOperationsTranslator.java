@@ -139,8 +139,8 @@ public final class BxmlOperationsTranslator {
      * @param useGhostAbstraction {@code false} quando a implementação usa as mesmas variáveis C
      *        ({@link VariableStorageResolver#rootStateIsConcrete}): contratos com
      *        {@code ensures} do corpo e sem {@code assert ghost__…}
-     * @param importedOpAssigns mapa de nome-local-de-operação → targets {@code assigns} da máquina
-     *        importada; quando não nulo, propaga assigns de {@code Operation_Call} na implementação
+     * @param calleeFrames frames das chamadas da cadeia ({@link CalleeFrames}); quando não nulo,
+     *        propaga ao assigns o que escrevem as operações chamadas pela implementação
      */
     public static List<OperationAcsl> translateOperations(
             Element machineEl,
@@ -152,10 +152,10 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns) {
+            CalleeFrames calleeFrames) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, List.of());
+                gluing, useGhostAbstraction, calleeFrames, List.of());
     }
 
     /**
@@ -172,11 +172,11 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             List<String> requiresOnlyPredicateNames) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
+                gluing, useGhostAbstraction, calleeFrames, requiresOnlyPredicateNames,
                 (Path) null);
     }
 
@@ -196,12 +196,12 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             List<String> requiresOnlyPredicateNames,
             Path bxmlDirectory) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
+                gluing, useGhostAbstraction, calleeFrames, requiresOnlyPredicateNames,
                 bxmlDirectory, List.of());
     }
 
@@ -224,13 +224,13 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             List<String> requiresOnlyPredicateNames,
             Path bxmlDirectory,
             List<String> arraySeparationMachineNames) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
+                gluing, useGhostAbstraction, calleeFrames, requiresOnlyPredicateNames,
                 bxmlDirectory, arraySeparationMachineNames, Set.of());
     }
 
@@ -253,7 +253,7 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             List<String> requiresOnlyPredicateNames,
             Path bxmlDirectory,
             List<String> arraySeparationMachineNames,
@@ -366,12 +366,12 @@ public final class BxmlOperationsTranslator {
             ImplementationLoopsResult implResult =
                     resolveImplementationLoops(
                             opName, opCtx.withOutputParams(scalarOutputParams), machineEl, mergedRefinementChain,
-                            importedOpAssigns, bxmlDirectory);
+                            calleeFrames, bxmlDirectory);
             Element implOp = implResult.implOp();
             List<BxmlLoopTranslator.LoopContract> loops = implResult.loops();
 
             connectionConcreteAssigns =
-                    mergeCalledOperationAssigns(connectionConcreteAssigns, importedOpAssigns, implOp);
+                    mergeCalledOperationAssigns(connectionConcreteAssigns, calleeFrames, implOp);
             connectionConcreteAssigns =
                     addOwnConcreteVariableAssigns(
                             connectionConcreteAssigns, child, implOp, rootAbstractMachineName, machineEl,
@@ -468,6 +468,22 @@ public final class BxmlOperationsTranslator {
             BxmlTranslateContext ctx,
             List<String> invariantPredicateNames,
             List<String> importedInvariantPredicateNames) {
+        return translateLocalOperations(implementationMachineEl, rootAbstractMachineName, ctx,
+                invariantPredicateNames, importedInvariantPredicateNames, CalleeFrames.none());
+    }
+
+    /**
+     * Como acima; {@code calleeFrames} dá o estado que uma operação local escreve: só as variáveis
+     * da cadeia da raiz levam {@code Raiz__v}; o estado de máquina instanciada vem do frame das
+     * chamadas do corpo de implementação dela.
+     */
+    public static List<OperationAcsl> translateLocalOperations(
+            Element implementationMachineEl,
+            String rootAbstractMachineName,
+            BxmlTranslateContext ctx,
+            List<String> invariantPredicateNames,
+            List<String> importedInvariantPredicateNames,
+            CalleeFrames calleeFrames) {
         List<OperationAcsl> out = new ArrayList<>();
         if (implementationMachineEl == null) return out;
         Element localOpsEl = BxmlDomUtils.firstChildElement(implementationMachineEl, "Local_Operations");
@@ -478,10 +494,10 @@ public final class BxmlOperationsTranslator {
         for (String opName : listOperationNames(localOpsEl)) {
             Element declOp = findOperationByName(localOpsEl, opName);
             if (declOp == null) continue;
-            // Guarda defensiva: a <Operations> irmã (corpo real, usado só para a verificação do
-            // WP, nunca como fonte de cláusula) deve existir — não é mais lida aqui, mas a sua
-            // ausência indicaria BXML malformado.
-            if (findOperationByName(operationsEl, opName) == null) continue;
+            // A <Operations> irmã tem o corpo real: não é fonte de cláusula, só do frame das
+            // chamadas que ele faz (o que o C da operação local de fato escreve fora dela).
+            Element implOp = findOperationByName(operationsEl, opName);
+            if (implOp == null) continue;
             Element body = BxmlDomUtils.firstChildElement(declOp, "Body");
             if (body == null) continue;
 
@@ -500,11 +516,17 @@ public final class BxmlOperationsTranslator {
             Set<String> assignedLhs = new LinkedHashSet<>();
             BxmlInitialisationTranslator.collectAssignedLhsNames(
                     BxmlDomUtils.firstSubChild(body), assignedLhs);
-            List<String> connectionConcreteAssigns = new ArrayList<>();
+            Set<String> chainState = calleeFrames.chainStateNames();
+            LinkedHashSet<String> frame = new LinkedHashSet<>();
             for (String v : assignedLhs) {
-                connectionConcreteAssigns.add(
-                        outputParamSet.contains(v) ? "*" + v : machineName + "__" + v);
+                if (outputParamSet.contains(v)) {
+                    frame.add("*" + v);
+                } else if (chainState.isEmpty() || chainState.contains(v)) {
+                    frame.add(machineName + "__" + v);
+                }
             }
+            frame.addAll(calleeFrames.ofCallsIn(BxmlDomUtils.firstChildElement(implOp, "Body")));
+            List<String> connectionConcreteAssigns = new ArrayList<>(frame);
 
             List<String> requires = new ArrayList<>(invariantPredicateNames);
             if (importedInvariantPredicateNames != null) {
@@ -900,7 +922,7 @@ public final class BxmlOperationsTranslator {
             BxmlTranslateContext opCtx,
             Element machineEl,
             List<Element> mergedRefinementChain,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             Path bxmlDirectory) {
         List<BxmlLoopTranslator.LoopContract> loops = List.of();
         Element implOp = null;
@@ -908,7 +930,7 @@ public final class BxmlOperationsTranslator {
             implOp = BxmlLoopTranslator.findImplementationOperation(mergedRefinementChain, opName);
             if (implOp != null) {
                 loops = BxmlLoopTranslator.translateLoopsFromImplementationOperation(
-                        implOp, opCtx, machineEl, importedOpAssigns, bxmlDirectory);
+                        implOp, opCtx, machineEl, calleeFrames, bxmlDirectory);
             }
         }
         return new ImplementationLoopsResult(implOp, loops);
@@ -916,10 +938,10 @@ public final class BxmlOperationsTranslator {
 
     private static List<String> mergeCalledOperationAssigns(
             List<String> connectionConcreteAssigns,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             Element implOp) {
-        if (importedOpAssigns != null && !importedOpAssigns.isEmpty() && implOp != null) {
-            List<String> calledAssigns = collectAssignsFromOperationCalls(implOp, importedOpAssigns);
+        if (calleeFrames != null && implOp != null) {
+            List<String> calledAssigns = calleeFrames.ofCallsIn(BxmlDomUtils.firstChildElement(implOp, "Body"));
             if (!calledAssigns.isEmpty()) {
                 LinkedHashSet<String> merged = new LinkedHashSet<>(connectionConcreteAssigns);
                 merged.addAll(calledAssigns);
@@ -1498,42 +1520,6 @@ public final class BxmlOperationsTranslator {
             if (!"Attr".equals(e.getLocalName())) return e;
         }
         return null;
-    }
-
-    private static List<String> collectAssignsFromOperationCalls(
-            Element implOp, Map<String, List<String>> importedOpAssigns) {
-        Element body = BxmlDomUtils.firstChildElement(implOp, "Body");
-        if (body == null) return List.of();
-        Set<String> calledOps = new LinkedHashSet<>();
-        collectOperationCallNames(body, calledOps);
-        List<String> result = new ArrayList<>();
-        for (String opName : calledOps) {
-            List<String> assigns = importedOpAssigns.get(opName);
-            if (assigns != null) result.addAll(assigns);
-        }
-        return result;
-    }
-
-    private static void collectOperationCallNames(Element sub, Set<String> out) {
-        if (sub == null) return;
-        if ("Operation_Call".equals(sub.getLocalName())) {
-            Element nameEl = BxmlDomUtils.firstChildElement(sub, "Name");
-            if (nameEl != null) {
-                Element idEl = BxmlDomUtils.firstChildElement(nameEl, "Id");
-                if (idEl != null) {
-                    String v = idEl.getAttribute("value");
-                    if (v != null && !v.isBlank()) out.add(v.trim());
-                }
-            }
-            return;
-        }
-        NodeList nl = sub.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element ch = (Element) n;
-            if (!"Attr".equals(ch.getLocalName())) collectOperationCallNames(ch, out);
-        }
     }
 
     /** Verifica recursivamente se {@code el} contém algum {@code Becomes_In} (B: {@code v :: S}). */

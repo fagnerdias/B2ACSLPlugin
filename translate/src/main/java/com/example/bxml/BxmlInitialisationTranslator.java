@@ -108,8 +108,8 @@ public final class BxmlInitialisationTranslator {
                         // variáveis que ela declara (array -> ReverseArray__array[0 .. max_IDX]); a
                         // implementação vem de enclosingMachineElement da própria substituição.
                         ? BxmlLoopTranslator.translateLoopsFromSubstitution(
-                                BxmlDomUtils.firstSubChild(src.initSource()), ctx, machineEl, null,
-                                bxmlDirectory)
+                                BxmlDomUtils.firstSubChild(src.initSource()), ctx, machineEl,
+                                CalleeFrames.forRoot(machineName, bxmlDirectory), bxmlDirectory)
                         : List.of();
 
         String functionName = machineName + "__INITIALISATION";

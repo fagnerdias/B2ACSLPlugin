@@ -22,100 +22,6 @@ final class CrossMachineBxmlLoader {
 
     private CrossMachineBxmlLoader() {}
 
-    /**
-     * Operações da máquina cujo corpo de implementação chama alguma operação de máquina importada
-     * que usa {@code Becomes_In} (ex.: {@code measure_level} com {@code v :: S}).
-     * Permite propagar {@code __fc_random_counter} para chamadores de uma máquina intermediária.
-     */
-    static Set<String> loadOperationNamesCallingRandOps(
-            String machineName, Path bxmlDirectory) {
-        // Carregar implementação
-        Element implEl = BxmlSetsTranslator.findImplementationMachineElement(machineName, bxmlDirectory);
-        if (implEl == null) return Set.of();
-
-        // Operações rand das máquinas importadas pela implementação, IMPORTS transitivo: se X importa
-        // Y e só Y (não X) tem Becomes_In direto, uma operação de X que só chama Y (sem Becomes_In
-        // próprio) precisa entrar em randOpNames também — mesmo padrão recursivo com "visited" (contra
-        // ciclos) já usado por loadConcreteAssignsForImportedMachine, nesta mesma classe.
-        Set<String> randOpNames = new LinkedHashSet<>();
-        Set<String> visited = new LinkedHashSet<>();
-        for (String imported : BxmlSetsTranslator.listImportedMachineNames(implEl)) {
-            collectRandOpNamesTransitively(imported, bxmlDirectory, randOpNames, visited);
-        }
-        if (randOpNames.isEmpty()) return Set.of();
-
-        // Para cada operação da máquina abstrata, checar se a implementação chama alguma rand op
-        Path abstractPath = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
-        if (abstractPath == null || !Files.exists(abstractPath)) return Set.of();
-        try {
-            Element abstractEl = BxmlDocumentLoader.parseMachineElement(abstractPath);
-            Set<String> result = new LinkedHashSet<>();
-            NodeList ops = abstractEl.getElementsByTagNameNS("*", "Operations");
-            if (ops.getLength() == 0) return Set.of();
-            Element operationsEl = (Element) ops.item(0);
-            NodeList children = operationsEl.getChildNodes();
-            for (int i = 0; i < children.getLength(); i++) {
-                Node n = children.item(i);
-                if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element op = (Element) n;
-                if (!"Operation".equals(op.getLocalName())) continue;
-                String opName = op.getAttribute("name");
-                Element implOp = BxmlLoopTranslator.findImplementationOperation(
-                        List.of(implEl), opName);
-                if (implOp == null) continue;
-                Element implBody = BxmlDomUtils.firstChildElement(implOp, "Body");
-                if (implBody != null && elementCallsAnyOf(implBody, randOpNames)) {
-                    result.add(opName);
-                }
-            }
-            return result;
-        } catch (Exception ignored) {
-            return Set.of();
-        }
-    }
-
-    /**
-     * Acrescenta a {@code randOpNames} as operações com {@code Becomes_In} de {@code machineName} e
-     * recursa nos IMPORTS da SUA PRÓPRIA implementação — {@code visited} evita repetir/ciclar (B não
-     * permite ciclos de IMPORTS, mas não custa proteger).
-     */
-    private static void collectRandOpNamesTransitively(
-            String machineName, Path bxmlDirectory, Set<String> randOpNames, Set<String> visited) {
-        if (machineName == null || machineName.isBlank() || !visited.add(machineName.trim())) {
-            return;
-        }
-        randOpNames.addAll(loadOperationNamesWithBecomesIn(machineName, bxmlDirectory));
-        Element importedImplEl =
-                BxmlSetsTranslator.findImplementationMachineElement(machineName, bxmlDirectory);
-        if (importedImplEl == null) {
-            return;
-        }
-        for (String next : BxmlSetsTranslator.listImportedMachineNames(importedImplEl)) {
-            collectRandOpNamesTransitively(next, bxmlDirectory, randOpNames, visited);
-        }
-    }
-
-    private static boolean elementCallsAnyOf(Element el, Set<String> opNames) {
-        if (el == null) return false;
-        if ("Operation_Call".equals(el.getLocalName())) {
-            Element nameEl = BxmlDomUtils.firstChildElement(el, "Name");
-            if (nameEl != null) {
-                Element idEl = BxmlDomUtils.firstChildElement(nameEl, "Id");
-                if (idEl != null) {
-                    String v = idEl.getAttribute("value");
-                    if (v != null && opNames.contains(v.trim())) return true;
-                }
-            }
-        }
-        NodeList nl = el.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            if (elementCallsAnyOf((Element) n, opNames)) return true;
-        }
-        return false;
-    }
-
     /** Nomes das operações da máquina abstrata cujo corpo contém {@code Becomes_In} ({@code v :: S}). */
     static Set<String> loadOperationNamesWithBecomesIn(String machineName, Path bxmlDirectory) {
         Path path = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
@@ -237,25 +143,17 @@ final class CrossMachineBxmlLoader {
     }
 
     /**
-     * Alvos de {@code assigns} de UMA operação {@code opName} da máquina importada {@code
-     * machineName} (como o frame do rules): só os alvos da própria máquina cuja variável a operação
-     * abstrata escreve, ou que um conjunto de topo do invariante da implementação liga a uma escrita,
-     * mais, recursivamente, os das operações das máquinas importadas que a implementação da operação
-     * chama. Um getter (estimated_lvl <-- get_estimated_level) não escreve nada; antes recebia todo o
-     * estado da máquina (fuel_level, RobustFifo Fifo.input com PositionCounter__pos).
+     * Alvos de {@code assigns} que UMA operação {@code opName} da máquina instanciada {@code
+     * machineName} escreve no estado da própria máquina (como o frame do rules): os alvos cuja
+     * variável a operação abstrata escreve, ou que a implementação da operação escreve. Um getter
+     * (estimated_lvl <-- get_estimated_level) não escreve nada; antes recebia todo o estado da
+     * máquina (fuel_level, RobustFifo Fifo.input com PositionCounter__pos). O que escrevem as
+     * operações que ela chama, ou a que ela promove, vem de {@link CalleeFrames}.
      */
     static List<String> loadConcreteAssignsForImportedOperation(
             String machineName, String opName, Path bxmlDirectory) {
-        return new ArrayList<>(
-                loadConcreteAssignsForImportedOperation(machineName, opName, bxmlDirectory, new java.util.HashSet<>()));
-    }
-
-    private static java.util.Set<String> loadConcreteAssignsForImportedOperation(
-            String machineName, String opName, Path bxmlDirectory, java.util.Set<String> visited) {
         java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
-        if (machineName == null || opName == null || !visited.add(machineName.trim() + "." + opName.trim())) {
-            return out;
-        }
+        if (machineName == null || opName == null) return new ArrayList<>(out);
         Element abstractEl = null;
         Path abstractPath = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
         if (abstractPath != null && Files.exists(abstractPath)) {
@@ -263,7 +161,7 @@ final class CrossMachineBxmlLoader {
         }
         Element implEl = BxmlSetsTranslator.findImplementationMachineElement(machineName, bxmlDirectory);
         if (abstractEl == null || implEl == null) {
-            return out;
+            return new ArrayList<>(out);
         }
         java.util.Set<String> written = new java.util.LinkedHashSet<>();
         Element absOp = operationNamed(abstractEl, opName);
@@ -283,19 +181,7 @@ final class CrossMachineBxmlLoader {
         for (String t : loadConcreteAssignsForImportedMachine(machineName, bxmlDirectory, new java.util.HashSet<>(imports))) {
             if (related.contains(assignTargetVariable(t, machineName))) out.add(t);
         }
-        Element implOp = operationNamed(implEl, opName);
-        if (implOp != null) {
-            java.util.Set<String> called = new java.util.LinkedHashSet<>();
-            collectCalledOperationNames(implOp, called);
-            for (String callee : called) {
-                for (String imported : imports) {
-                    if (loadOperationNamesForMachine(imported, bxmlDirectory).contains(callee)) {
-                        out.addAll(loadConcreteAssignsForImportedOperation(imported, callee, bxmlDirectory, visited));
-                    }
-                }
-            }
-        }
-        return out;
+        return new ArrayList<>(out);
     }
 
     /** Variável de um alvo de assigns: {@code M__v[0 .. n]} / {@code ghost_v} / {@code *p} → {@code v}. */
@@ -316,41 +202,5 @@ final class CrossMachineBxmlLoader {
             if (opName.equals(op.getAttribute("name").trim())) return op;
         }
         return null;
-    }
-
-    private static void collectCalledOperationNames(Element el, java.util.Set<String> out) {
-        if ("Operation_Call".equals(el.getLocalName())) {
-            Element nameEl = BxmlDomUtils.firstChildElement(el, "Name");
-            Element idEl = nameEl == null ? null : BxmlDomUtils.firstChildElement(nameEl, "Id");
-            if (idEl != null && !idEl.getAttribute("value").isBlank()) out.add(idEl.getAttribute("value").trim());
-        }
-        for (Node n = el.getFirstChild(); n != null; n = n.getNextSibling()) {
-            if (n instanceof Element ch && !"Attr".equals(ch.getLocalName())) collectCalledOperationNames(ch, out);
-        }
-    }
-
-    static List<String> loadOperationNamesForMachine(String machineName, Path bxmlDirectory) {
-        Path path = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
-        if (path == null || !Files.exists(path)) return List.of();
-        try {
-            Element machineEl = BxmlDocumentLoader.parseMachineElement(path);
-            List<String> names = new ArrayList<>();
-            NodeList ops = machineEl.getElementsByTagNameNS("*", "Operations");
-            if (ops.getLength() == 0) return List.of();
-            Element operationsEl = (Element) ops.item(0);
-            NodeList children = operationsEl.getChildNodes();
-            for (int i = 0; i < children.getLength(); i++) {
-                Node n = children.item(i);
-                if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element ch = (Element) n;
-                if ("Operation".equals(ch.getLocalName())) {
-                    String name = ch.getAttribute("name");
-                    if (name != null && !name.isBlank()) names.add(name.trim());
-                }
-            }
-            return names;
-        } catch (Exception ignored) {
-            return List.of();
-        }
     }
 }
