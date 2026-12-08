@@ -627,12 +627,7 @@ public final class FramaCRunner {
 
         // Cadeia ordenada de pós-processamento de merged_code.c — ver
         // MERGED_CODE_POST_PROCESSING_STAGES para a lista nomeada e comentada de cada etapa.
-        GhostNameResolver ghostNames =
-                GhostNameResolver.from(
-                        ghostCi != null && Files.isRegularFile(ghostCi)
-                                ? Files.readString(ghostCi, StandardCharsets.UTF_8)
-                                : null,
-                        Files.readString(mergedCode, StandardCharsets.UTF_8));
+        GhostNameResolver ghostNames = GhostNameResolver.standard();
         runMergedCodePostProcessingStages(
                 new MergedCodeContext(
                         mergedCode, ghostCi, specificationUsedTypes, allowedLibSymbolsForLemmas, ghostNames));

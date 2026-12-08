@@ -370,11 +370,10 @@ public final class B2ACSLPipeline {
                 Files.isRegularFile(ghostCiPath)
                         ? Files.readString(ghostCiPath, java.nio.charset.StandardCharsets.UTF_8)
                         : null;
-        // varredura de símbolos da lib: sem merged code, conjunto qualificado fica S (GhostNameResolver)
         String ghostCiStripped =
                 ghostCiText == null
                         ? null
-                        : GhostSpecText.toReal(ghostCiText, GhostNameResolver.from(ghostCiText, null));
+                        : GhostSpecText.toReal(ghostCiText, GhostNameResolver.standard());
 
         // Step 1.1: Gerar arquivos .acsl na pasta lang/c (junto aos ficheiros C)
         Path acslDir = cDir;

@@ -279,7 +279,7 @@ public final class GhostOperationsCiGenerator {
         String lambdaBlock = lambdaRegistry != null && !lambdaRegistry.isEmpty()
                 ? GhostNamespacePrefixer.prefixLocalAxiomaticBlockForGhost(
                         GhostNamespacePrefixer.renameGhostAxiomaticBlock(lambdaRegistry.formatAxiomaticBlock(), "lambda_functions"),
-                        ctx, concreteConstants, ghostLogicVars)
+                        ctx, enumeratedSetsForGhost, concreteConstants, ghostLogicVars)
                 : null;
         if (lambdaBlock != null) allGhostEnsureLines.add(lambdaBlock);
 
@@ -288,7 +288,7 @@ public final class GhostOperationsCiGenerator {
                 ? GhostNamespacePrefixer.prefixLocalAxiomaticBlockForGhost(
                         GhostNamespacePrefixer.renameGhostAxiomaticBlock(
                                 sigmaRegistry.formatAxiomaticBlock(), "generalized_quantifier_functions"),
-                        ctx, concreteConstants, ghostLogicVars)
+                        ctx, enumeratedSetsForGhost, concreteConstants, ghostLogicVars)
                 : null;
         if (sigmaBlock != null) allGhostEnsureLines.add(sigmaBlock);
 
@@ -297,7 +297,7 @@ public final class GhostOperationsCiGenerator {
                 ? GhostNamespacePrefixer.prefixLocalAxiomaticBlockForGhost(
                         GhostNamespacePrefixer.renameGhostAxiomaticBlock(
                                 unionInterRegistry.formatAxiomaticBlock(), "generalized_union_inter_functions"),
-                        ctx, concreteConstants, ghostLogicVars)
+                        ctx, enumeratedSetsForGhost, concreteConstants, ghostLogicVars)
                 : null;
         if (unionInterBlock != null) allGhostEnsureLines.add(unionInterBlock);
 
@@ -356,7 +356,7 @@ public final class GhostOperationsCiGenerator {
      * <p>{@link #write} agora ACRESCENTA ao ficheiro (uma chamada por máquina que precisa de
      * abstração ghost no mesmo projeto), e cada chamada inclui o seu próprio bloco {@code
      * axiomatic dummy_ghost { ... }} — mesmo nome e, em boa parte, o MESMO boilerplate genérico
-     * ({@code type DSet<A>;}, {@code type DTuple<A,B>;}, {@code predicate dummy_equals<A>(...);},
+     * ({@code type DSet<A>;}, {@code type DTuple<A,B>;}, {@code predicate dlib_equals<A>(...);},
      * …) em toda chamada, só as linhas específicas da máquina (ex.: {@code logic DSet<integer>
      * dummy_purchases;}) é que mudam. Sem fundir, o Frama-C rejeitaria os tipos/símbolos genéricos
      * repetidos como já declarados. A fusão une os PARÁGRAFOS (blocos separados por linha em
@@ -366,7 +366,7 @@ public final class GhostOperationsCiGenerator {
      * removendo os restantes.
      *
      * <p>Deduplicar por PARÁGRAFO (não por linha crua, como antes): um axioma multi-linha de
-     * conjunto enumerado com 2+ valores (ex.: {@code dummy_belongs(a,S) && dummy_belongs(b,S) &&
+     * conjunto enumerado com 2+ valores (ex.: {@code dlib_belongs(a,S) && dlib_belongs(b,S) &&
      * \forall ...}) repete a linha solta {@code "&&"} entre cada conjunto — deduplicar por LINHA
      * tratava essa {@code "&&"} repetida como "boilerplate já visto" e apagava-a, corrompendo
      * silenciosamente a fórmula (sem erro de parse na maior parte dos casos, mas aqui gerava
@@ -457,8 +457,8 @@ public final class GhostOperationsCiGenerator {
         boolean[] keep = new boolean[decls.size()];
         StringBuilder used = new StringBuilder(outside);
         // tipos das constantes dummy_x (logic T dummy_x;) e sobrecargas por nome+aridade, para
-        // escolher a sobrecarga pelo tipo do 1º argumento (RobustFifo: dummy_first sobre \list ×
-        // sobre DTuple, mesma aridade; as chamadas são dummy_first(\old(dummy_contents)) com
+        // escolher a sobrecarga pelo tipo do 1º argumento (RobustFifo: dlib_first sobre \list ×
+        // sobre DTuple, mesma aridade; as chamadas são dlib_first(\old(dummy_contents)) com
         // logic \list<integer> dummy_contents)
         Map<String, String> constTypes = new java.util.HashMap<>();
         Map<String, Integer> overloads = new java.util.HashMap<>();
@@ -622,7 +622,7 @@ public final class GhostOperationsCiGenerator {
         // logic/predicate: o primeiro dummy_<x> (o tipo pode ter genéricos com espaços,
         // "DSet< DTuple<A,B> >", que um regex de "último identificador antes do (" confunde)
         if (!d.startsWith("logic") && !d.startsWith("predicate")) return null;
-        Matcher m = Pattern.compile("\\b(dummy_\\w+)\\s*(?:<[^();=]*>)?\\s*(?:[(;=]|reads\\b)").matcher(d);
+        Matcher m = Pattern.compile("\\b((?:dummy|dlib)_\\w+)\\s*(?:<[^();=]*>)?\\s*(?:[(;=]|reads\\b)").matcher(d);
         return m.find() ? m.group(1) : null;
     }
 
@@ -692,16 +692,12 @@ public final class GhostOperationsCiGenerator {
         initEnsures = GhostStateClauses.withoutRealStateOnlyClauses(initEnsures, initAssigned, logicOnlyVars);
         if (!initAssigned.isEmpty()) {
             List<String> prefixedInitEnsures = new ArrayList<>();
+            GhostNamespace ns = GhostNamespace.of(ctx, enumeratedSetsForGhost, concreteConstants, logicOnlyVars);
             for (String e : initEnsures) {
                 String ge = GhostNamespacePrefixer.prefixAcslLibFunctionsForGhost(e);
-                ge = GhostNamespacePrefixer.prefixEnumValuesForGhost(ge, ctx.enumValueRenames());
-                ge = GhostNamespacePrefixer.prefixEnumeratedSetsForGhost(ge, enumeratedSetsForGhost);
-                ge = GhostNamespacePrefixer.prefixGlobalLogicSetsForGhost(ge);
-                ge = GhostNamespacePrefixer.prefixSetComprehensionsForGhost(ge);
-                ge = ghostDummyConcreteRefs(ge, concreteConstants);
+                ge = ns.apply(ge);
                 ge = stripBTypingCommentsForGhost(ge);
                 ge = normalizeBooleanLiteralsForGhost(ge);
-                ge = GhostNamespacePrefixer.prefixAbstractVarsForGhost(ge, logicOnlyVars);
                 // binders de \forall/\exists com tipo genérico: DRelation/DSet no front-end isolado
                 ge = GhostNamespacePrefixer.prefixFunctionTypesForGhost(ge);
                 prefixedInitEnsures.add(ge);
@@ -754,11 +750,8 @@ public final class GhostOperationsCiGenerator {
                     ghostLogicVars.addAll(logicOnlyVars);
                     existsForm =
                             GhostNamespacePrefixer.rewriteAnySubEnsureForGhost(
-                                    existsForm, ghostLogicVars, concreteConstants, op, anySub, ctx,
-                                    abstractConstParams);
-                    // Conjunto enumerado (P04: \exists mm; belongs(mm, Enumerados_MES) && ...) também
-                    // vira dummy_<M>__<S>, como no caminho comum: o .ci é lido isolado.
-                    existsForm = GhostNamespacePrefixer.prefixEnumeratedSetsForGhost(existsForm, enumeratedSetsForGhost);
+                                    existsForm, ghostLogicVars, concreteConstants, enumeratedSetsForGhost,
+                                    op, anySub, ctx, abstractConstParams);
                     existsForm = rewriteBoolOutputPredicateTernary(existsForm);
                     String opSlug = GhostNames.slug(abstractMachineEl.getAttribute("name"), opName);
                     if (Unsupported.in(existsForm)) {
@@ -811,14 +804,9 @@ public final class GhostOperationsCiGenerator {
                     ge = GhostDomainRestrictionRewriter.rewriteGhostEnsureForListDomainRestriction(
                             ge, op, varTypes, params, ctx, concreteConstants);
                     ge = GhostNamespacePrefixer.prefixAcslLibFunctionsForGhost(ge);
-                    ge = GhostNamespacePrefixer.prefixEnumValuesForGhost(ge, ctx.enumValueRenames());
-                    ge = GhostNamespacePrefixer.prefixEnumeratedSetsForGhost(ge, enumeratedSetsForGhost);
-                    ge = GhostNamespacePrefixer.prefixGlobalLogicSetsForGhost(ge);
-                    ge = GhostNamespacePrefixer.prefixSetComprehensionsForGhost(ge);
-                    ge = ghostDummyConcreteRefs(ge, concreteConstants);
+                    ge = GhostNamespace.of(ctx, enumeratedSetsForGhost, concreteConstants, logicOnlyVars).apply(ge);
                     ge = stripBTypingCommentsForGhost(ge);
                     ge = normalizeBooleanLiteralsForGhost(ge);
-                    ge = GhostNamespacePrefixer.prefixAbstractVarsForGhost(ge, logicOnlyVars);
                     ge = GhostNamespacePrefixer.dereferenceScalarOutputParams(ge, op);
                     ge = rewriteBoolOutputPredicateTernary(ge);
                     ge = rewriteIntegerTernaryPredicateConditionForGhost(ge);
@@ -986,7 +974,7 @@ public final class GhostOperationsCiGenerator {
     /**
      * {@code *param == (pred ? \true : \false)} → {@code (*param != 0) <==> pred}.
      *
-     * <p>Em ACSL, predicados ({@code dummy_equals}, {@code dummy_belongs}, etc.) não podem ser usados
+     * <p>Em ACSL, predicados ({@code dlib_equals}, {@code dlib_belongs}, etc.) não podem ser usados
      * como condição de ternário (contexto de termo). Converte para bicondicional.
      *
      * <p>Visibilidade de pacote: também usada por {@link BxmlOperationsTranslator} para o mesmo
@@ -1002,10 +990,10 @@ public final class GhostOperationsCiGenerator {
 
     /**
      * {@code \forall T z; X == (P ? A : B)} (X/A/B termos INTEIROS quaisquer, {@code P} um predicado
-     * da lib como {@code dummy_belongs}) → {@code \forall T z; (P ==> X == A) && (!(P) ==> X == B)}.
+     * da lib como {@code dlib_belongs}) → {@code \forall T z; (P ==> X == A) && (!(P) ==> X == B)}.
      *
      * <p>Irmã de {@link #rewriteBoolOutputPredicateTernary}, mesma causa raiz (front-end isolado de
-     * {@code .ci} rejeita predicado em posição de termo — "symbol dummy_X is a predicate, not a
+     * {@code .ci} rejeita predicado em posição de termo — "symbol dlib_X is a predicate, not a
      * function" — condição de ternário É posição de termo) mas forma diferente: aquela é para
      * ensures {@code boolean} (produz bicondicional); esta é para {@code X}/{@code A}/{@code B}
      * inteiros (ex.: vindos de {@link BxmlExpressionToAcsl#formatOverwriteWithLambdaAssignment}, B
@@ -1155,10 +1143,10 @@ public final class GhostOperationsCiGenerator {
                 String v = stripIntegerCast(belongsM.group(1).trim());
                 String setExpr = belongsM.group(2).trim();
                 if (abstractVars.contains(v)) {
-                    return "dummy_belongs(dummy_"
+                    return "dlib_belongs(dummy_"
                             + v
                             + ", "
-                            + GhostNamespacePrefixer.prefixGlobalLogicSetsForGhost(setExpr)
+                            + GhostNamespace.prefixLibrary(setExpr)
                             + ")";
                 }
             }
@@ -1422,7 +1410,7 @@ public final class GhostOperationsCiGenerator {
         if (!abstractSet.contains(v)) return null;
         if ("EmptySet".equals(rhsExp.getLocalName())) {
             // testemunha pelo tipo B do próprio {} (INT, BOOL, conjunto adiado, cartesian_product...),
-            // como o contrato real e as operações ghost; o chamador prefixa (dummy_empty(dummy_INT))
+            // como o contrato real e as operações ghost; o chamador prefixa (dlib_empty(dlib_INT))
             return "equals(dummy_" + v + ", " + BxmlExpressionToAcsl.translate(rhsExp, ctx) + ")";
         }
         if ("EmptySeq".equals(rhsExp.getLocalName()) && isListLikeVariable(v, ctx)) {

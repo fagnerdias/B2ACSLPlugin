@@ -28,11 +28,9 @@ import com.example.B2AcslLibraryPaths;
  */
 final class DummyGhostAxiomaticBuilder {
 
-    /** Nomes usados na especificação ghost que mapeiam para outro símbolo na biblioteca. */
-    static final Map<String, String> LIB_SYMBOL_ALIASES = Map.of();
-
-    private static final Pattern DUMMY_LIB_CALL =
-            Pattern.compile("\\bdummy_([A-Za-z][A-Za-z0-9_]*)\\b");
+    /** Símbolo da biblioteca no texto ghost: {@code dlib_<f>} (ver {@link GhostNamespace#prefixLibrary}). */
+    private static final Pattern GHOST_LIB_SYMBOL =
+            Pattern.compile("\\b" + GhostNamespace.LIB_PREFIX + "([A-Za-z][A-Za-z0-9_]*)\\b");
 
     private static final Pattern DUMMY_FUNCTION_TYPE =
             Pattern.compile("\\bdummy_(Function_\\w+)\\b");
@@ -122,21 +120,18 @@ final class DummyGhostAxiomaticBuilder {
                                         machineEl, mergedMachineElements, bxmlDirectory,
                                         seesGraph, importsGraph)
                                 : BxmlSetsTranslator.listEnumeratedSets(machineEl);
-        Set<String> reservedNames =
-                reservedDummyNames(abstractVarNames, machineEl, maxSetComprehensionIndex, enumeratedSets);
-
-        Map<String, String> ghostNameToLibSymbol = collectGhostNameToLibSymbol(ghostText, reservedNames);
+        Set<String> libSymbols = collectGhostLibSymbols(ghostText);
         Set<String> functionTypeAliases = collectFunctionTypeAliases(ghostText);
-        boolean needsNat = Pattern.compile("\\bdummy_NAT\\b").matcher(ghostText).find();
-        boolean needsNat1 = Pattern.compile("\\bdummy_NAT1\\b").matcher(ghostText).find();
-        boolean needsInt = Pattern.compile("\\bdummy_INT\\b").matcher(ghostText).find();
-        boolean needsBool = Pattern.compile("\\bdummy_BOOL\\b").matcher(ghostText).find();
+        boolean needsNat = Pattern.compile("\\bdlib_NAT\\b").matcher(ghostText).find();
+        boolean needsNat1 = Pattern.compile("\\bdlib_NAT1\\b").matcher(ghostText).find();
+        boolean needsInt = Pattern.compile("\\bdlib_INT\\b").matcher(ghostText).find();
+        boolean needsBool = Pattern.compile("\\bdlib_BOOL\\b").matcher(ghostText).find();
 
         StringBuilder sb = new StringBuilder();
         sb.append("/*@\n");
         sb.append("    axiomatic dummy_ghost {\n\n");
 
-        if (!ghostNameToLibSymbol.isEmpty()
+        if (!libSymbols.isEmpty()
                 || needsNat
                 || needsNat1
                 || needsInt
@@ -150,8 +145,8 @@ final class DummyGhostAxiomaticBuilder {
             sb.append("        type dummy_").append(fnType).append(" = DRelation<integer, integer>;\n\n");
         }
 
-        // Predicados/funções da lib (ex. dummy_belongs) antes dos axiomas que os referenciam.
-        appendDummyLibSignatures(sb, ghostNameToLibSymbol);
+        // Predicados/funções da lib (ex. dlib_belongs) antes dos axiomas que os referenciam.
+        appendDummyLibSignatures(sb, libSymbols);
 
         appendDummyEnumeratedSets(sb, enumeratedSets);
 
@@ -208,23 +203,23 @@ final class DummyGhostAxiomaticBuilder {
         }
 
         if (needsNat) {
-            sb.append("        logic DSet<integer> dummy_NAT;\n\n");
+            sb.append("        logic DSet<integer> dlib_NAT;\n\n");
         }
 
         if (needsNat1) {
-            sb.append("        logic DSet<integer> dummy_NAT1;\n\n");
+            sb.append("        logic DSet<integer> dlib_NAT1;\n\n");
         }
 
         if (needsInt) {
-            sb.append("        logic DSet<integer> dummy_INT;\n\n");
+            sb.append("        logic DSet<integer> dlib_INT;\n\n");
         }
 
         if (needsBool) {
             // BOOL é Set<boolean> no lado real (set_functions/variables.acsl) — DSet<integer>
-            // aqui produzia "no such predicate dummy_becomes_element_of(boolean, DSet<integer>)"
+            // aqui produzia "no such predicate dlib_becomes_element_of(boolean, DSet<integer>)"
             // sempre que uma variável B BOOL usasse "v :: BOOL" (becomes_element_of(v, BOOL)
             // com v:boolean).
-            sb.append("        logic DSet<boolean> dummy_BOOL;\n\n");
+            sb.append("        logic DSet<boolean> dlib_BOOL;\n\n");
         }
 
         sb.append("    }\n*/\n");
@@ -251,14 +246,10 @@ final class DummyGhostAxiomaticBuilder {
         sb.append("        type DRelation<A, B> = DSet<DTuple<A, B> >;\n\n");
     }
 
-    private void appendDummyLibSignatures(
-            StringBuilder sb, Map<String, String> ghostNameToLibSymbol) {
-        LinkedHashSet<String> emitted = new LinkedHashSet<>();
-        for (Map.Entry<String, String> e : ghostNameToLibSymbol.entrySet()) {
-            String ghostName = e.getKey();
-            String libSymbol = e.getValue();
-            String decl = loadDummySignature(libSymbol, ghostName);
-            if (decl != null && !decl.isBlank() && emitted.add(ghostName)) {
+    private void appendDummyLibSignatures(StringBuilder sb, Set<String> libSymbols) {
+        for (String libSymbol : libSymbols) {
+            String decl = loadDummySignature(libSymbol);
+            if (decl != null && !decl.isBlank()) {
                 sb.append("        ").append(decl).append("\n\n");
             }
         }
@@ -280,29 +271,16 @@ final class DummyGhostAxiomaticBuilder {
         }
     }
 
-    private Map<String, String> collectGhostNameToLibSymbol(String ghostText, Set<String> reservedNames) {
-        Map<String, String> out = new LinkedHashMap<>();
+    /** Símbolos da biblioteca ({@code dlib_<f>}) usados no texto ghost, na ordem de aparição. */
+    private Set<String> collectGhostLibSymbols(String ghostText) {
+        Set<String> out = new LinkedHashSet<>();
         if (ghostText == null || ghostText.isBlank()) {
             return out;
         }
-        Matcher m = DUMMY_LIB_CALL.matcher(ghostText);
+        Matcher m = GHOST_LIB_SYMBOL.matcher(ghostText);
         while (m.find()) {
-            String ghostName = m.group(1);
-            if (reservedNames.contains(ghostName)) {
-                continue;
-            }
-            if (ghostName.startsWith("Function_")) {
-                continue;
-            }
-            if (ghostName.contains("set_comprehension_")) {
-                continue;
-            }
-            if ("NAT".equals(ghostName)) {
-                continue;
-            }
-            String libSymbol = resolveLibSymbol(ghostName);
-            if (libSymbol != null) {
-                out.putIfAbsent(ghostName, libSymbol);
+            if (symMap.definingFile(m.group(1)) != null) {
+                out.add(m.group(1));
             }
         }
         return out;
@@ -320,59 +298,6 @@ final class DummyGhostAxiomaticBuilder {
         return out;
     }
 
-    private static Set<String> reservedDummyNames(
-            List<String> abstractVarNames,
-            Element machineEl,
-            int maxSetComp,
-            List<BxmlSetsTranslator.EnumeratedSetInfo> enumeratedSets) {
-        LinkedHashSet<String> out = new LinkedHashSet<>();
-        if (abstractVarNames != null) {
-            out.addAll(abstractVarNames);
-        }
-        if (machineEl != null) {
-            Element block = BxmlDomUtils.firstChildElement(machineEl, "Concrete_Constants");
-            if (block != null) {
-                NodeList ch = block.getChildNodes();
-                for (int i = 0; i < ch.getLength(); i++) {
-                    Node n = ch.item(i);
-                    if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-                    Element e = (Element) n;
-                    if ("Id".equals(e.getLocalName())) {
-                        String name = e.getAttribute("value");
-                        if (name != null && !name.isBlank()) {
-                            out.add(name.trim());
-                        }
-                    }
-                }
-            }
-        }
-        for (BxmlSetsTranslator.EnumeratedSetInfo set : enumeratedSets) {
-            out.add(set.setName());
-            out.addAll(set.valueNames());
-        }
-        String machineName = machineEl == null ? "" : machineEl.getAttribute("name");
-        if (machineName == null) {
-            machineName = "";
-        } else {
-            machineName = machineName.trim();
-        }
-        for (int k = 1; k <= maxSetComp; k++) {
-            out.add(BxmlComprehensionRegistry.comprehensionSetName(machineName, k));
-        }
-        return out;
-    }
-
-    private String resolveLibSymbol(String ghostName) {
-        String aliased = LIB_SYMBOL_ALIASES.getOrDefault(ghostName, ghostName);
-        if (symMap.definingFile(aliased) != null) {
-            return aliased;
-        }
-        if (symMap.definingFile(ghostName) != null) {
-            return ghostName;
-        }
-        return null;
-    }
-
     /**
      * Alguns símbolos da lib têm MAIS DE UM ficheiro definidor — sobrecargas por aridade/tipo (ex.
      * {@code becomes_element_of}: 3 args genérico {@code Function<A,B>} em {@code
@@ -385,7 +310,7 @@ final class DummyGhostAxiomaticBuilder {
      * não-ghost) e emite uma declaração dummy por ficheiro — ACSL permite sobrecarga por
      * aridade/tipo, tal como o lado não-ghost já faz com dois blocos {@code axiomatic} separados.
      */
-    private String loadDummySignature(String libSymbol, String ghostName) {
+    private String loadDummySignature(String libSymbol) {
         List<String> files = symMap.allFilesForSymbol(libSymbol);
         if (files.isEmpty()) {
             return null;
@@ -403,7 +328,7 @@ final class DummyGhostAxiomaticBuilder {
             if (signature == null || signature.isBlank()) {
                 continue;
             }
-            String rewritten = rewriteSignatureForDummy(signature, libSymbol, ghostName);
+            String rewritten = rewriteSignatureForDummy(signature, libSymbol);
             if (rewritten != null && !rewritten.isBlank() && !decls.contains(rewritten)) {
                 decls.add(rewritten);
             }
@@ -450,7 +375,7 @@ final class DummyGhostAxiomaticBuilder {
         return null;
     }
 
-    private static String rewriteSignatureForDummy(String signature, String libSymbol, String ghostName) {
+    private static String rewriteSignatureForDummy(String signature, String libSymbol) {
         String kind;
         String rest;
         if (signature.startsWith("predicate ")) {
@@ -464,7 +389,10 @@ final class DummyGhostAxiomaticBuilder {
             rest = signature;
         }
 
-        rest = rest.replaceFirst("^" + Pattern.quote(libSymbol) + "\\b", "dummy_" + ghostName);
+        // o nome declarado (antes de "(" ou de "<A,B>("): o tipo de retorno pode vir antes dele
+        rest = rest.replaceFirst(
+                "(?<![\\w\\\\.])" + Pattern.quote(libSymbol) + "(?=\\s*(?:<[^()]*>)?\\s*\\()",
+                GhostNamespace.LIB_PREFIX + libSymbol);
         rest = rewriteDummyTypes(rest);
         rest = prefixLibCallsInSignature(rest);
         return kind + rest;
@@ -491,29 +419,11 @@ final class DummyGhostAxiomaticBuilder {
         return s;
     }
 
+    /** Ver {@link GhostNamespace#prefixLibrary}: só as chamadas e as constantes de aridade 0. */
     static String prefixLibCallsInSignature(String sig) {
-        AcslLibSymbolDependencyMap map = AcslLibSymbolDependencyMap.instance();
-        List<String> symbols = new ArrayList<>(map.allKnownSymbols());
-        symbols.sort((a, b) -> Integer.compare(b.length(), a.length()));
-        String out = sig;
-        for (String sym : symbols) {
-            out =
-                    out.replaceAll(
-                            "(?<!dummy_)(?<!\\\\)\\b" + Pattern.quote(sym) + "\\b",
-                            "dummy_" + ghostNameForLibSymbol(sym));
-        }
-        for (Map.Entry<String, String> alias : LIB_SYMBOL_ALIASES.entrySet()) {
-            out =
-                    out.replaceAll(
-                            "(?<!dummy_)\\b" + Pattern.quote(alias.getKey()) + "\\b",
-                            "dummy_" + alias.getValue());
-        }
-        return out;
+        return GhostNamespace.prefixLibrary(sig);
     }
 
-    private static String ghostNameForLibSymbol(String libSymbol) {
-        return libSymbol;
-    }
 
     /**
      * Tipo da variável {@code dummy_<v>} no axiomatic ghost: alinhado a

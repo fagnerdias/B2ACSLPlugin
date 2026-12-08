@@ -57,7 +57,7 @@ public final class BxmlSetsTranslator {
      */
     public record EnumeratedSetInfo(String machineName, String setName, List<String> valueNames) {
 
-        /** {@code dummy_<machineName>__<setName>} (universo {@code dummy_ghost}). */
+        /** {@code dummy_<machineName>_<setName>} (universo {@code dummy_ghost}). */
         public String dummySetLogicName() {
             return dummyEnumeratedSetName(machineName, setName);
         }
@@ -68,8 +68,12 @@ public final class BxmlSetsTranslator {
         }
     }
 
+    /**
+     * {@code dummy_} + o nome lógico do conjunto ({@code dummy_M_S}): a regra única do ghost, cuja
+     * inversa é tirar o prefixo (GhostNameResolver). O {@code M__S} é o typedef do {@code enum} C.
+     */
     public static String dummyEnumeratedSetName(String machineName, String setName) {
-        return "dummy_" + machineName + "__" + setName;
+        return "dummy_" + enumeratedSetAcslName(machineName, setName);
     }
 
     public static String dummyEnumeratedValueName(String machineName, String valueName) {

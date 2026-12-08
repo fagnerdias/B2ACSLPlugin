@@ -271,7 +271,7 @@ public final class BxmlExpressionToAcsl {
         // (ex. translateAnySubAsExists, quando este V:=W<+lambda é a expressão definidora de um
         // alias ANY eliminado), este texto vira só UM conjunto entre vários unidos por "&&", e o
         // reescritor (que exige a string INTEIRA começar com "\forall ") nunca mais o encontra —
-        // "symbol dummy_belongs is a predicate, not a function" no lado ghost, só descoberto ao
+        // "symbol dlib_belongs is a predicate, not a function" no lado ghost, só descoberto ao
         // corrigir RulerOfTheSeas's InvestOnResources (primeiro caso de <+lambda como expressão
         // definidora de um ANY, em vez de RHS direto de uma atribuição de topo).
         return GhostOperationsCiGenerator.rewriteIntegerTernaryPredicateConditionForGhost(result);

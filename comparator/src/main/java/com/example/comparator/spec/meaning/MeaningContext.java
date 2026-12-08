@@ -54,6 +54,7 @@ public final class MeaningContext {
 
     private static final Pattern INVARIANT = Pattern.compile("^(.+_invariant)(?:_1)?$");
     private static final String DUMMY = "dummy_";
+    private static final String DLIB = "dlib_";
 
     private final Map<String, Rename> renames;
     private final Map<String, Rename> ghostRenames;
@@ -185,7 +186,7 @@ public final class MeaningContext {
     // ---- lookups used by the canonicalizer ----------------------------------------------------
 
     String resolve(String name, boolean ghost, Set<MeaningRule> rules) {
-        String n = ghost && name.startsWith(DUMMY) && name.length() > DUMMY.length() ? name.substring(DUMMY.length()) : name;
+        String n = undummy(name, ghost);
         Rename rename = (ghost ? ghostRenames : renames).get(n);
         return rename != null && rules.contains(rename.rule()) ? rename.target() : n;
     }
@@ -271,8 +272,13 @@ public final class MeaningContext {
         return out;
     }
 
+    /** Nome ghost sem o prefixo do projeto ({@code dummy_}) ou da biblioteca ({@code dlib_}). */
     private static String undummy(String name, boolean ghost) {
-        return ghost && name.startsWith(DUMMY) && name.length() > DUMMY.length() ? name.substring(DUMMY.length()) : name;
+        if (!ghost) return name;
+        for (String prefix : new String[] {DUMMY, DLIB}) {
+            if (name.startsWith(prefix) && name.length() > prefix.length()) return name.substring(prefix.length());
+        }
+        return name;
     }
 
     private static Map<String, List<String>> group(Set<String> names, Function<String, String> base) {

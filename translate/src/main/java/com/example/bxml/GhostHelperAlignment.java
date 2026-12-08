@@ -140,7 +140,7 @@ public final class GhostHelperAlignment {
     }
 
     /**
-     * Definição normalizada: sem comentários, sem os prefixos {@code ghost_}/{@code dummy_}, tipos D*
+     * Definição normalizada: sem comentários, sem os prefixos {@code ghost_}/{@code dummy_}/{@code dlib_}, tipos D*
      * como os reais, o nome do próprio helper como {@code @F}, sem casts {@code (integer)}, parênteses
      * e espaços.
      */
@@ -150,7 +150,7 @@ public final class GhostHelperAlignment {
         s = s.replaceAll("(?<!\\w)" + Pattern.quote(u.name()) + "(?=\\w*)", "@F");
         if (ghost) {
             s = s.replaceAll("(?<!\\w)ghost_(?=\\w)", "");
-            s = s.replaceAll("(?<!\\w)dummy_(?=\\w)", "");
+            s = s.replaceAll("(?<!\\w)(?:dummy|dlib)_(?=\\w)", "");
             s = s.replace("DRelation<", "Relation<").replace("DSet<", "Set<").replace("DTuple<", "Tuple<");
         }
         s = s.replace("Function<", "Relation<");

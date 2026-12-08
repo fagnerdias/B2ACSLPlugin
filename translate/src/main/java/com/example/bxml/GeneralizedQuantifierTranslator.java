@@ -1293,7 +1293,7 @@ final class GeneralizedQuantifierTranslator {
      * ctx.variableLogicTypes()}/{@code ctx.crossMachineVariableLogicTypes()} (que só cobrem estado
      * de máquina), sem essa informação ficava sempre {@code integer} por omissão — mesmo quando o
      * {@code typref} do próprio nó {@code Id} já diz o tipo real (ex.: uma relação, usada depois em
-     * {@code dummy_function_apply(ts, ...)}, gerando "incompatible types integer and DRelation<...>"
+     * {@code dlib_function_apply(ts, ...)}, gerando "incompatible types integer and DRelation<...>"
      * já dentro do universo isolado de {@code ghost_operations.ci}).
      */
     private static void collectIdValues(

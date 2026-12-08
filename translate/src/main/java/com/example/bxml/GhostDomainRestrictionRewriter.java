@@ -36,25 +36,25 @@ final class GhostDomainRestrictionRewriter {
 
     /**
      * Variante equivalente após {@link GhostOperationsCiGenerator#toGhostEnsure}: {@code domain_restriction(rel, S) ==
-     * dummy_list_to_function(\old(dummy_seq))}.
+     * dlib_list_to_function(\old(dummy_seq))}.
      */
     private static final Pattern GHOST_ENSURE_DOMAIN_RESTRICTION_EQ_LIST_OLD =
             Pattern.compile(
-                    "^domain_restriction\\((\\w+)\\s*,\\s*([^)]+)\\)\\s*==\\s*(?:dummy_)?list_to_function\\(\\\\old\\(dummy_(\\w+)\\)\\)\\s*$");
+                    "^domain_restriction\\((\\w+)\\s*,\\s*([^)]+)\\)\\s*==\\s*(?:dlib_)?list_to_function\\(\\\\old\\(dummy_(\\w+)\\)\\)\\s*$");
 
     /**
-     * Variante simétrica: {@code dummy_list_to_function(\old(dummy_seq)) == domain_restriction(rel, S)}.
+     * Variante simétrica: {@code dlib_list_to_function(\old(dummy_seq)) == domain_restriction(rel, S)}.
      */
     private static final Pattern GHOST_ENSURE_LIST_OLD_EQ_DOMAIN_RESTRICTION =
             Pattern.compile(
-                    "^(?:dummy_)?list_to_function\\(\\\\old\\(dummy_(\\w+)\\)\\)\\s*==\\s*domain_restriction\\((\\w+)\\s*,\\s*([^)]+)\\)\\s*$");
+                    "^(?:dlib_)?list_to_function\\(\\\\old\\(dummy_(\\w+)\\)\\)\\s*==\\s*domain_restriction\\((\\w+)\\s*,\\s*([^)]+)\\)\\s*$");
 
     /**
-     * Caso legado de listas: o tradutor pode produzir {@code lhs == dummy_list_to_function((list_expr))}.
+     * Caso legado de listas: o tradutor pode produzir {@code lhs == dlib_list_to_function((list_expr))}.
      * Para variáveis de tipo lista, a comparação deve permanecer lista-vs-lista.
      */
     private static final Pattern GHOST_ENSURE_EQ_LIST_TO_FUNCTION_OF_LIST_EXPR =
-            Pattern.compile("^(.+?)\\s*==\\s*(?:dummy_)?list_to_function\\(\\((.+)\\)\\)\\s*$");
+            Pattern.compile("^(.+?)\\s*==\\s*(?:dlib_)?list_to_function\\(\\((.+)\\)\\)\\s*$");
 
     /**
      * Sequência atribuída por restrição de domínio sobre array (função parcial em B): compara como
@@ -216,11 +216,13 @@ final class GhostDomainRestrictionRewriter {
         String fnName =
                 arrayToFunctionNameForDomain(
                         partialFunctionDomainFromPrecondition(operation, relationParam));
-        return "domain_restriction(" + arrayToFunctionCall("dummy_" + fnName, relationParam, len)
+        return "domain_restriction(" + arrayToFunctionCall("dlib_" + fnName, relationParam, len)
                 + ", "
-                + "dummy_"
-                + domainRestrictionSecondArg
-                + ") == dummy_list_to_function(\\old(dummy_"
+                + (GhostNamespace.LIB_CONSTANTS.contains(domainRestrictionSecondArg.trim())
+                        ? GhostNamespace.LIB_PREFIX
+                        : GhostNamespace.PREFIX)
+                + domainRestrictionSecondArg.trim()
+                + ") == dlib_list_to_function(\\old(dummy_"
                 + seqVar
                 + "))";
     }
@@ -252,11 +254,11 @@ final class GhostDomainRestrictionRewriter {
         String rest = t.substring(close + 1).trim();
         if (!rest.startsWith("==")) return null;
         String rhs = rest.substring(2).trim();
-        // RHS: (dummy_)?list_to_function(\old(dummy_seqVar)) — single old (normal case after fix)
+        // RHS: (dlib_)?list_to_function(\old(dummy_seqVar)) — single old (normal case after fix)
         // or list_to_function(\old(\old(dummy_seqVar))) — double old (legacy/defensive)
         Pattern rhsPat = Pattern.compile(
-                "^(?:dummy_)?list_to_function\\(\\\\old\\(\\\\old\\(dummy_(\\w+)\\)\\)\\)$"
-                + "|^(?:dummy_)?list_to_function\\(\\\\old\\(dummy_(\\w+)\\)\\)$");
+                "^(?:dlib_)?list_to_function\\(\\\\old\\(\\\\old\\(dummy_(\\w+)\\)\\)\\)$"
+                + "|^(?:dlib_)?list_to_function\\(\\\\old\\(dummy_(\\w+)\\)\\)$");
         Matcher m = rhsPat.matcher(rhs);
         if (!m.matches()) return null;
         String seqVar = m.group(1) != null ? m.group(1) : m.group(2);
@@ -268,9 +270,9 @@ final class GhostDomainRestrictionRewriter {
         String fnName =
                 arrayToFunctionNameForDomain(partialFunctionDomainFromPrecondition(operation, firstArg));
         String domainArg = t.substring(comma1 + 1, close).trim();
-        return "domain_restriction(" + arrayToFunctionCall("dummy_" + fnName, firstArg, len) + ", "
+        return "domain_restriction(" + arrayToFunctionCall("dlib_" + fnName, firstArg, len) + ", "
                 + domainArg
-                + ") == dummy_list_to_function(\\old(dummy_" + seqVar + "))";
+                + ") == dlib_list_to_function(\\old(dummy_" + seqVar + "))";
     }
 
     private static boolean isPointerGhostParam(List<GhostOperationsCiGenerator.Param> params, String name) {
@@ -298,7 +300,7 @@ final class GhostDomainRestrictionRewriter {
      */
     /**
      * {@code array_to_function_int((int*)(p), len)} / {@code array_to_function_bool((_Bool*)(p), len)}:
-     * a mesma forma (com cast) do contrato real e do rules (Register: dummy_array_to_function_int(ee, n)
+     * a mesma forma (com cast) do contrato real e do rules (Register: dlib_array_to_function_int(ee, n)
      * sem cast contava como significado diferente).
      */
     static String arrayToFunctionCall(String fnName, String pointer, String len) {
