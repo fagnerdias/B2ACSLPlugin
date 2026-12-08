@@ -222,7 +222,7 @@ public final class BxmlPredicateToAcsl {
         }
         String lhs = arrowEndToBNameForProduct(dr[0]);
         String rhs = arrowEndToBNameForProduct(dr[1]);
-        String relation = types.powCartesianProductToAcslRelationType(lhs + "*" + rhs);
+        String relation = types.relationType(BType.named(lhs), BType.named(rhs));
         return relationOrFallbackQuantifierType(relation);
     }
 

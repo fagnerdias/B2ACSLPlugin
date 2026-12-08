@@ -99,6 +99,27 @@ public final class TupleCodomainTypeRegistry {
         needed.putIfAbsent(name, setTupleDefinition);
     }
 
+    /**
+     * Domínio e codomínio ACSL de cada alias de relação já gerado (ver {@link #pairOf}). Vale para o
+     * processo todo, não por chamada: o nome achatado é a notação prefixa da árvore do tipo, com
+     * aridades fixas ({@code Relation}/{@code Tuple} 2, {@code Set} 1), então dois pares diferentes
+     * nunca têm o mesmo nome; e o ghost é gerado fora da chamada que registou o alias.
+     */
+    private static final Map<String, List<String>> PAIRS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Guarda o domínio e o codomínio do alias {@code name} (os tipos de que ele foi gerado). */
+    static void registerPair(String name, String domainType, String codomainType) {
+        PAIRS.putIfAbsent(name, List.of(domainType, codomainType));
+    }
+
+    /**
+     * Domínio e codomínio ACSL do alias {@code name}, para o ghost montar {@code DRelation<..>} pelos
+     * tipos e não decodificando o nome achatado; {@code null} se nenhum alias com esse nome foi gerado.
+     */
+    static List<String> pairOf(String name) {
+        return name == null ? null : PAIRS.get(name.trim());
+    }
+
     /** Definição {@code Set<Tuple<...> >} do nome achatado {@code name}, ou {@code null} se não registado. */
     String definitionOf(String name) {
         return name == null ? null : needed.get(name.trim());

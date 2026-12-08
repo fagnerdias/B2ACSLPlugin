@@ -911,82 +911,16 @@ public final class BxmlExpressionToAcsl {
     }
 
     private static String translateEmptySet(Element emptySet, BxmlTranslateContext ctx) {
-        String elem = BxmlTypeRegistry.hasTypref(emptySet) ? ctx.types().setElementTypeNameOf(emptySet) : "NAT";
-        // Conjunto diferido/enumerado da própria máquina (ex. PLAYER) é declarado com nome
-        // qualificado (RulerOfTheSeas_PLAYER) — sem a renomeação, "PLAYER" bare fica sem declaração
-        // ("unbound logic variable") em qualquer contexto que não reexporte o nome cru (ex. o
-        // front-end isolado de ghost_operations.ci; o .acsl raiz tolera-o silenciosamente até à
-        // fase de WP, mas continua semanticamente errado). "elem" pode ser um único nome (ISLAND) ou
-        // um produto cartesiano achatado (PLAYER*INTEGER, PLAYER*POW(ISLAND) — testemunha do tipo de
-        // uma RELAÇÃO diferida/enumerada, ex. player_coins : PLAYER +-> INTEGER): "A*B" NÃO é ACSL
-        // válido aqui (não existe operador de produto cartesiano de CONJUNTOS em ACSL — "*" é só
-        // multiplicação aritmética; "invalid operands to binary *" se usado literalmente) — tem de
-        // se construir o VALOR testemunha via cartesian_product(valorA, valorB) (ACSL_Lib/
-        // set_functions/cartesian_product.acsl) — ver buildEmptySetWitnessExpr.
-        String witness = buildEmptySetWitnessExpr(elem, ctx);
+        BType type = ctx.types().typeOf(emptySet);
+        // Testemunha do tipo do elemento, pela árvore do tipo (AcslTypes.witness): conjunto
+        // nomeado com o nome lógico (RulerOfTheSeas_PLAYER, senão fica sem declaração no ghost),
+        // produto como cartesian_product(..) ("A*B" não é ACSL) e conjunto de conjuntos como
+        // singleton(..).
+        String witness = type instanceof BType.Pow pow
+                ? AcslTypes.witness(pow.element(), ctx.enumeratedSetRenames())
+                : "NAT";
         // ACSL_Lib/set_functions/empty.acsl — lógica overloaded: empty(Set<τ> witness)
         return "empty(" + witness + ")";
-    }
-
-    /**
-     * Constrói recursivamente um VALOR testemunha ({@code Set<τ>}, para {@code empty<A>(Set<A>
-     * witness)}) a partir de uma expressão de tipo B achatada (ex. {@code PLAYER}, {@code
-     * PLAYER*INTEGER}, {@code PLAYER*POW(ISLAND)}):
-     * <ul>
-     *   <li>nome simples → o próprio conjunto qualificado (ex. {@code RulerOfTheSeas_PLAYER}), ou a
-     *       testemunha pré-declarada da lib para primitivos B ({@code INTEGER → INT}; {@code
-     *       NAT}/{@code NAT1}/{@code BOOL} mantêm o nome — ver {@code set_functions/variables.acsl});</li>
-     *   <li>{@code A*B} (associando à esquerda para N&gt;=3 partes, mesma convenção de {@link
-     *       BxmlTypeRegistry#powCartesianProductToAcslRelationType}) → {@code
-     *       cartesian_product(witness(A), witness(B))}, {@code Set<Tuple<...>>};</li>
-     *   <li>{@code POW(X)} (parte ela própria um conjunto, ex. o codomínio de {@code PLAYER -->
-     *       POW(ISLAND)}) → {@code singleton(witness(X))}, {@code Set<Set<...>>} — qualquer valor
-     *       serve como testemunha (só fixa o parâmetro genérico), {@code singleton} do witness de X
-     *       já tem o tipo certo sem precisar de inventar mais nenhum símbolo novo.</li>
-     * </ul>
-     */
-    private static String buildEmptySetWitnessExpr(String typeExpr, BxmlTranslateContext ctx) {
-        if (typeExpr == null || typeExpr.isBlank()) return typeExpr;
-        String t = typeExpr.trim();
-        if (t.startsWith("POW(") && t.endsWith(")")) {
-            return "singleton(" + buildEmptySetWitnessExpr(t.substring(4, t.length() - 1).trim(), ctx) + ")";
-        }
-        if (t.contains("*")) {
-            java.util.List<String> parts = new java.util.ArrayList<>();
-            for (String p : t.split("\\*")) {
-                String trimmed = p.trim();
-                if (!trimmed.isEmpty()) parts.add(trimmed);
-            }
-            if (parts.size() == 2) {
-                return "cartesian_product(" + buildEmptySetWitnessExpr(parts.get(0), ctx) + ", "
-                        + buildEmptySetWitnessExpr(parts.get(1), ctx) + ")";
-            }
-            if (parts.size() >= 3) {
-                // Domínio escalar + codomínio tupla de N-1>=2 elementos (ex.: PERSON +->
-                // (DAY*MONTH*YEAR) achata para "PERSON*DAY*MONTH*YEAR") — MESMA convenção de
-                // BxmlTypeRegistry#powCartesianProductToAcslRelationType/registerCartesianRelationType:
-                // grupo 1 = domínio, grupo 2 = codomínio aninhado à esquerda. Um fold uniforme das
-                // N partes (grupamento anterior) construía Set<Tuple<Tuple<Tuple<domínio,c1>,c2>,c3>>
-                // — testemunha de tipo diferente de Relation_X (Set<Tuple<domínio,
-                // Tuple<Tuple<c1,c2>,c3>>>), sem overload "equals" correspondente.
-                String domainWitness = buildEmptySetWitnessExpr(parts.get(0), ctx);
-                String codomainWitness = buildEmptySetWitnessExpr(parts.get(1), ctx);
-                for (int i = 2; i < parts.size(); i++) {
-                    codomainWitness = "cartesian_product(" + codomainWitness + ", "
-                            + buildEmptySetWitnessExpr(parts.get(i), ctx) + ")";
-                }
-                return "cartesian_product(" + domainWitness + ", " + codomainWitness + ")";
-            }
-        }
-        switch (t) {
-            case "INTEGER":
-                return "INT";
-            case "NAT", "NAT1", "BOOL":
-                return t;
-            default:
-                break;
-        }
-        return ctx.enumeratedSetRenames().getOrDefault(t, t);
     }
 
     private static String translateUnary(Element u, BxmlTranslateContext ctx) {

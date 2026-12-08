@@ -479,6 +479,14 @@ final class DummyGhostAxiomaticBuilder {
             String inner = t.substring(t.indexOf('<') + 1, t.length() - 1).trim();
             return "DRelation<" + inner + ">";
         }
+        // Alias de relação já gerado: DRelation pelos tipos de que ele foi gerado
+        // (TupleCodomainTypeRegistry#pairOf), sem decodificar o nome achatado. Os ramos de
+        // decodificação abaixo ficam só para um nome que nenhum tipo gerou.
+        List<String> pair = TupleCodomainTypeRegistry.pairOf(t);
+        if (pair != null) {
+            return ("DRelation<" + dummyPart(pair.get(0)) + ", " + dummyPart(pair.get(1)) + " >")
+                    .replaceAll(">(?=>)", "> ");
+        }
         // Nome achatado (ver BxmlTypeRegistry#powCartesianProductToAcslRelationType /
         // #flattenGenericTypeExprToIdentifier) para um codomínio tupla de N>=2 elementos, qualquer
         // mistura de inteiro/booleano — tem múltiplos segmentos com "Tuple" maiúsculo, não pode
@@ -578,6 +586,12 @@ final class DummyGhostAxiomaticBuilder {
             return "DSet<" + dummyTypeFromFlattenedSuffix(suffix.substring(4)) + ">";
         }
         return acslTypeParamName(suffix);
+    }
+
+    /** Parte de uma relação no ghost: escalar como está, genérico com D-tipos em todos os níveis. */
+    private static String dummyPart(String acslType) {
+        String t = acslType.trim();
+        return isScalarLogicType(t) ? t : dummyComprehensionParamType(t).replaceAll(",\\s*", ", ");
     }
 
     private static boolean isScalarLogicType(String t) {
