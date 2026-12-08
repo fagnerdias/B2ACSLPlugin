@@ -38,7 +38,7 @@ import java.util.Map;
  *
  * <p>O registo é mutável e partilhado via {@link BxmlTranslateContext#lambdaRegistry()}.
  */
-public final class LambdaFunctionRegistry {
+public final class LambdaFunctionRegistry implements HelperIdentity.Registry {
 
     /**
      * Definição de uma função lambda extraída.
@@ -82,6 +82,12 @@ public final class LambdaFunctionRegistry {
      * a função em vez de gerar uma cópia morta com outro número.
      */
     private final Map<LambdaEntry, String> namesByDefinition = new HashMap<>();
+
+    /** Definição registada → nome ({@link HelperIdentity}, eixo E7d). */
+    @Override
+    public java.util.Map<?, String> definitions() {
+        return java.util.Collections.unmodifiableMap(namesByDefinition);
+    }
 
     /**
      * Regista uma nova função lambda de corpo booleano (modelo de mapa) e retorna o nome gerado

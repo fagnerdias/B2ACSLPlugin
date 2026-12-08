@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 /**
  * Helpers SIGMA/PI/MIN/MAX, lambda e UNION/INTER usados no {@code ghost_operations.ci} na forma do
@@ -20,8 +19,9 @@ import java.util.stream.Stream;
  * <p>O ghost é gerado antes do {@code .acsl} e o seu contexto tem registros próprios (outra
  * numeração), por isso o texto ghost trazia cópias locais {@code ghost_sigma_funcNN} com corpo e
  * axiomas (RulesOfTheSeas attackplayer), e uma cópia sem uso quando a operação ghost era descartada
- * (lunh). Este passo roda depois da geração dos {@code .acsl}: cada helper {@code ghost_X} é
- * comparado, pela definição normalizada, aos helpers reais; os iguais passam a chamar o real.
+ * (lunh). Este passo roda depois da geração dos {@code .acsl}: um helper {@code ghost_X} é o real
+ * de mesma definição registada ({@link HelperIdentity}, eixo E7d; antes, o texto normalizado por
+ * regex), que precisa de estar declarado num {@code .acsl}; esses passam a chamar o real.
  */
 public final class GhostHelperAlignment {
 
@@ -41,25 +41,15 @@ public final class GhostHelperAlignment {
     /** Um helper: nome, texto completo (declaração + lemas/axiomas) e a assinatura. */
     private record Unit(String name, String text, String signature) {}
 
-    public static void align(Path ghostCi, Path acslDir) throws IOException {
-        if (ghostCi == null || !Files.isRegularFile(ghostCi) || acslDir == null) return;
+    public static void align(Path ghostCi) throws IOException {
+        if (ghostCi == null || !Files.isRegularFile(ghostCi)) return;
+        HelperIdentity identity = HelperIdentity.current();
+        if (identity == null) return;
         String ghost = Files.readString(ghostCi, StandardCharsets.UTF_8);
         if (!ghost.contains("axiomatic ghost_")) return;
 
-        // definições iguais com nomes diferentes (RulesOfTheSeas sigma_func01/02: mesmo corpo, só o
-        // domínio do SIGMA muda e vira parâmetro) ficam em ordem; cada helper ghost pega o próximo
-        Map<String, List<Unit>> realByKey = new LinkedHashMap<>();
-        Map<String, Integer> nextByKey = new LinkedHashMap<>();
-        try (Stream<Path> files = Files.list(acslDir)) {
-            for (Path f : files.filter(p -> p.toString().endsWith(".acsl")).sorted().toList()) {
-                Matcher b = REAL_BLOCK.matcher(Files.readString(f, StandardCharsets.UTF_8));
-                while (b.find()) {
-                    for (Unit u : units(b.group(1))) {
-                        realByKey.computeIfAbsent(key(u, false), k -> new ArrayList<>()).add(u);
-                    }
-                }
-            }
-        }
+        // os helpers de cada .acsl em que um bloco real saiu (lido uma vez)
+        Map<Path, Map<String, Unit>> realByFile = new LinkedHashMap<>();
 
         // nome ghost -> nome real, e as assinaturas dummy_ a declarar
         Map<String, String> rename = new LinkedHashMap<>();
@@ -71,13 +61,14 @@ public final class GhostHelperAlignment {
         m = GHOST_BLOCK.matcher(ghost);
         while (m.find()) {
             out.append(ghost, prev, m.start());
+            Map<String, List<HelperIdentity.RealHelper>> ghostToReal = identity.ghostToReal(sectionOf(ghost, m.start()));
             StringBuilder kept = new StringBuilder();
             for (Unit u : units(m.group(2))) {
                 Unit real = null;
-                List<Unit> candidates = realByKey.get(key(u, true));
-                if (candidates != null) {
-                    int k = nextByKey.merge(key(u, true), 1, Integer::sum) - 1;
-                    real = candidates.get(Math.min(k, candidates.size() - 1));
+                String registered = u.name().startsWith("ghost_") ? u.name().substring("ghost_".length()) : u.name();
+                for (HelperIdentity.RealHelper h : ghostToReal.getOrDefault(registered, List.of())) {
+                    real = realUnits(realByFile, h.file()).get(h.name());
+                    if (real != null) break;
                 }
                 boolean called = Pattern.compile("(?<!\\w)" + Pattern.quote(u.name()) + "\\s*\\(")
                         .matcher(outsideBlocks).find();
@@ -103,6 +94,31 @@ public final class GhostHelperAlignment {
             Files.writeString(ghostCi, result, StandardCharsets.UTF_8);
             GhostOperationsCiGenerator.pruneUnusedDummyDeclarations(ghostCi);
         }
+    }
+
+    /** Os helpers declarados nos blocos de {@code file} (vazio se o arquivo não existe). */
+    private static Map<String, Unit> realUnits(Map<Path, Map<String, Unit>> cache, Path file) throws IOException {
+        Map<String, Unit> units = cache.get(file);
+        if (units == null) {
+            units = new LinkedHashMap<>();
+            if (Files.isRegularFile(file)) {
+                Matcher b = REAL_BLOCK.matcher(Files.readString(file, StandardCharsets.UTF_8));
+                while (b.find()) {
+                    for (Unit u : units(b.group(1))) units.putIfAbsent(u.name(), u);
+                }
+            }
+            cache.put(file, units);
+        }
+        return units;
+    }
+
+    /** A máquina da seção ghost que contém a posição {@code at} (o cabeçalho anterior). */
+    private static String sectionOf(String ghost, int at) {
+        int h = ghost.lastIndexOf(GhostOperationsCiGenerator.SECTION_HEADER, at);
+        if (h < 0) return "";
+        int from = h + GhostOperationsCiGenerator.SECTION_HEADER.length();
+        int end = ghost.indexOf(" */", from);
+        return end < 0 ? "" : ghost.substring(from, end);
     }
 
     /** Divide o corpo de um bloco em helpers: de cada {@code logic/predicate f(} até o próximo. */
@@ -137,25 +153,6 @@ public final class GhostHelperAlignment {
             }
         }
         return java.util.Optional.empty();
-    }
-
-    /**
-     * Definição normalizada: sem comentários, sem os prefixos {@code ghost_}/{@code dummy_}/{@code dlib_}, tipos D*
-     * como os reais, o nome do próprio helper como {@code @F}, sem casts {@code (integer)}, parênteses
-     * e espaços.
-     */
-    private static String key(Unit u, boolean ghost) {
-        String s = u.text();
-        s = s.replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("//[^\\n]*", "");
-        s = s.replaceAll("(?<!\\w)" + Pattern.quote(u.name()) + "(?=\\w*)", "@F");
-        if (ghost) {
-            s = s.replaceAll("(?<!\\w)ghost_(?=\\w)", "");
-            s = s.replaceAll("(?<!\\w)(?:dummy|dlib)_(?=\\w)", "");
-            s = s.replace("DRelation<", "Relation<").replace("DSet<", "Set<").replace("DTuple<", "Tuple<");
-        }
-        s = s.replace("Function<", "Relation<");
-        s = s.replace("(integer)", "");
-        return s.replaceAll("[()\\s]", "");
     }
 
     /** {@code logic T dummy_f(DTipo p, ...);} a partir da declaração real. */

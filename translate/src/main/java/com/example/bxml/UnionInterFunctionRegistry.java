@@ -29,7 +29,7 @@ import java.util.Map;
  *       razão do caso intervalo).</li>
  * </ul>
  */
-public final class UnionInterFunctionRegistry {
+public final class UnionInterFunctionRegistry implements HelperIdentity.Registry {
 
     public enum Op {
         UNION("union_func", "set_union"),
@@ -83,6 +83,12 @@ public final class UnionInterFunctionRegistry {
     private final List<Entry> entries = new ArrayList<>();
     /** Definição (entrada com nome vazio) → nome já dado: o mesmo quantificador traduzido de novo reaproveita a função. */
     private final Map<Entry, String> namesByDefinition = new HashMap<>();
+
+    /** Definição registada → nome ({@link HelperIdentity}, eixo E7d). */
+    @Override
+    public java.util.Map<?, String> definitions() {
+        return java.util.Collections.unmodifiableMap(namesByDefinition);
+    }
 
     /** §2/§2b/§3/§3b: domínio-intervalo. */
     public String registerInterval(

@@ -27,7 +27,7 @@ import java.util.Map;
  *       não tem {@code add_set} — usa-se a forma real da lib), guardada por {@code is_finite}.</li>
  * </ul>
  */
-public final class SigmaFunctionRegistry {
+public final class SigmaFunctionRegistry implements HelperIdentity.Registry {
 
     /** Operador do quantificador generalizado (monoide subjacente). */
     public enum Op {
@@ -88,6 +88,12 @@ public final class SigmaFunctionRegistry {
     private final List<Entry> entries = new ArrayList<>();
     /** Definição (entrada com nome vazio) → nome já dado: o mesmo quantificador traduzido de novo reaproveita a função. */
     private final Map<Entry, String> namesByDefinition = new HashMap<>();
+
+    /** Definição registada → nome ({@link HelperIdentity}, eixo E7d). */
+    @Override
+    public java.util.Map<?, String> definitions() {
+        return java.util.Collections.unmodifiableMap(namesByDefinition);
+    }
 
     /** §2/§2b/§4: domínio-intervalo (recursão para SIGMA/PI; declaração+axiomas para MIN/MAX). */
     public String registerInterval(

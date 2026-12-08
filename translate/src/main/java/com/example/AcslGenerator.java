@@ -460,6 +460,8 @@ public final class AcslGenerator {
                                 BxmlSetsTranslator.listDependencyGlobalLogicNames(
                                         machineEl, mergedMachineElements, bxmlDirectory,
                                         seesGraph, importsGraph));
+        // helpers desta máquina: a identidade que o ghost procura (HelperIdentity, eixo E7d)
+        com.example.bxml.HelperIdentity.addReal(state.baseName, ctx);
         state.ctx = ctx;
         // deferredSetTypedParameterNames NÃO é preenchido aqui: é por-OPERAÇÃO (nomes de parâmetro
         // colidem entre operações diferentes da mesma máquina com papéis diferentes — ver javadoc
@@ -1039,6 +1041,13 @@ public final class AcslGenerator {
         if (lambdaNeedsSigmaFirst) {
             appendSigmaIncludeBlock(sb, outputDir, sigmaFileName, sigmaBlock, libScanRemovedBodies);
         }
+        // onde cada bloco de helpers sai: o ghost procura lá o helper real (HelperIdentity, eixo E7d)
+        if (sigmaBlock != null) com.example.bxml.HelperIdentity.written(sigmaRegistry, outputDir.resolve(sigmaFileName));
+        if (lambdaBlock != null) {
+            com.example.bxml.HelperIdentity.written(lambdaRegistry, hasGenericTypedBinder(lambdaBlock)
+                    ? outputDir.resolve(baseName + "_lambda_functions.acsl")
+                    : state.acslFile);
+        }
         if (lambdaBlock != null && hasGenericTypedBinder(lambdaBlock)) {
             // idem às compreensões: binder genérico só num ficheiro incluído
             // arquivo próprio: axiomatic <M>_lambda_functions, como o B2ACSLRules — com o nome fixo
@@ -1064,6 +1073,7 @@ public final class AcslGenerator {
             String unionInterBlock = unionInterRegistry.formatAxiomaticBlockFrom(unionInterEmittedUpTo);
             String unionInterFileName = baseName + "_union_inter_functions.acsl";
             Files.writeString(outputDir.resolve(unionInterFileName), unionInterBlock);
+            com.example.bxml.HelperIdentity.written(unionInterRegistry, outputDir.resolve(unionInterFileName));
             libScanRemovedBodies.append(unionInterBlock).append('\n');
             sb.append("\n");
             sb.append("include \"").append(unionInterFileName).append("\";\n");

@@ -35,6 +35,9 @@ import org.w3c.dom.NodeList;
  */
 public final class GhostOperationsCiGenerator {
 
+    /** Início do cabeçalho de cada seção; a máquina vem a seguir (lido por {@link GhostHelperAlignment}). */
+    static final String SECTION_HEADER = "/* ghost_operations.ci — operações ghost não puras (gerado) — ";
+
     private static final String GHOST_FILE = "ghost_operations.ci";
 
     private GhostOperationsCiGenerator() {}
@@ -158,6 +161,7 @@ public final class GhostOperationsCiGenerator {
                                         seesGraph, importsGraph))
                         .withEnumeratedSetNames(
                                 BxmlSetsTranslator.buildEnumeratedSetNames(abstractMachineEl));
+        HelperIdentity.addGhost(machineName, ctx);
         // Variáveis colapsadas na implementação (mesmo nome abstrata/concreta, array-backed — ver
         // VariableStorageResolver#declaredOutsideRoot) não têm ghost_<v>/
         // dummy_ghost_<v>: usam só a definição direta array-backed da camada da implementação, sem
@@ -243,7 +247,7 @@ public final class GhostOperationsCiGenerator {
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("/* ghost_operations.ci — operações ghost não puras (gerado) — ")
+        sb.append(SECTION_HEADER)
                 .append(machineName)
                 .append(" */\n\n");
 

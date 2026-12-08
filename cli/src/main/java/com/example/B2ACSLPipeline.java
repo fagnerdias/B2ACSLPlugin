@@ -251,11 +251,14 @@ public final class B2ACSLPipeline {
     }
 
     public static GenerationResult generate(Path bdpPath) throws Exception {
+        // identidade dos helpers ghost × reais (eixo E7d): por projeto, como a tabela de símbolos
+        com.example.bxml.HelperIdentity.install();
         try {
             return generateWithSymbolTable(bdpPath);
         } finally {
             // a tabela de símbolos é do projeto desta execução: não vaza para a próxima (comparator, testes)
             com.example.bxml.ProjectSymbolTable.clear();
+            com.example.bxml.HelperIdentity.clear();
         }
     }
 
@@ -463,7 +466,7 @@ public final class B2ACSLPipeline {
             }
             // helpers SIGMA/lambda/UNION do ghost na forma do rules: chamada dummy_<nome real> e só a
             // assinatura no dummy_ghost (precisa dos .acsl já gerados para achar o nome real)
-            com.example.bxml.GhostHelperAlignment.align(GhostOperationsCiGenerator.targetPath(cDir), acslDir);
+            com.example.bxml.GhostHelperAlignment.align(GhostOperationsCiGenerator.targetPath(cDir));
             // parênteses na convenção do rules (ACSL2Text.atl): reimprime cada corpo de cláusula,
             // definição, axioma e lema dos .acsl gerados e do ghost
             for (String w : com.example.acsl.AcslFileFormatter.formatGenerated(
