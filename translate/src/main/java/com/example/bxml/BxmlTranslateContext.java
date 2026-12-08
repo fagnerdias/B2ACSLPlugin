@@ -27,13 +27,38 @@ public record BxmlTranslateContext(
         UnionInterFunctionRegistry unionInterRegistry,
         Set<String> deferredSetTypedParameterNames,
         BxmlAnnotationScope annotationScope,
-        Set<String> stateVariableNames,
+        Map<String, NameKind> nameKinds,
         Set<String> seenGlobalLogicNames) {
+
+    /**
+     * Tipo de um nome de {@link #variableLogicTypes()} (eixo E6c): constante (global lógico também
+     * dentro de um helper), variável de estado ou ligador local (ambos parâmetros de um helper).
+     */
+    public enum NameKind { CONSTANT, STATE, LOCAL }
 
     public BxmlTranslateContext {
         annotationScope = annotationScope == null ? BxmlAnnotationScope.CONTRACT : annotationScope;
-        stateVariableNames = stateVariableNames == null ? Set.of() : stateVariableNames;
+        nameKinds = nameKinds == null ? Map.of() : nameKinds;
         seenGlobalLogicNames = seenGlobalLogicNames == null ? Set.of() : seenGlobalLogicNames;
+    }
+
+    /** Tipo do nome {@code name}: o registado, senão {@link NameKind#CONSTANT}. */
+    public NameKind kindOf(String name) {
+        return nameKinds.getOrDefault(name, NameKind.CONSTANT);
+    }
+
+    /** As variáveis de estado ({@link NameKind#STATE}). */
+    public Set<String> stateVariableNames() {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        nameKinds.forEach((n, k) -> {
+            if (k == NameKind.STATE) out.add(n);
+        });
+        return out;
+    }
+
+    /** Estado ou ligador local: dentro de um helper, um parâmetro com o mesmo nome B. */
+    public boolean isHelperParameter(String name) {
+        return kindOf(name) != NameKind.CONSTANT;
     }
 
     /**
@@ -42,7 +67,7 @@ public record BxmlTranslateContext(
      * variável de estado é parâmetro de mesmo nome B e fica como está.
      */
     public String logicalName(String bName) {
-        if (annotationScope.inHelperBody() && stateVariableNames.contains(bName)) return bName;
+        if (annotationScope.inHelperBody() && isHelperParameter(bName)) return bName;
         return ProjectSymbolTable.logicalNameOrSelf(machineName, bName);
     }
 
@@ -61,12 +86,7 @@ public record BxmlTranslateContext(
      * uma lambda os lê pelo nome global, sem recebê-los como parâmetro.
      */
     public BxmlTranslateContext withSeenGlobalLogicNames(Set<String> names) {
-        return new BxmlTranslateContext(
-                types, comprehensions, variableLogicTypes, lambdaRegistry, enumValueRenames,
-                enumeratedSetRenames, enumeratedSetNames, multiArgLambdaConstantNames, machineName,
-                crossMachineVariableNames, crossMachineVariableLogicTypes, declaredSetNames, sigmaRegistry,
-                unionInterRegistry, deferredSetTypedParameterNames, annotationScope, stateVariableNames,
-                names == null ? Set.of() : Set.copyOf(names));
+        return toBuilder().seenGlobalLogicNames(names == null ? Set.of() : Set.copyOf(names)).build();
     }
 
     /** Sem registo de lambdas/sigma/union-inter nem renomeação de enumerados. */
@@ -75,150 +95,42 @@ public record BxmlTranslateContext(
             BxmlComprehensionRegistry comprehensions,
             Map<String, String> variableLogicTypes) {
         this(types, comprehensions, variableLogicTypes, null, Map.of(), Map.of(), Set.of(), Set.of(), "",
-                Set.of(), Map.of(), Set.of(), null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Set.of(), Set.of());
+                Set.of(), Map.of(), Set.of(), null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of());
     }
 
     public BxmlTranslateContext(BxmlTypeRegistry types, BxmlComprehensionRegistry comprehensions) {
         this(types, comprehensions, Map.of(), null, Map.of(), Map.of(), Set.of(), Set.of(), "", Set.of(),
-                Map.of(), Set.of(), null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Set.of(), Set.of());
+                Map.of(), Set.of(), null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of());
     }
 
     /** Retorna uma cópia deste contexto com o registo de lambdas substituído. */
     public BxmlTranslateContext withLambdaRegistry(LambdaFunctionRegistry registry) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                registry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().lambdaRegistry(registry).build();
     }
 
     /** Retorna uma cópia deste contexto com o registo de funções SIGMA/PI/MIN/MAX substituído. */
     public BxmlTranslateContext withSigmaRegistry(SigmaFunctionRegistry registry) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                registry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().sigmaRegistry(registry).build();
     }
 
     /** Retorna uma cópia deste contexto com o registo de funções UNION/INTER substituído. */
     public BxmlTranslateContext withUnionInterRegistry(UnionInterFunctionRegistry registry) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                registry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().unionInterRegistry(registry).build();
     }
 
     /** Retorna uma cópia deste contexto com o mapa de renomeação de valores enumerados substituído. */
     public BxmlTranslateContext withEnumRenames(Map<String, String> renames) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                renames == null ? Map.of() : renames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().enumValueRenames(renames == null ? Map.of() : renames).build();
     }
 
     /** Retorna uma cópia com renomeação de conjuntos enumerados (ex. {@code ALARM_STATUS} → {@code ctx__ALARM_STATUS}). */
     public BxmlTranslateContext withEnumeratedSetRenames(Map<String, String> renames) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                renames == null ? Map.of() : renames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().enumeratedSetRenames(renames == null ? Map.of() : renames).build();
     }
 
     /** Retorna uma cópia deste contexto com os nomes de conjuntos enumerados substituídos. */
     public BxmlTranslateContext withEnumeratedSetNames(Set<String> setNames) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                setNames == null ? Set.of() : setNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().enumeratedSetNames(setNames == null ? Set.of() : setNames).build();
     }
 
     /**
@@ -230,25 +142,7 @@ public record BxmlTranslateContext(
      * variáveis da PRÓPRIA máquina sendo traduzida.
      */
     public BxmlTranslateContext withCrossMachineVariableNames(Set<String> names) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                names == null ? Set.of() : names,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().crossMachineVariableNames(names == null ? Set.of() : names).build();
     }
 
     /**
@@ -259,25 +153,7 @@ public record BxmlTranslateContext(
      * (ex. {@code array: Function_int_int} como parâmetro de um {@code lambda_funcNN} recursivo).
      */
     public BxmlTranslateContext withCrossMachineVariableLogicTypes(Map<String, String> types0) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                types0 == null ? Map.of() : types0,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().crossMachineVariableLogicTypes(types0 == null ? Map.of() : types0).build();
     }
 
     /**
@@ -288,25 +164,7 @@ public record BxmlTranslateContext(
      * dia for preciso (não usado atualmente).
      */
     public BxmlTranslateContext withDeclaredSetNames(Set<String> setNames) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                setNames == null ? Set.of() : setNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().declaredSetNames(setNames == null ? Set.of() : setNames).build();
     }
 
     /**
@@ -327,25 +185,7 @@ public record BxmlTranslateContext(
      * {@code AddPlayer}/{@code player_islands_i}).
      */
     public BxmlTranslateContext withDeferredSetTypedParameterNames(Set<String> names) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                names == null ? Set.of() : names,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().deferredSetTypedParameterNames(names == null ? Set.of() : names).build();
     }
 
     /**
@@ -370,28 +210,8 @@ public record BxmlTranslateContext(
                 merged.put(e.getKey(), e.getValue());
             }
         }
-        // as variáveis da cadeia de refinamento também são estado (ver stateVariableNames)
-        java.util.LinkedHashSet<String> state = new java.util.LinkedHashSet<>(stateVariableNames);
-        state.addAll(chainTypes.keySet());
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                merged,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                state,
-                seenGlobalLogicNames);
+        // as variáveis da cadeia de refinamento também são estado (ver helperGlobalLogicNames)
+        return toBuilder().variableLogicTypes(merged).kinds(chainTypes.keySet(), NameKind.STATE).build();
     }
 
     /**
@@ -406,88 +226,37 @@ public record BxmlTranslateContext(
         if (local.isEmpty()) return this;
         Map<String, String> merged = new LinkedHashMap<>(variableLogicTypes);
         merged.putAll(local);
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                merged,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        // ligador local: num helper é parâmetro, nunca um global lógico (helperGlobalLogicNames)
+        return toBuilder().variableLogicTypes(merged).kinds(local.keySet(), NameKind.LOCAL).build();
     }
 
     /**
-     * Cópia com {@link #stateVariableNames()} substituído — usado por quem recria um contexto a
-     * partir de {@link #variableLogicTypes()} (ex. o contexto do corpo de uma compreensão), para que
-     * a mesma divisão constante × variável de estado valha lá.
+     * Cópia com os tipos de nome {@code kinds} ({@link #nameKinds()}) — usado por quem recria um
+     * contexto a partir de {@link #variableLogicTypes()} (ex. o contexto do corpo de uma
+     * compreensão), para que a mesma divisão constante × estado × local valha lá.
      */
-    public BxmlTranslateContext withStateVariableNames(Set<String> names) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                annotationScope,
-                names == null ? Set.of() : names,
-                seenGlobalLogicNames);
+    public BxmlTranslateContext withNameKinds(Map<String, NameKind> kinds) {
+        return toBuilder().nameKinds(kinds == null ? Map.of() : kinds).build();
     }
 
     /**
      * Nomes de {@link #variableLogicTypes()} que são globais legítimos dentro de uma função lógica
-     * ou axioma gerado: as constantes. As variáveis de estado ({@link #stateVariableNames()}) ficam
-     * de fora — um helper que lê estado tem de o receber como parâmetro, senão o axioma (sem rótulo)
-     * vale para todo estado de memória e contradiz qualquer operação que mude essa variável.
+     * ou axioma gerado: as constantes ({@link NameKind#CONSTANT}). Uma variável de estado e um
+     * ligador local ficam de fora — um helper que os lê tem de os receber como parâmetro, senão o
+     * axioma (sem rótulo) vale para todo estado de memória (estado), ou lê um nome sem ligação
+     * (parâmetro {@code ss : seq(T)} de uma operação dentro de um SIGMA).
      */
     public Set<String> helperGlobalLogicNames() {
-        if (stateVariableNames.isEmpty()) return variableLogicTypes.keySet();
-        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>(variableLogicTypes.keySet());
-        out.removeAll(stateVariableNames);
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String name : variableLogicTypes.keySet()) {
+            if (kindOf(name) == NameKind.CONSTANT) out.add(name);
+        }
         return out;
     }
 
     /** Retorna uma cópia deste contexto com o escopo de anotação substituído (ver {@link BxmlAnnotationScope}). */
     public BxmlTranslateContext withAnnotationScope(BxmlAnnotationScope scope) {
-        return new BxmlTranslateContext(
-                types,
-                comprehensions,
-                variableLogicTypes,
-                lambdaRegistry,
-                enumValueRenames,
-                enumeratedSetRenames,
-                enumeratedSetNames,
-                multiArgLambdaConstantNames,
-                machineName,
-                crossMachineVariableNames,
-                crossMachineVariableLogicTypes,
-                declaredSetNames,
-                sigmaRegistry,
-                unionInterRegistry,
-                deferredSetTypedParameterNames,
-                scope,
-                stateVariableNames,
-                seenGlobalLogicNames);
+        return toBuilder().annotationScope(scope).build();
     }
 
     /**
@@ -540,7 +309,7 @@ public record BxmlTranslateContext(
         BxmlTranslateContext tmp =
                 new BxmlTranslateContext(
                         types, reg, Map.of(), null, Map.of(), Map.of(), Set.of(), Set.of(), machineName,
-                        Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Set.of(), Set.of());
+                        Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of());
         LinkedHashMap<String, String> merged = new LinkedHashMap<>();
         merged.putAll(BxmlMachineVariables.inferConcreteConstantsLogicTypes(machineEl, types));
         merged.putAll(BxmlMachineVariables.inferAbstractConstantsLogicTypesFromProperties(machineEl, types));
@@ -551,7 +320,7 @@ public record BxmlTranslateContext(
         return new BxmlTranslateContext(
                 types, reg, merged, null, Map.of(), Map.of(), Set.of(), lambdaConstantNames, machineName,
                 Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT,
-                new java.util.LinkedHashSet<>(variableTypes.keySet()), Set.of());
+                kindsOf(variableTypes.keySet(), NameKind.STATE), Set.of());
     }
 
     /**
@@ -591,7 +360,7 @@ public record BxmlTranslateContext(
         BxmlTranslateContext tmp =
                 new BxmlTranslateContext(
                         types, sharedComprehensions, Map.of(), null, Map.of(), Map.of(), Set.of(), Set.of(),
-                        machineName, Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Set.of(), Set.of());
+                        machineName, Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT, Map.of(), Set.of());
         LinkedHashMap<String, String> merged = new LinkedHashMap<>();
         merged.putAll(BxmlMachineVariables.inferConcreteConstantsLogicTypes(machineEl, types));
         merged.putAll(BxmlMachineVariables.inferAbstractConstantsLogicTypesFromProperties(machineEl, types));
@@ -621,7 +390,7 @@ public record BxmlTranslateContext(
                             null,
                             Set.of(),
                             BxmlAnnotationScope.CONTRACT,
-                            Set.of(), Set.of());
+                            Map.of(), Set.of());
             Map<String, String> absVariableTypes =
                     BxmlMachineVariables.inferVariableLogicTypes(
                             abstractMachineElForSharedVariableTypes, tmpAbs);
@@ -648,6 +417,92 @@ public record BxmlTranslateContext(
         return new BxmlTranslateContext(
                 types, sharedComprehensions, merged, null, Map.of(), Map.of(), Set.of(),
                 lambdaConstantNames, machineName, Set.of(), Map.of(), setNames, null, null, Set.of(),
-                BxmlAnnotationScope.CONTRACT, stateNames, Set.of());
+                BxmlAnnotationScope.CONTRACT, kindsOf(stateNames, NameKind.STATE), Set.of());
+    }
+
+    private static Map<String, NameKind> kindsOf(java.util.Collection<String> names, NameKind kind) {
+        Map<String, NameKind> out = new LinkedHashMap<>();
+        for (String n : names) out.put(n, kind);
+        return out;
+    }
+
+    /** Cópia editável deste contexto: cada {@code with*} troca só os campos que lhe cabem. */
+    public Builder toBuilder() {
+        return new Builder(this);
+    }
+
+    /** Construtor de cópias de {@link BxmlTranslateContext}, campo a campo. */
+    public static final class Builder {
+        private BxmlTypeRegistry types;
+        private BxmlComprehensionRegistry comprehensions;
+        private Map<String, String> variableLogicTypes;
+        private LambdaFunctionRegistry lambdaRegistry;
+        private Map<String, String> enumValueRenames;
+        private Map<String, String> enumeratedSetRenames;
+        private Set<String> enumeratedSetNames;
+        private Set<String> multiArgLambdaConstantNames;
+        private String machineName;
+        private Set<String> crossMachineVariableNames;
+        private Map<String, String> crossMachineVariableLogicTypes;
+        private Set<String> declaredSetNames;
+        private SigmaFunctionRegistry sigmaRegistry;
+        private UnionInterFunctionRegistry unionInterRegistry;
+        private Set<String> deferredSetTypedParameterNames;
+        private BxmlAnnotationScope annotationScope;
+        private Map<String, NameKind> nameKinds;
+        private Set<String> seenGlobalLogicNames;
+
+        private Builder(BxmlTranslateContext c) {
+            types = c.types;
+            comprehensions = c.comprehensions;
+            variableLogicTypes = c.variableLogicTypes;
+            lambdaRegistry = c.lambdaRegistry;
+            enumValueRenames = c.enumValueRenames;
+            enumeratedSetRenames = c.enumeratedSetRenames;
+            enumeratedSetNames = c.enumeratedSetNames;
+            multiArgLambdaConstantNames = c.multiArgLambdaConstantNames;
+            machineName = c.machineName;
+            crossMachineVariableNames = c.crossMachineVariableNames;
+            crossMachineVariableLogicTypes = c.crossMachineVariableLogicTypes;
+            declaredSetNames = c.declaredSetNames;
+            sigmaRegistry = c.sigmaRegistry;
+            unionInterRegistry = c.unionInterRegistry;
+            deferredSetTypedParameterNames = c.deferredSetTypedParameterNames;
+            annotationScope = c.annotationScope;
+            nameKinds = c.nameKinds;
+            seenGlobalLogicNames = c.seenGlobalLogicNames;
+        }
+
+        public Builder variableLogicTypes(Map<String, String> v) { variableLogicTypes = v; return this; }
+        public Builder lambdaRegistry(LambdaFunctionRegistry v) { lambdaRegistry = v; return this; }
+        public Builder enumValueRenames(Map<String, String> v) { enumValueRenames = v; return this; }
+        public Builder enumeratedSetRenames(Map<String, String> v) { enumeratedSetRenames = v; return this; }
+        public Builder enumeratedSetNames(Set<String> v) { enumeratedSetNames = v; return this; }
+        public Builder crossMachineVariableNames(Set<String> v) { crossMachineVariableNames = v; return this; }
+        public Builder crossMachineVariableLogicTypes(Map<String, String> v) { crossMachineVariableLogicTypes = v; return this; }
+        public Builder declaredSetNames(Set<String> v) { declaredSetNames = v; return this; }
+        public Builder sigmaRegistry(SigmaFunctionRegistry v) { sigmaRegistry = v; return this; }
+        public Builder unionInterRegistry(UnionInterFunctionRegistry v) { unionInterRegistry = v; return this; }
+        public Builder deferredSetTypedParameterNames(Set<String> v) { deferredSetTypedParameterNames = v; return this; }
+        public Builder annotationScope(BxmlAnnotationScope v) { annotationScope = v; return this; }
+        public Builder nameKinds(Map<String, NameKind> v) { nameKinds = v; return this; }
+        public Builder seenGlobalLogicNames(Set<String> v) { seenGlobalLogicNames = v; return this; }
+
+        /** Os nomes {@code names} passam a ter o tipo {@code kind}; os outros ficam como estão. */
+        public Builder kinds(java.util.Collection<String> names, NameKind kind) {
+            Map<String, NameKind> merged = new LinkedHashMap<>(nameKinds);
+            for (String n : names) merged.put(n, kind);
+            nameKinds = merged;
+            return this;
+        }
+
+        public BxmlTranslateContext build() {
+            return new BxmlTranslateContext(
+                    types, comprehensions, variableLogicTypes, lambdaRegistry, enumValueRenames,
+                    enumeratedSetRenames, enumeratedSetNames, multiArgLambdaConstantNames, machineName,
+                    crossMachineVariableNames, crossMachineVariableLogicTypes, declaredSetNames, sigmaRegistry,
+                    unionInterRegistry, deferredSetTypedParameterNames, annotationScope, nameKinds,
+                    seenGlobalLogicNames);
+        }
     }
 }

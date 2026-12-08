@@ -590,9 +590,9 @@ public final class BxmlComprehensionRegistry {
                     .withEnumRenames(translateCtx.enumValueRenames())
                     .withEnumeratedSetRenames(translateCtx.enumeratedSetRenames())
                     .withEnumeratedSetNames(translateCtx.enumeratedSetNames())
-                    // mesma divisão constante × estado do chamador: as variáveis de estado viram
-                    // parâmetro da compreensão (ver BxmlTranslateContext#helperGlobalLogicNames)
-                    .withStateVariableNames(translateCtx.stateVariableNames());
+                    // mesma divisão constante × estado × local do chamador: as variáveis de estado e
+                    // os ligadores locais viram parâmetro (ver BxmlTranslateContext#helperGlobalLogicNames)
+                    .withNameKinds(translateCtx.nameKinds());
         }
         return ctx;
     }
@@ -635,7 +635,7 @@ public final class BxmlComprehensionRegistry {
         if (idNodes.size() == 1) {
             Element id = idNodes.get(0);
             String v = id.getAttribute("value");
-            String acslT = types.valueLogicTypeOf(id);
+            String acslT = BinderType.of(id, types);
             sb.append("        \\forall ").append(outerForall).append(acslT).append(" ").append(v).append(";\n");
             sb.append("        belongs(").append(v).append(", ").append(ref).append(") <==>\n");
             sb.append("            ").append(pred).append(";\n");
@@ -644,7 +644,7 @@ public final class BxmlComprehensionRegistry {
             for (int i = 0; i < idNodes.size(); i++) {
                 if (i > 0) forall.append(", ");
                 Element id = idNodes.get(i);
-                forall.append(types.valueLogicTypeOf(id))
+                forall.append(BinderType.of(id, types))
                         .append(" ")
                         .append(id.getAttribute("value"));
             }
@@ -723,8 +723,8 @@ public final class BxmlComprehensionRegistry {
             Element typedId = types != null ? findTypedIdByName(body, name) : null;
             String t = typedId != null ? types.variableLogicTypeOf(typedId) : null;
             t = t != null && !t.isBlank() ? t : ft[1].get(i);
-            if (ctx.stateVariableNames().contains(name)) {
-                // Parâmetro de estado: o tipo autoritativo é o da declaração da variável (o typref
+            if (ctx.isHelperParameter(name)) {
+                // Parâmetro de estado (ou ligador local): o tipo autoritativo é o da declaração da variável (o typref
                 // cru não distingue \list de relação — ex. numbers_s : seq(NAT) → POW(INTEGER*INTEGER)),
                 // na forma genérica (binder do axioma), não o nome achatado.
                 String declared = ctx.variableLogicTypes().get(name);
@@ -838,7 +838,7 @@ public final class BxmlComprehensionRegistry {
             List<String> varTypes = new ArrayList<>();
             for (Node n = vars.getFirstChild(); n != null; n = n.getNextSibling()) {
                 if (n instanceof Element id && "Id".equals(id.getLocalName())) {
-                    varTypes.add(types.valueLogicTypeOf(id));
+                    varTypes.add(BinderType.of(id, types));
                 }
             }
             if (varTypes.size() > 1) {

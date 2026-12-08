@@ -163,13 +163,9 @@ public final class BxmlTypeRegistry {
     /** {@link #acslVariableLogicTypeFromTypref} do {@code typref} de {@code node}, no ficheiro do nó. */
     public String variableLogicTypeOf(Element node) {
         int t = typrefOf(node);
-        return t < 0 ? "integer" : ofNode(node).acslVariableLogicTypeFromTypref(t);
-    }
-
-    /** {@link #acslLogicTypeForValueTypref} do {@code typref} de {@code node}, no ficheiro do nó. */
-    public String valueLogicTypeOf(Element node) {
-        int t = typrefOf(node);
-        return t < 0 ? "integer" : ofNode(node).acslLogicTypeForValueTypref(t);
+        return t < 0
+                ? AcslTypes.logicType(new BType.Unknown("nó sem typref"), this::registerCartesianRelationType)
+                : ofNode(node).acslVariableLogicTypeFromTypref(t);
     }
 
     /** {@link #structTypeElement} do {@code typref} de {@code node}, no ficheiro do nó. */
@@ -355,12 +351,6 @@ public final class BxmlTypeRegistry {
         s = s.replaceAll("_+", "_");
         s = s.replaceAll("_$", "");
         return s;
-    }
-
-    /** Tipo em lógica ACSL para valores (ex.: {@code \forall integer x}). */
-    String acslLogicTypeForValueTypref(int typref) {
-        if (typref < 0) return "integer";
-        return acslElementTypeName(getRawType(typref));
     }
 
     /**

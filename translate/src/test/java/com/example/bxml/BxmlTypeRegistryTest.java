@@ -134,7 +134,6 @@ class BxmlTypeRegistryTest {
 
         assertEquals("COR", abstractTypes.rawTypeOf(dd));
         assertEquals("integer", abstractTypes.variableLogicTypeOf(dd));
-        assertEquals("integer", abstractTypes.valueLogicTypeOf(dd));
         assertEquals(
                 "Relation<integer,integer>",
                 abstractTypes.ofNode(abstractMachine).variableLogicTypeOf(

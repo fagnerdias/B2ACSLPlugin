@@ -825,7 +825,7 @@ public final class BxmlInitialisationTranslator {
             if (vn.isBlank() || eliminated.contains(vn)) {
                 continue;
             }
-            String ty = BxmlPredicateToAcsl.acslQuantifierLogicTypeForAnyVariable(predEl, vid, ctx);
+            String ty = BinderType.of(vid, predEl == null ? null : BxmlDomUtils.firstPredChild(predEl), ctx);
             binders.add(ty + " " + vn);
         }
 
@@ -929,7 +929,7 @@ public final class BxmlInitialisationTranslator {
         }
         List<String> binders = new ArrayList<>();
         for (Map.Entry<String, Element> e : idByName.entrySet()) {
-            binders.add(BxmlPredicateToAcsl.acslQuantifierLogicTypeForAnyVariable(null, e.getValue(), ctx)
+            binders.add(BinderType.of(e.getValue(), null, ctx)
                     + " " + e.getKey());
         }
         List<String> parts = new ArrayList<>();

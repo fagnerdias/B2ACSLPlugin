@@ -323,7 +323,7 @@ final class GeneralizedQuantifierTranslator {
         }
         Element zEl = boundVarIds.get(0);
         String z = zEl.getAttribute("value");
-        String decl = lhsCtx.types().variableLogicTypeOf(zEl) + " " + z;
+        String decl = BinderType.of(zEl, guardPred, lhsCtx) + " " + z;
         String v = BxmlExpressionToAcsl.translate(varEl, lhsCtx);
         String w = BxmlExpressionToAcsl.translate(pair[0], rhsCtx);
         String q = BxmlPredicateToAcsl.translatePropertyPred(guardPred, rhsCtx);
@@ -381,7 +381,7 @@ final class GeneralizedQuantifierTranslator {
             if (!name.equals(boundVar)) {
                 renames.put(boundVar, name);
             }
-            boundVarDecls.add(lhsCtx.types().valueLogicTypeOf(boundIdEl) + " " + name);
+            boundVarDecls.add(BinderType.of(boundIdEl, guardPred, lhsCtx) + " " + name);
             point = point == null ? name : "couple(" + point + ", " + name + ")";
         }
         Set<String> pre = new LinkedHashSet<>(rhsCtx.annotationScope().preStateNames());
@@ -747,10 +747,8 @@ final class GeneralizedQuantifierTranslator {
         java.util.List<String> freeVarNames = ft[0];
         java.util.List<String> freeVarTypes = ft[1];
 
-        // acslVariableLogicTypeFromTypref (não acslLogicTypeForValueTypref): conjuntos B diferidos
-        // (ex. ISLAND) não têm tipo ACSL próprio declarado — a máquina declara-os como Set<integer>
-        // (ver RulerOfTheSeas_ISLAND), logo o elemento tem de ser 'integer', não 'island'.
-        String boundVarType = ctx.types().variableLogicTypeOf(boundVarTypref);
+        // tipo do ligador (BinderType): um conjunto B diferido (ex. ISLAND) é 'integer'
+        String boundVarType = BinderType.of(boundVarTypref, ctx.types());
 
         String name = registry.registerSet(
                 op, freeVarNames, freeVarTypes, sourceComment, boundVarType, bodyForX, dc.domainExprText());
@@ -1036,11 +1034,9 @@ final class GeneralizedQuantifierTranslator {
         java.util.List<String> freeVarNames = ft[0];
         java.util.List<String> freeVarTypes = ft[1];
 
-        // Tipo do elemento do DOMÍNIO (não de E) — para \forall x/Set<T> dom da axiomatização §4.
-        // Mesma resolução que SIGMA usa (registerSetDomainSum): deferred sets não têm tipo ACSL
-        // próprio declarado (só Set<integer>), por isso acslVariableLogicTypeFromTypref (não
-        // acslLogicTypeForValueTypref) — cai corretamente em "integer" via o seu fallback.
-        String boundVarType = ctx.types().variableLogicTypeOf(boundVarTypref);
+        // Tipo do elemento do DOMÍNIO (não de E) — para \forall x/Set<T> dom da axiomatização §4:
+        // o tipo do ligador (BinderType), como no SIGMA (registerSetDomainSum).
+        String boundVarType = BinderType.of(boundVarTypref, ctx.types());
 
         String name = registry.registerSet(
                 op, freeVarNames, freeVarTypes, sourceComment, elementType, boundVarType, bodyForX,
@@ -1237,7 +1233,7 @@ final class GeneralizedQuantifierTranslator {
         String appliedArg = null;
         for (Element boundIdEl : boundVarIds) {
             String boundVar = boundIdEl.getAttribute("value");
-            String acslT = ctx.types().valueLogicTypeOf(boundIdEl);
+            String acslT = BinderType.of(boundIdEl, guardPred, ctx);
             boundVarDecls.add(acslT + " " + boundVar);
             appliedArg = appliedArg == null ? boundVar : "couple(" + appliedArg + ", " + boundVar + ")";
         }
@@ -1369,7 +1365,7 @@ final class GeneralizedQuantifierTranslator {
         String base = v.endsWith(BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX)
                 ? v.substring(0, v.length() - BxmlAnnotationScope.PRE_STATE_PARAM_SUFFIX.length())
                 : v;
-        if (ctx.stateVariableNames().contains(base) || ctx.crossMachineVariableNames().contains(base)) {
+        if (ctx.isHelperParameter(base) || ctx.crossMachineVariableNames().contains(base)) {
             // parâmetro de estado: binder do axioma — forma genérica, não o nome achatado
             t = ctx.types().expandTupleCodomainAlias(t);
         }

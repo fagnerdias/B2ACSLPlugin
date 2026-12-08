@@ -153,153 +153,6 @@ public final class BxmlPredicateToAcsl {
         return translatePred(predElement, ctx);
     }
 
-    /**
-     * Lado direito {@code S --> T} de uma restrição {@code v : S --> T} dentro do predicado (ex.
-     * cláusula {@code WHERE} de {@code ANY_Sub}), ou {@code null}.
-     */
-    public static Element findFunctionArrowRhsForVariable(Element predRoot, String varName) {
-        if (predRoot == null || varName == null || varName.isBlank()) {
-            return null;
-        }
-        return findFunctionArrowRhsForVariable0(predRoot, varName.trim());
-    }
-
-    /**
-     * Tipo {@code logic} para quantificador {@code \\forall} (ex. {@code Function_int_int}) a partir
-     * de {@code <Pred>} e do {@code Id} da variável de {@code ANY_Sub}: usa {@code v : A --> B} no
-     * predicado; senão cai no {@code typref} (ex. {@code Relation_int_int} → {@code Function_int_int}).
-     */
-    public static String acslQuantifierLogicTypeForAnyVariable(
-            Element predParent, Element varId, BxmlTranslateContext ctx) {
-        if (varId == null || ctx == null) {
-            return "integer";
-        }
-        String name = varId.getAttribute("value");
-        if (name == null) {
-            name = "";
-        }
-        name = name.trim();
-        // predParent nulo: variável sem predicado de tipagem (ex. a de um LET); só o typref conta.
-        Element p0 = predParent == null ? null : BxmlDomUtils.firstPredChild(predParent);
-        // x : seq(T) no predicado: o ligador é uma \list<T>, como o corpo o trata (BxmlOperandShapes)
-        String sequenceType = p0 == null
-                ? null
-                : BxmlMachineVariables.sequenceTypedNames(p0, List.of(name), ctx.types()).get(name);
-        if (sequenceType != null) {
-            return sequenceType;
-        }
-        Element arrow = p0 != null ? findFunctionArrowRhsForVariable(p0, name) : null;
-        if (arrow != null) {
-            return functionArrowBinaryToAcslFunctionType(arrow, ctx.types());
-        }
-        if (BxmlTypeRegistry.hasTypref(varId)) {
-            return relationOrFallbackQuantifierType(ctx.types().variableLogicTypeOf(varId));
-        }
-        return "integer";
-    }
-
-    private static String relationOrFallbackQuantifierType(String t) {
-        if (t == null || t.isBlank()) {
-            return "integer";
-        }
-        String trimmed = t.trim();
-        // Instanciação genérica (ex.: Relation<integer,integer>) → Function<A,B>, resolvida via
-        // type Function<A,B> = Relation<A,B>; em types.acsl, para QUALQUER par A,B.
-        if (trimmed.startsWith("Relation<")) {
-            return "Function<" + trimmed.substring("Relation<".length());
-        }
-        // Nome achatado legado (codomínio/domínio tupla, declarado em par pelo TupleCodomainTypeRegistry).
-        if (trimmed.startsWith("Relation_")) {
-            return "Function_" + trimmed.substring("Relation_".length());
-        }
-        return trimmed;
-    }
-
-    private static String functionArrowBinaryToAcslFunctionType(Element arrow, BxmlTypeRegistry types) {
-        Element[] dr = BxmlExpressionToAcsl.twoDirectExpChildren(arrow);
-        if (dr[0] == null || dr[1] == null) {
-            return "Function<integer,integer>";
-        }
-        String lhs = arrowEndToBNameForProduct(dr[0]);
-        String rhs = arrowEndToBNameForProduct(dr[1]);
-        String relation = types.relationType(BType.named(lhs), BType.named(rhs));
-        return relationOrFallbackQuantifierType(relation);
-    }
-
-    /** Extremidade B de {@code -->} como nome de tipo escalar para {@link BxmlTypeRegistry}. */
-    private static String arrowEndToBNameForProduct(Element e) {
-        if (e == null) {
-            return "INTEGER";
-        }
-        String ln = e.getLocalName();
-        if ("Binary_Exp".equals(ln) && BxmlExpressionToAcsl.isIntervalBinaryExp(e)) {
-            return "INTEGER";
-        }
-        if ("Id".equals(ln)) {
-            String v = e.getAttribute("value").trim();
-            return switch (v) {
-                case "BOOL" -> "BOOL";
-                case "NAT", "NAT1", "INTEGER", "INT" -> "INTEGER";
-                default -> "INTEGER";
-            };
-        }
-        if ("Unary_Exp".equals(ln)) {
-            String u = e.getAttribute("op");
-            if ("seq".equals(u) || "iseq".equals(u)) {
-                return "INTEGER";
-            }
-        }
-        return "INTEGER";
-    }
-
-    private static Element findFunctionArrowRhsForVariable0(Element pred, String varName) {
-        if (pred == null) {
-            return null;
-        }
-        String ln = pred.getLocalName();
-        if ("Exp_Comparison".equals(ln) && isColonTypingComparison(pred)) {
-            Element[] pair = BxmlExpressionToAcsl.twoDirectExpChildren(pred);
-            if (pair[0] != null
-                    && "Id".equals(pair[0].getLocalName())
-                    && varName.equals(pair[0].getAttribute("value").trim())
-                    && pair[1] != null
-                    && BxmlExpressionToAcsl.isFunctionArrowType(pair[1])) {
-                return pair[1];
-            }
-            return null;
-        }
-        if ("Nary_Pred".equals(ln)) {
-            NodeList nl = pred.getChildNodes();
-            for (int i = 0; i < nl.getLength(); i++) {
-                Node n = nl.item(i);
-                if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element ch = (Element) n;
-                if ("Attr".equals(ch.getLocalName())) continue;
-                Element found = findFunctionArrowRhsForVariable0(ch, varName);
-                if (found != null) {
-                    return found;
-                }
-            }
-            return null;
-        }
-        if ("Unary_Pred".equals(ln)) {
-            return findFunctionArrowRhsForVariable0(BxmlDomUtils.firstPredChild(pred), varName);
-        }
-        if ("Binary_Pred".equals(ln)) {
-            Element[] pair = BxmlDomUtils.twoDirectPredChildren(pred);
-            if (pair[0] != null) {
-                Element f = findFunctionArrowRhsForVariable0(pair[0], varName);
-                if (f != null) {
-                    return f;
-                }
-            }
-            if (pair[1] != null) {
-                return findFunctionArrowRhsForVariable0(pair[1], varName);
-            }
-        }
-        return null;
-    }
-
     private static boolean isColonTypingComparison(Element cmp) {
         String op = cmp.getAttribute("op");
         return op != null && ":".equals(op.trim());
@@ -876,25 +729,6 @@ public final class BxmlPredicateToAcsl {
      * quando a testemunha é univocamente determinada — ver
      * {@link #tryExistsLetElimination(String, Element, BxmlTranslateContext)}.
      */
-    /**
-     * Tipo ACSL do binder {@code varId} de um {@code !x.(...)}/{@code #x.(...)}: o mesmo resolvedor
-     * dos binders de ANY ({@link #acslQuantifierLogicTypeForAnyVariable}: tipagem {@code x : A --> B}
-     * no corpo, senão o {@code typref}). Antes era sempre {@code integer}, e uma bijeção como em
-     * {@code #bij.(bij : IDX >->> IDX & rr = (bij ; array))} saía {@code \exists integer bij}
-     * ("incompatible types integer and Function"). Só um tipo não escalar substitui o {@code
-     * integer}, para não mudar os binders escalares que já funcionavam.
-     */
-    private static String quantifiedBinderType(Element bodyEl, Element varId, BxmlTranslateContext ctx) {
-        if (bodyEl == null) {
-            return "integer";
-        }
-        String t = acslQuantifierLogicTypeForAnyVariable(bodyEl, varId, ctx);
-        if (t == null || t.isBlank() || "integer".equals(t) || "boolean".equals(t) || "real".equals(t)) {
-            return "integer";
-        }
-        return BxmlComprehensionRegistry.isBinderSafeType(t) ? t : "integer";
-    }
-
     private static String translateQuantifiedPred(Element qp, BxmlTranslateContext ctx) {
         String type = qp.getAttribute("type");
         String quant = "!".equals(type) ? "\\forall" : "\\exists";
@@ -911,7 +745,8 @@ public final class BxmlPredicateToAcsl {
                 Element e = (Element) n;
                 if ("Attr".equals(e.getLocalName()) || !"Id".equals(e.getLocalName())) continue;
                 varNames.add(e.getAttribute("value"));
-                varDecls.add(quantifiedBinderType(bodyEl, e, ctx) + " " + e.getAttribute("value"));
+                varDecls.add(BinderType.of(e, bodyEl == null ? null : BxmlDomUtils.firstPredChild(bodyEl), ctx) + " "
+                        + e.getAttribute("value"));
             }
         }
         if (varDecls.isEmpty()) return Unsupported.marker("quantificador sem variaveis ou corpo");

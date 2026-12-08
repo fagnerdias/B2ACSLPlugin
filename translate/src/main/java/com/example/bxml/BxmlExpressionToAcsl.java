@@ -260,7 +260,7 @@ public final class BxmlExpressionToAcsl {
         String wText = translate(pair[0], ctx);
         String qText = BxmlPredicateToAcsl.translatePropertyPred(guardPred, ctx);
         String eText = translate(bodyExp, ctx);
-        String zType = ctx.types().variableLogicTypeOf(zId);
+        String zType = BinderType.of(zId, guardPred, ctx);
 
         String result = "\\forall " + zType + " " + z + "; function_apply(" + lhsText + ", " + z + ") == ("
                 + qText + " ? (" + eText + ") : function_apply(" + wText + ", " + z + "))";
@@ -788,9 +788,9 @@ public final class BxmlExpressionToAcsl {
         // nomeado com o nome lógico (RulerOfTheSeas_PLAYER, senão fica sem declaração no ghost),
         // produto como cartesian_product(..) ("A*B" não é ACSL) e conjunto de conjuntos como
         // singleton(..).
-        String witness = type instanceof BType.Pow pow
-                ? AcslTypes.witness(pow.element(), ctx.enumeratedSetRenames())
-                : "NAT";
+        String witness = AcslTypes.witness(
+                type instanceof BType.Pow pow ? pow.element() : new BType.Unknown("{} sem tipo de conjunto"),
+                ctx.enumeratedSetRenames());
         // ACSL_Lib/set_functions/empty.acsl — lógica overloaded: empty(Set<τ> witness)
         return "empty(" + witness + ")";
     }
