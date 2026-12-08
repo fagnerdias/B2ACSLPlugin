@@ -719,18 +719,17 @@ public final class GhostOperationsCiGenerator {
                 if (body == null) continue;
                 Set<String> assigned = WriteSetAnalyzer.written(body, abstractSet);
 
-                // Entrada que é um array C (B: "p : A --> B" na pré-condição): como no contrato real
-                // (BxmlOperationsTranslator#rewriteEnsuresAndLoopsForArrayBackedParams), o texto lê
-                // array_to_function_*((int*)(p), len), não o ponteiro p. A prefixação abaixo leva o
-                // símbolo e as constantes para dummy_.
-                Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> arrayParams =
-                        BxmlOperationsTranslator.inferArrayFunctionParamLengths(op, ctx);
+                // Entrada que é um array C (B: "p : A --> B" na pré-condição): como no contrato real,
+                // o Id dela sai array_to_function_*((int*)(p), len), não o ponteiro p (decidido no
+                // Id, BxmlTranslateContext#withArrayParams). A prefixação abaixo leva o símbolo e as
+                // constantes para dummy_.
+                BxmlTranslateContext opCtx =
+                        ctx.withArrayParams(BxmlOperationsTranslator.inferArrayFunctionParamLengths(op, ctx));
 
                 Element anySub = BxmlInitialisationTranslator.findTopLevelAnySub(body);
                 if (anySub != null) {
-                    String existsForm = BxmlInitialisationTranslator.translateAnySubAsExists(anySub, ctx);
+                    String existsForm = BxmlInitialisationTranslator.translateAnySubAsExists(anySub, opCtx);
                     if (existsForm == null || existsForm.isBlank()) continue;
-                    existsForm = BxmlOperationsTranslator.rewriteAcslStringForArrayBackedParams(existsForm, arrayParams);
                     // Antes da reescrita abaixo (que só troca dummy_/DRelation, a FORMA continua
                     // "\exists <Tipo> v; ..."): se o lado REAL (não-ghost) precisar de um marcador
                     // para esta cláusula (binder não-escalar, rejeitado pelo mini-DSL "function X:
@@ -781,7 +780,7 @@ public final class GhostOperationsCiGenerator {
                 List<Param> params =
                         GhostParamTypeResolver.appendOutputParametersAsPointers(GhostParamTypeResolver.listInputParameters(op), op, false);
                 List<String> ensures = new ArrayList<>();
-                BxmlInitialisationTranslator.appendEnsuresFromBody(body, ensures, ctx);
+                BxmlInitialisationTranslator.appendEnsuresFromBody(body, ensures, opCtx);
                 if (ensures.stream().anyMatch(Unsupported::in)) {
                     // corpo sem tradução: a função ghost fica só com o assigns (como o rules), para o
                     // "at return: assert ghost__op" do contrato real continuar com alvo
@@ -791,15 +790,12 @@ public final class GhostOperationsCiGenerator {
                 // contrato real: a função ghost não as atribui, e no WP elas virariam suposição.
                 ensures = new ArrayList<>(
                         GhostStateClauses.withoutRealStateOnlyClauses(ensures, assigned, logicOnlyVars));
-                BxmlOperationsTranslator.rewriteAcslListForArrayBackedParams(ensures, arrayParams);
                 List<String> ghostEnsures = new ArrayList<>();
                 for (String e : ensures) {
                     String ge =
                             isPostStatePredicateEnsure(e)
                                     ? toGhostEnsurePostState(e, abstractSet)
                                     : toGhostEnsure(e, abstractSet);
-                    ge = GhostDomainRestrictionRewriter.rewriteGhostEnsureForListDomainRestriction(
-                            ge, op, varTypes, params, ctx, concreteConstants);
                     ge = GhostNamespacePrefixer.prefixAcslLibFunctionsForGhost(ge);
                     ge = GhostNamespace.of(ctx, enumeratedSetsForGhost, concreteConstants, logicOnlyVars).apply(ge);
                     ge = stripBTypingCommentsForGhost(ge);

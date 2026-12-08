@@ -301,12 +301,13 @@ public final class BxmlOperationsTranslator {
                                     pre == null ? null : BxmlDomUtils.firstPredChild(pre),
                                     inputParameterBNames(child));
             List<String> outputParams = parseOutputParameterNames(child);
-            Map<String, ArrayFunctionParamInfo> arrayParamLens = inferArrayFunctionParamLengths(child, opCtx);
+            // entradas array C: o Id delas sai array_to_function_*(...) em todo termo lógico
+            opCtx = opCtx.withArrayParams(inferArrayFunctionParamLengths(child, opCtx));
 
             OperationRequiresResult requiresResult =
                     buildRequiresForOperation(
                             child, pre, opCtx, invariantPredicateNames, requiresOnlyPredicateNames,
-                            outputParams, arrayParamLens, separationArrayTargets);
+                            outputParams, separationArrayTargets);
             List<String> requires = requiresResult.requires();
             Set<String> funcTypedOutputs = requiresResult.funcTypedOutputs();
 
@@ -382,7 +383,6 @@ public final class BxmlOperationsTranslator {
             // como especificação não-determinística sem que rand() apareça no código gerado.
             connectionConcreteAssigns = addRandomCounterAssignIfNeeded(connectionConcreteAssigns, implOp, body);
 
-            loops = rewriteEnsuresAndLoopsForArrayBackedParams(ensures, arrayParamLens, loops);
             // Intervalo do domínio de cada saída array-backed (ex.: cc -> "MAX_COPY", de
             // "loop variant (MAX_COPY - ii) + 1"), derivado ANTES da reescrita do assigns do
             // laço para funcTypedOutputs (que já consome este mesmo padrão por laço).
@@ -607,7 +607,6 @@ public final class BxmlOperationsTranslator {
             List<String> invariantPredicateNames,
             List<String> requiresOnlyPredicateNames,
             List<String> outputParams,
-            Map<String, ArrayFunctionParamInfo> arrayParamLens,
             List<String> separationArrayTargets) {
         List<String> requires = new ArrayList<>();
         for (String inv : invariantPredicateNames) {
@@ -618,7 +617,6 @@ public final class BxmlOperationsTranslator {
         }
         if (pre != null) {
             requires.addAll(BxmlPredicateToAcsl.translatePredicateBlock(pre, opCtx));
-            rewriteAcslListForArrayBackedParams(requires, arrayParamLens);
             rewriteRequiresForOutputParameters(requires, outputParams);
         }
 
@@ -991,24 +989,6 @@ public final class BxmlOperationsTranslator {
             return new ArrayList<>(withRandom);
         }
         return connectionConcreteAssigns;
-    }
-
-    private static List<BxmlLoopTranslator.LoopContract> rewriteEnsuresAndLoopsForArrayBackedParams(
-            List<String> ensures,
-            Map<String, ArrayFunctionParamInfo> arrayParamLens,
-            List<BxmlLoopTranslator.LoopContract> loops) {
-        rewriteAcslListForArrayBackedParams(ensures, arrayParamLens);
-        if (!arrayParamLens.isEmpty() && !loops.isEmpty()) {
-            List<BxmlLoopTranslator.LoopContract> rewrittenLoops = new ArrayList<>();
-            for (BxmlLoopTranslator.LoopContract lc : loops) {
-                List<String> inv = lc.invariant().stream()
-                        .map(s -> rewriteAcslStringForArrayBackedParams(s, arrayParamLens))
-                        .toList();
-                rewrittenLoops.add(lc.withInvariantAndAssigns(inv, lc.assigns()));
-            }
-            return rewrittenLoops;
-        }
-        return loops;
     }
 
     private static FunctionTypedOutputHandling finalizeFunctionTypedOutputHandling(
@@ -1553,46 +1533,11 @@ public final class BxmlOperationsTranslator {
         String castType() {
             return boolCodomain ? "_Bool" : "int";
         }
-    }
 
-    /**
-     * Em operações cuja entrada concreta é array/pointer representando função total em B
-     * ({@code xx : A --> B}), reescreve chamadas de contrato que esperam {@code Function_int_int}
-     * para usar {@code array_to_function_int(xx, len)}/{@code array_to_function_bool(xx, len)}.
-     */
-    /**
-     * Reescreve em {@code strings} todas as ocorrências de parâmetros array-backed ({@code param}
-     * como palavra isolada) para {@code array_to_function_int(param, len)}/{@code
-     * array_to_function_bool(param, len)}. Não re-envolve se já está dentro de {@code
-     * array_to_function_int(}/{@code array_to_function_bool(}.
-     */
-    static void rewriteAcslListForArrayBackedParams(
-            List<String> strings, Map<String, ArrayFunctionParamInfo> infoByParam) {
-        if (strings == null || strings.isEmpty() || infoByParam == null || infoByParam.isEmpty()) {
-            return;
+        /** O ponteiro C {@code cText} como função lógica: {@code fn((T*)(cText), len)}. */
+        String wrap(String cText) {
+            return functionName() + "((" + castType() + "*)(" + cText + "), " + lengthExpr + ")";
         }
-        for (int i = 0; i < strings.size(); i++) {
-            strings.set(i, rewriteAcslStringForArrayBackedParams(strings.get(i), infoByParam));
-        }
-    }
-
-    static String rewriteAcslStringForArrayBackedParams(
-            String s, Map<String, ArrayFunctionParamInfo> infoByParam) {
-        if (s == null || s.isBlank() || infoByParam == null || infoByParam.isEmpty()) return s;
-        for (Map.Entry<String, ArrayFunctionParamInfo> e : infoByParam.entrySet()) {
-            String p = e.getKey();
-            ArrayFunctionParamInfo info = e.getValue();
-            String fn = info.functionName();
-            // Substitui ocorrências isoladas de p que não estejam já dentro de array_to_function_*(
-            // Cast (int*)/(_Bool*) explícito: p pode ser um tipo inteiro C mais estreito que "int"
-            // (ex.: uint8_t *p_trame, domínio B uint8_t) — sem o cast, "invalid implicit conversion
-            // from 'uint8_t *' to 'int *'" no -acsl-import (mesmo cast já usado no caminho de
-            // variáveis concretas array-backed, ver ArrayFunctionParamInfo#castType).
-            s = s.replaceAll(
-                    "(?<!array_to_function_int\\()(?<!array_to_function_bool\\()\\b" + Pattern.quote(p) + "\\b",
-                    fn + "((" + info.castType() + "*)(" + p + "), " + info.lengthExpr() + ")");
-        }
-        return s;
     }
 
     static Map<String, ArrayFunctionParamInfo> inferArrayFunctionParamLengths(

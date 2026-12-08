@@ -705,6 +705,14 @@ public final class BxmlExpressionToAcsl {
                 // construtores genéricos (CValueToLogic), como no rules.
                 // constante/variável do projeto pelo nome lógico (ProjectSymbolTable, E5)
                 String base = translateBNamedConstant(ctx.logicalName(idVal));
+                // parâmetro de entrada array C (p : D --> R na pré-condição): num termo lógico é a
+                // função array_to_function_*((T*)(p), len), decidido aqui, no próprio Id (E6e)
+                BxmlOperationsTranslator.ArrayFunctionParamInfo array = ctx.arrayParams().get(idVal);
+                if (array != null
+                        && !ctx.annotationScope().inHelperBody()
+                        && CValueToLogic.isCParameterOrLocal(exp)) {
+                    base = array.wrap(base);
+                }
                 yield ctx.annotationScope().render(idVal, base, isPreState);
             }
             case "Integer_Literal" -> exp.getAttribute("value");
