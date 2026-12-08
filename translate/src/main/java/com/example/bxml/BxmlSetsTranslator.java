@@ -412,23 +412,24 @@ public final class BxmlSetsTranslator {
     public static Map<String, String> buildEnumRenamesWithSees(
             Element machineEl, List<Element> mergedMachineElements, Path bxmlDirectory,
             BxmlSeesGraph seesGraph, BxmlImportsGraph importsGraph) {
-        LinkedHashMap<String, String> merged =
-                new LinkedHashMap<>(buildEnumRenames(machineEl));
-        if (bxmlDirectory == null || !Files.isDirectory(bxmlDirectory)) {
-            return merged;
-        }
-        for (String dep : dependencyMachineNamesForTranslation(
-                machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
-            if (p == null || !Files.isRegularFile(p)) {
-                continue;
+        // O valor declarado pela própria cadeia vence o de uma dependência transitiva com o mesmo
+        // nome (que ela não vê: no B uma máquina não enxerga duas declarações), como os conjuntos.
+        LinkedHashMap<String, String> merged = new LinkedHashMap<>();
+        if (bxmlDirectory != null && Files.isDirectory(bxmlDirectory)) {
+            for (String dep : dependencyMachineNamesForTranslation(
+                    machineEl, mergedMachineElements, seesGraph, importsGraph)) {
+                Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
+                if (p == null || !Files.isRegularFile(p)) {
+                    continue;
+                }
+                try {
+                    merged.putAll(buildEnumRenames(BxmlDocumentLoader.parseMachineElement(p)));
+                } catch (Exception ignored) {
+                    // ignora dependência inacessível
+                }
             }
-            try {
-                merged.putAll(buildEnumRenames(BxmlDocumentLoader.parseMachineElement(p)));
-            } catch (Exception ignored) {
-                // ignora dependência inacessível
-            }
         }
+        merged.putAll(buildEnumRenames(machineEl));
         return merged;
     }
 
@@ -925,39 +926,11 @@ public final class BxmlSetsTranslator {
         return renames;
     }
 
-    public static String formatSetsBlock(Element machineEl) {
-        return formatSetsBlock(machineEl, List.of());
-    }
-
     /**
-     * Overload com dependências: para conjuntos enumerados herdados via SEES/IMPORTS, usa o prefixo
-     * C da máquina que define o conjunto (acessível globalmente no Frama-C) em vez do prefixo da
-     * máquina atual (presente em apenas um arquivo C).
+     * {@code axiomatic <Raiz>_sets}: os conjuntos da cadeia (eixo ES), com os valores enumerados
+     * {@code <Raiz>__v} do conjunto que os declara.
      */
-    public static String formatSetsBlock(
-            Element machineEl, List<Element> mergedMachineElements, Path bxmlDirectory) {
-        return formatSetsBlock(machineEl, mergedMachineElements, bxmlDirectory, null, null);
-    }
-
-    /** Como acima, mas fecha SEES/IMPORTS transitivamente quando os grafos são fornecidos. */
-    public static String formatSetsBlock(
-            Element machineEl, List<Element> mergedMachineElements, Path bxmlDirectory,
-            BxmlSeesGraph seesGraph, BxmlImportsGraph importsGraph) {
-        List<Element> depMachineEls = new ArrayList<>();
-        if (bxmlDirectory != null && Files.isDirectory(bxmlDirectory)) {
-            for (String dep : dependencyMachineNamesForTranslation(
-                    machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-                Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
-                if (p == null || !Files.isRegularFile(p)) continue;
-                try {
-                    depMachineEls.add(BxmlDocumentLoader.parseMachineElement(p));
-                } catch (Exception ignored) {}
-            }
-        }
-        return formatSetsBlock(machineEl, depMachineEls);
-    }
-
-    public static String formatSetsBlock(Element machineEl, List<Element> depMachineEls) {
+    public static String formatSetsBlock(Element machineEl) {
         List<OwnedSet> sets = ownedSets(machineEl);
         if (sets.isEmpty()) return "";
         String machineName = sets.get(0).owner();
@@ -965,7 +938,7 @@ public final class BxmlSetsTranslator {
         List<String> logics = new ArrayList<>();
         List<String> axioms = new ArrayList<>();
         for (OwnedSet os : sets) {
-            appendOneSetTranslation(os.setEl(), machineName, depMachineEls, logics, axioms);
+            appendOneSetTranslation(os.setEl(), machineName, logics, axioms);
         }
         if (logics.isEmpty()) return "";
 
@@ -981,8 +954,7 @@ public final class BxmlSetsTranslator {
     }
 
     private static void appendOneSetTranslation(
-            Element setEl, String machineName, List<Element> depMachineEls,
-            List<String> logics, List<String> axioms) {
+            Element setEl, String machineName, List<String> logics, List<String> axioms) {
         // Nome do conjunto (primeiro <Id> filho direto de <Set>)
         String setName = null;
         NodeList setChildren = setEl.getChildNodes();
@@ -1005,22 +977,20 @@ public final class BxmlSetsTranslator {
             }
         }
 
-        // Valores enumerados — usa prefixo C do dono real do conjunto (dep que o define)
         if (setName == null) return;
-        appendEnumeratedSetValues(setEl, setName, machineName, depMachineEls, logics, axioms);
+        appendEnumeratedSetValues(setEl, setName, machineName, logics, axioms);
     }
 
     private static void appendEnumeratedSetValues(
-            Element setEl, String setName, String machineName, List<Element> depMachineEls,
-            List<String> logics, List<String> axioms) {
+            Element setEl, String setName, String machineName, List<String> logics, List<String> axioms) {
         String acslSetName = enumeratedSetAcslName(machineName, setName);
         Element enumEl = BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values");
         if (enumEl == null) return;
 
-        // Prefixo C: dependência que também define o mesmo conjunto (acessível globalmente
-        // no Frama-C por estar em múltiplos .c), ou a própria máquina se não houver.
-        String valueMachineName = findSetOwnerMachineName(setName, depMachineEls);
-        if (valueMachineName == null) valueMachineName = machineName;
+        // Os valores são do conjunto declarado, cujo dono é a raiz (M__v, o enumerador do C): uma
+        // dependência que declara um conjunto de mesmo nome (fuel_level: ALARM_STATUS em ctx e em
+        // entry_point) declara outro conjunto, que a máquina não vê.
+        String valueMachineName = machineName;
 
         List<String> prefixedVals = new ArrayList<>();
         NodeList enumChildren = enumEl.getChildNodes();
@@ -1057,15 +1027,5 @@ public final class BxmlSetsTranslator {
         axioms.add(ax.toString());
     }
 
-    private static String findSetOwnerMachineName(String setName, List<Element> depMachineEls) {
-        for (Element depEl : depMachineEls) {
-            for (EnumeratedSetInfo info : listEnumeratedSets(depEl)) {
-                if (setName.equals(info.setName())) {
-                    return info.machineName();
-                }
-            }
-        }
-        return null;
-    }
 
 }

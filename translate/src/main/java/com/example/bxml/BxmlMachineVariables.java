@@ -292,11 +292,12 @@ public final class BxmlMachineVariables {
      * Ghost só quando alguma variável da raiz não vive no C (GHOST na tabela de identidade de
      * {@link VariableStorageResolver}): uma variável abstrata refinada por colagem com outra camada
      * ou com uma máquina importada. Se todas são C_OWN (declaradas CONCRETE nalguma camada), o
-     * estado é o do C e não há camada ghost.
+     * estado é o do C e não há camada ghost. Variáveis homônimas de uma máquina instanciada
+     * ({@link VariableStorageResolver#homonymousNames}) são o estado do dono e não contam.
      */
     public static boolean needsGhostAbstraction(
             Element abstractMachineEl, List<Element> mergedMachineElements) {
-        if (abstractMachineEl == null || declaredVariableNames(abstractMachineEl).isEmpty()) {
+        if (abstractMachineEl == null || VariableStorageResolver.ownVariableNames(abstractMachineEl).isEmpty()) {
             return false;
         }
         return !VariableStorageResolver.rootStateIsConcrete(abstractMachineEl, mergedMachineElements);

@@ -822,7 +822,8 @@ public final class BxmlExpressionToAcsl {
                 // Variável/parâmetro C (int, enum) sai sem cast: o Frama-C promove o valor para
                 // integer na comparação e no belongs. O cast só entra onde a tipagem exige, nos
                 // construtores genéricos (CValueToLogic), como no rules.
-                String base = translateBNamedConstant(idVal);
+                // constante/variável do projeto pelo nome lógico (ProjectSymbolTable, E5)
+                String base = translateBNamedConstant(ctx.logicalName(idVal));
                 yield ctx.annotationScope().render(idVal, base, isPreState);
             }
             case "Integer_Literal" -> exp.getAttribute("value");

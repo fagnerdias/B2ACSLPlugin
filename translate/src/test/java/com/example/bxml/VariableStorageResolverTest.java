@@ -107,8 +107,8 @@ class VariableStorageResolverTest {
         assertEquals(Storage.C_OWN, t.get("contagem").storage());
         assertTrue(t.get("contagem").declaringLayer() == r1);
         assertTrue(t.get("modo").declaringLayer() == i);
-        assertEquals(java.util.Set.of("contagem"), VariableStorageResolver.declaredBelowRoot(s0, List.of(r1, i)));
-        assertTrue(VariableStorageResolver.allRootVariablesDeclaredBelowRoot(s0, List.of(r1, i)));
+        assertEquals(java.util.Set.of("contagem"), VariableStorageResolver.declaredOutsideRoot(s0, List.of(r1, i)));
+        assertTrue(VariableStorageResolver.allRootVariablesDeclaredOutsideRoot(s0, List.of(r1, i)));
         // todo o estado da raiz é C: sem camada ghost
         assertFalse(BxmlMachineVariables.needsGhostAbstraction(s0, List.of(r1, i)));
         // o refinamento não redeclara contagem; a implementação não redeclara nada

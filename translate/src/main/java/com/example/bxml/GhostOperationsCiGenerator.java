@@ -109,7 +109,40 @@ public final class GhostOperationsCiGenerator {
         }
         String machineName = abstractMachineEl.getAttribute("name");
         if (machineName == null || machineName.isBlank()) return;
+        // A seção é montada com os nomes B e qualificada no fim (ProjectSymbolTable, E5)
+        ProjectSymbolTable.suspendQualification();
+        String section;
+        try {
+            section = buildSection(cDir, abstractMachineEl, gluing, bxmlDirectory, mergedMachineElements,
+                    seesGraph, importsGraph, machineName);
+        } finally {
+            ProjectSymbolTable.resumeQualification();
+        }
+        if (section == null) return;
+        Files.createDirectories(cDir);
+        // ACRESCENTA: write() é chamado uma vez por máquina que precisa de abstração ghost no
+        // mesmo projeto (ver B2ACSLPipeline, que apaga o ficheiro uma única vez ANTES do loop
+        // sobre as máquinas). Sobrescrever aqui perderia o conteúdo de máquinas já processadas.
+        // O bloco "axiomatic dummy_ghost { ... }" (boilerplate genérico repetido por chamada) é
+        // fundido num só logo depois, em mergeDuplicateDummyGhostBlocks.
+        Files.writeString(
+                target,
+                ProjectSymbolTable.qualifyGhostSection(machineName, section),
+                StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND);
+    }
 
+    /** Texto da seção ghost de {@code abstractMachineEl}, ou {@code null} sem operações ghost. */
+    private static String buildSection(
+            Path cDir,
+            Element abstractMachineEl,
+            Map<String, String> gluing,
+            Path bxmlDirectory,
+            List<Element> mergedMachineElements,
+            BxmlSeesGraph seesGraph,
+            BxmlImportsGraph importsGraph,
+            String machineName) {
         BxmlTranslateContext ctx =
                 BxmlTranslateContext.forMachine(abstractMachineEl, gluing)
                         .withLambdaRegistry(new LambdaFunctionRegistry())
@@ -126,13 +159,13 @@ public final class GhostOperationsCiGenerator {
                         .withEnumeratedSetNames(
                                 BxmlSetsTranslator.buildEnumeratedSetNames(abstractMachineEl));
         // Variáveis colapsadas na implementação (mesmo nome abstrata/concreta, array-backed — ver
-        // VariableStorageResolver#declaredBelowRoot) não têm ghost_<v>/
+        // VariableStorageResolver#declaredOutsideRoot) não têm ghost_<v>/
         // dummy_ghost_<v>: usam só a definição direta array-backed da camada da implementação, sem
         // camada ghost paralela. Excluídas aqui em bloco, upstream de tudo (ghost_<v> C global,
         // dummy_ghost_<v> axiomático, e a deteção de "atribuída" em buildGhostOperations), para não
         // ter de replicar o filtro em cada função abaixo.
         Set<String> collapsedVariableNames =
-                VariableStorageResolver.declaredBelowRoot(
+                VariableStorageResolver.declaredOutsideRoot(
                         abstractMachineEl, mergedMachineElements);
         List<String> abstractVarNames =
                 listAbstractVariableNames(abstractMachineEl).stream()
@@ -211,7 +244,7 @@ public final class GhostOperationsCiGenerator {
                         abstractConstParams);
         if (ghostOps.isEmpty()) {
             // Idem: não apagar — ver comentário no early-return acima.
-            return;
+            return null;
         }
 
         StringBuilder sb = new StringBuilder();
@@ -310,19 +343,7 @@ public final class GhostOperationsCiGenerator {
                     new LinkedHashSet<>(RecordVariableFields.expand(abstractMachineEl, go.assignsAbstract()));
             sb.append(new GhostOp(go.cName(), go.params(), assigns, go.ghostEnsures()).format());
         }
-
-        Files.createDirectories(cDir);
-        // ACRESCENTA: write() é chamado uma vez por máquina que precisa de abstração ghost no
-        // mesmo projeto (ver B2ACSLPipeline, que apaga o ficheiro uma única vez ANTES do loop
-        // sobre as máquinas). Sobrescrever aqui perderia o conteúdo de máquinas já processadas.
-        // O bloco "axiomatic dummy_ghost { ... }" (boilerplate genérico repetido por chamada) é
-        // fundido num só logo depois, em mergeDuplicateDummyGhostBlocks.
-        Files.writeString(
-                target,
-                sb.toString(),
-                StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.APPEND);
+        return sb.toString();
     }
 
     /** Casa um bloco {@code /*@ axiomatic dummy_ghost { ... } *&#47;} inteiro (sem chavetas aninhadas dentro). */

@@ -251,6 +251,15 @@ public final class B2ACSLPipeline {
     }
 
     public static GenerationResult generate(Path bdpPath) throws Exception {
+        try {
+            return generateWithSymbolTable(bdpPath);
+        } finally {
+            // a tabela de símbolos é do projeto desta execução: não vaza para a próxima (comparator, testes)
+            com.example.bxml.ProjectSymbolTable.clear();
+        }
+    }
+
+    private static GenerationResult generateWithSymbolTable(Path bdpPath) throws Exception {
         com.example.bxml.TranslationWarnings.reset();
         Path bdp = bdpPath.toAbsolutePath().normalize();
         if (!Files.isDirectory(bdp)) {
@@ -304,57 +313,16 @@ public final class B2ACSLPipeline {
                 return GenerationResult.failed(3, bdp);
             }
         }
-        // Pré-passo: regista qual máquina primeiro reivindica cada nome de variável abstrata,
-        // entre as máquinas que precisam de abstração ghost — detecta colisões de nome entre
-        // máquinas B SEM relação SEES/IMPORTS entre si que coincidentemente usam o mesmo nome de
-        // variável (ex.: "enregistrementCroisillon" em rmc_deplacement/rmc_deplacement_1/
-        // rmc_entrees no projeto railmap). Sem isto, ghost_operations.ci e os .acsl de cada
-        // máquina acabam com MAIS DE UMA declaração global do MESMO símbolo lógico — o Frama-C
-        // rejeita com "already declared with the same profile" quando os tipos divergem, e
-        // quando calham a bater tipo (aceite silenciosamente) as duas máquinas ficam a partilhar
-        // sem querer um único símbolo ghost. Ordem de iteração = ordem de "machines" abaixo, logo
-        // determinística: a 1ª máquina a reivindicar um nome mantém-no tal-e-qual (sem
-        // qualificação, comportamento inalterado); só a 2ª+ ocorrência do MESMO nome é
-        // qualificada (ver qualifyCollidingGhostNamesInAppendedSection/qualifyCollidingRealAcslNames
-        // abaixo) — projetos sem nenhuma colisão (a esmagadora maioria) ficam byte-a-byte iguais.
-        Map<String, String> machineByOwnedVarName = new HashMap<>();
-        for (MachineFile mf : machines) {
-            Element mr = mf.machine().getMachineElement();
-            if (AcslGenerator.getAbstractionReferenceName(mr).isPresent()) {
-                continue;
-            }
-            String machineName = mf.machine().getMachineName();
-            List<Element> mergedEls = new ArrayList<>();
-            for (Path mp : mergePathsByRootAbstract.getOrDefault(machineName, List.of())) {
-                mergedEls.add(AcslGenerator.parseMachineElement(mp));
-            }
-            if (!BxmlMachineVariables.needsGhostAbstraction(mr, mergedEls)
-                    && !GhostOperationsCiGenerator.machineHasAnySubOperations(mr)) {
-                continue;
-            }
-            for (String v : ownAbstractVariableNames(mr, mergedEls)) {
-                machineByOwnedVarName.putIfAbsent(v, machineName);
-            }
-        }
-        // Idem para os nomes lógicos REAIS de cada .acsl (não só os ghost acima): as variáveis
-        // próprias da raiz (também as colapsadas na implementação, "logic T v = M__v") e as
-        // variáveis novas dos refinamentos fundidos. lunh: Luhn declara sum_now (Luhn_sum) e
-        // Luhn_1, importada, também (colapsada em Luhn_1_i) — sem qualificar a de Luhn_1 (como o
-        // B2ACSLRules faz, Luhn_1__sum_now) o -acsl-import rejeita "already declared".
-        Map<String, String> machineByRealVarName = new HashMap<>();
-        for (MachineFile mf : machines) {
-            Element mr = mf.machine().getMachineElement();
-            if (AcslGenerator.getAbstractionReferenceName(mr).isPresent()) {
-                continue;
-            }
-            String machineName = mf.machine().getMachineName();
-            List<Element> mergedEls = new ArrayList<>();
-            for (Path mp : mergePathsByRootAbstract.getOrDefault(machineName, List.of())) {
-                mergedEls.add(AcslGenerator.parseMachineElement(mp));
-            }
-            for (String v : realLogicVariableNames(mr, mergedEls)) {
-                machineByRealVarName.putIfAbsent(v, machineName);
-            }
+        // Identidade de constantes e variáveis do projeto (eixo E5): homonímia com máquinas
+        // instanciadas e qualificação <Dono>_v de símbolos distintos de mesmo nome, decididas uma vez
+        // antes de gerar qualquer máquina (substitui a reivindicação "primeira máquina fica com o
+        // nome" e a renomeação por regex do .acsl e da seção ghost já gerados).
+        try {
+            com.example.bxml.ProjectSymbolTable.install(
+                    com.example.bxml.ProjectSymbolTable.build(componentGraph, cDir));
+        } catch (IllegalStateException e) {
+            System.err.println("[B2ACSL] " + e.getMessage());
+            return GenerationResult.failed(3, bdp);
         }
 
         // Limpa antes do loop: GhostOperationsCiGenerator.write() ACRESCENTA (não sobrescreve) a
@@ -378,12 +346,6 @@ public final class B2ACSLPipeline {
                 continue;
             }
             anyNeedsGhost = true;
-            Set<String> collidingVars =
-                    collidingAbstractVarNames(mr, mergedEls, machineName, machineByOwnedVarName);
-            String ghostCiBefore =
-                    Files.isRegularFile(ghostCiTargetPath)
-                            ? Files.readString(ghostCiTargetPath, StandardCharsets.UTF_8)
-                            : "";
             // write() ACRESCENTA ao ghost_operations.ci (não sobrescreve): num projeto com VÁRIAS
             // máquinas a precisar de abstração ghost (ex.: Customer_estr tem Customer E Set), cada
             // chamada usava Files.writeString sem APPEND, e só a ÚLTIMA máquina processada
@@ -394,10 +356,6 @@ public final class B2ACSLPipeline {
             // só logo a seguir ao loop, para não duplicar "type DSet<A>;" etc.
             GhostOperationsCiGenerator.write(
                     cDir, mr, invariantGluingSubstitutions, bdp, mergedEls, seesGraph, importsGraph);
-            if (!collidingVars.isEmpty()) {
-                qualifyCollidingGhostNamesInAppendedSection(
-                        ghostCiTargetPath, ghostCiBefore, machineName, collidingVars);
-            }
         }
         if (!anyNeedsGhost) {
             Files.deleteIfExists(GhostOperationsCiGenerator.targetPath(cDir));
@@ -502,22 +460,6 @@ public final class B2ACSLPipeline {
                                 libIncludeCarrierMachineName,
                                 libIncludeScanRootMachineName,
                                 libScanExtraText);
-                if (acsl.isPresent()) {
-                    List<Element> mergedEls = new ArrayList<>();
-                    for (Path mp : mergePaths) {
-                        mergedEls.add(AcslGenerator.parseMachineElement(mp));
-                    }
-                    Set<String> collidingVars =
-                            new LinkedHashSet<>(collidingAbstractVarNames(
-                                    machineRoot, mergedEls, machineName, machineByOwnedVarName));
-                    for (String v : realLogicVariableNames(machineRoot, mergedEls)) {
-                        String owner = machineByRealVarName.get(v);
-                        if (owner != null && !owner.equals(machineName)) collidingVars.add(v);
-                    }
-                    if (!collidingVars.isEmpty()) {
-                        qualifyCollidingRealAcslNames(acsl.get(), machineName, collidingVars);
-                    }
-                }
                 acsl.ifPresent(p -> acslByMachineName.put(machineName, p));
             }
             // helpers SIGMA/lambda/UNION do ghost na forma do rules: chamada dummy_<nome real> e só a
@@ -643,128 +585,6 @@ public final class B2ACSLPipeline {
         System.out.println("[B2ACSL] [MOCK] Arquivos C: " + cFiles.size());
         System.out.println("[B2ACSL] [MOCK] Simulando acsl-importer + WP -> OK");
         return 0;
-    }
-
-    /**
-     * Nomes das variáveis abstratas PRÓPRIAS de {@code machineEl} (excluindo as colapsadas na
-     * implementação — ver {@link VariableStorageResolver#declaredBelowRoot}),
-     * exatamente como {@link GhostOperationsCiGenerator#write} as calcula internamente — reutilizado
-     * aqui para o pré-passo de deteção de colisão de nomes entre máquinas (ver comentário acima do
-     * loop que constrói {@code machineByOwnedVarName}).
-     */
-    private static List<String> ownAbstractVariableNames(
-            Element machineEl, List<Element> mergedMachineElements) {
-        Set<String> collapsed =
-                com.example.bxml.VariableStorageResolver.declaredBelowRoot(
-                        machineEl, mergedMachineElements);
-        return GhostOperationsCiGenerator.listAbstractVariableNames(machineEl).stream()
-                .filter(v -> !collapsed.contains(v))
-                .toList();
-    }
-
-    /**
-     * Nomes lógicos de variável que o {@code .acsl} da raiz {@code machineEl} declara: as variáveis
-     * próprias (abstratas, inclusive as colapsadas na implementação) e as variáveis novas dos
-     * refinamentos fundidos (as que ganham {@code return_valid_v}).
-     */
-    private static Set<String> realLogicVariableNames(Element machineEl, List<Element> mergedMachineElements) {
-        Set<String> out = new LinkedHashSet<>(GhostOperationsCiGenerator.listAbstractVariableNames(machineEl));
-        for (com.example.bxml.BxmlConnectionAcsl.Link link
-                : com.example.bxml.BxmlConnectionAcsl.plan(machineEl, mergedMachineElements)) {
-            out.add(link.variable());
-        }
-        return out;
-    }
-
-    /**
-     * Variáveis abstratas PRÓPRIAS de {@code machineEl} cujo nome já foi reivindicado por OUTRA
-     * máquina em {@code machineByOwnedVarName} — candidatas a qualificação (ver {@link
-     * #qualifyCollidingGhostNamesInAppendedSection}/{@link #qualifyCollidingRealAcslNames}).
-     */
-    private static Set<String> collidingAbstractVarNames(
-            Element machineEl,
-            List<Element> mergedMachineElements,
-            String machineName,
-            Map<String, String> machineByOwnedVarName) {
-        Set<String> colliding = new LinkedHashSet<>();
-        for (String v : ownAbstractVariableNames(machineEl, mergedMachineElements)) {
-            String owner = machineByOwnedVarName.get(v);
-            if (owner != null && !owner.equals(machineName)) {
-                colliding.add(v);
-            }
-        }
-        return colliding;
-    }
-
-    /**
-     * Qualifica, com o prefixo {@code <machineName>__}, as referências ghost ({@code dummy_<v>}/
-     * {@code ghost_<v>}) de {@code collidingVars} — mas SÓ dentro do trecho que a chamada a {@link
-     * GhostOperationsCiGenerator#write} que acabou de correr ACRESCENTOU a {@code ghostCiPath}
-     * (identificado por {@code ghostCiTextBeforeWrite}, o conteúdo do ficheiro capturado
-     * imediatamente antes dessa chamada — {@code write()} só faz append, nunca reescreve o que já lá
-     * estava). Evita renomear a ocorrência já existente (bare, da 1ª máquina a reivindicar o nome)
-     * doutra secção do ficheiro.
-     */
-    private static void qualifyCollidingGhostNamesInAppendedSection(
-            Path ghostCiPath, String ghostCiTextBeforeWrite, String machineName, Set<String> collidingVars)
-            throws IOException {
-        if (!Files.isRegularFile(ghostCiPath)) {
-            return;
-        }
-        String full = Files.readString(ghostCiPath, StandardCharsets.UTF_8);
-        if (full.length() <= ghostCiTextBeforeWrite.length()) {
-            return;
-        }
-        String head = full.substring(0, ghostCiTextBeforeWrite.length());
-        String tail = full.substring(ghostCiTextBeforeWrite.length());
-        String qualifiedTail = tail;
-        for (String v : collidingVars) {
-            String suffix = machineName + "__" + v;
-            qualifiedTail =
-                    Pattern.compile("\\bdummy_" + Pattern.quote(v) + "\\b")
-                            .matcher(qualifiedTail)
-                            .replaceAll(Matcher.quoteReplacement("dummy_" + suffix));
-            qualifiedTail =
-                    Pattern.compile("\\bghost_" + Pattern.quote(v) + "\\b")
-                            .matcher(qualifiedTail)
-                            .replaceAll(Matcher.quoteReplacement("ghost_" + suffix));
-        }
-        if (!qualifiedTail.equals(tail)) {
-            Files.writeString(ghostCiPath, head + qualifiedTail, StandardCharsets.UTF_8);
-        }
-    }
-
-    /**
-     * Qualifica, com o prefixo {@code <machineName>__}, as declarações/referências do símbolo lógico
-     * real ({@code <v>}) e do respetivo helper {@code dummy_ghost_<v>} (usado na cláusula
-     * {@code reads}) de {@code collidingVars}, dentro do {@code .acsl} já gerado para esta máquina —
-     * mesmo problema que {@link #qualifyCollidingGhostNamesInAppendedSection}, mas do lado REAL
-     * (não-isolado): cada máquina declara {@code logic <T> <v> reads dummy_ghost_<v>;} no seu
-     * PRÓPRIO {@code .acsl}, e todos os {@code .acsl} do projeto são carregados juntos numa ÚNICA
-     * invocação {@code -acsl-import} (sem isolamento de namespace por ficheiro) — confirmado que sem
-     * esta qualificação o Frama-C rejeita com o mesmo "already declared with the same profile" que
-     * o lado ghost, só que mais tarde. {@code dummy_ghost_<v>} é substituído PRIMEIRO: a boundary
-     * regex do passo seguinte (bare {@code <v>}) não volta a casar dentro do resultado já
-     * qualificado (o "_" antes de {@code <v>} em "...__<v>" nunca é fronteira de palavra).
-     */
-    private static void qualifyCollidingRealAcslNames(
-            Path acslFile, String machineName, Set<String> collidingVars) throws IOException {
-        String content = Files.readString(acslFile, StandardCharsets.UTF_8);
-        String updated = content;
-        for (String v : collidingVars) {
-            String suffix = machineName + "__" + v;
-            updated =
-                    Pattern.compile("\\bdummy_ghost_" + Pattern.quote(v) + "\\b")
-                            .matcher(updated)
-                            .replaceAll(Matcher.quoteReplacement("dummy_ghost_" + suffix));
-            updated =
-                    Pattern.compile("\\b" + Pattern.quote(v) + "\\b")
-                            .matcher(updated)
-                            .replaceAll(Matcher.quoteReplacement(suffix));
-        }
-        if (!updated.equals(content)) {
-            Files.writeString(acslFile, updated, StandardCharsets.UTF_8);
-        }
     }
 
     /**

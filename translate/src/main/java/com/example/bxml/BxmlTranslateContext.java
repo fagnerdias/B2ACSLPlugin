@@ -37,6 +37,26 @@ public record BxmlTranslateContext(
     }
 
     /**
+     * Nome lógico do identificador B {@code bName} nesta máquina ({@link ProjectSymbolTable}, E5):
+     * {@code <Dono>_v} quando outro símbolo distinto tem o mesmo nome. Num corpo de helper uma
+     * variável de estado é parâmetro de mesmo nome B e fica como está.
+     */
+    public String logicalName(String bName) {
+        if (annotationScope.inHelperBody() && stateVariableNames.contains(bName)) return bName;
+        return ProjectSymbolTable.logicalNameOrSelf(machineName, bName);
+    }
+
+    /** Argumentos de chamada de um helper com os parâmetros {@code names}, pelos nomes lógicos. */
+    public String helperArgs(java.util.List<String> names) {
+        return annotationScope.helperArgs(names, this::logicalName);
+    }
+
+    /** Argumento de chamada de um helper para o parâmetro {@code name}, pelo nome lógico. */
+    public String helperArg(String name) {
+        return annotationScope.helperArg(name, this::logicalName);
+    }
+
+    /**
      * Retorna uma cópia com os nomes lógicos globais das máquinas vistas (constantes e conjuntos):
      * uma lambda os lê pelo nome global, sem recebê-los como parâmetro.
      */

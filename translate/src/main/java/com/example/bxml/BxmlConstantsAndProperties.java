@@ -34,7 +34,7 @@ public final class BxmlConstantsAndProperties {
      * {@code ABSTRACT_CONSTANTS} (ou já concretizado por uma camada de refinamento anterior) — em B
      * isso é apenas a mesma constante sendo refinada (não uma segunda entidade), então redeclará-la
      * causaria "already declared with the same profile" no Frama-C. Ao contrário de variáveis (ver
-     * {@code VariableStorageResolver#declaredBelowRoot}), constantes nunca
+     * {@code VariableStorageResolver#declaredOutsideRoot}), constantes nunca
      * precisam de dupla representação ghost/array — omitir a redeclaração é sempre correto, não uma
      * opção sujeita a trade-off de prova.
      */
@@ -59,8 +59,11 @@ public final class BxmlConstantsAndProperties {
             String name = e.getAttribute("value");
             if (name == null || name.isBlank()) continue;
             if (excluded.contains(name)) continue;
+            // homônima de uma máquina instanciada: o dono a declara (ProjectSymbolTable, E5)
+            String declared = ProjectSymbolTable.declarationNameOrSelf(machineName, name);
+            if (declared == null) continue;
             String logicType = ctx.types().variableLogicTypeOf(e);
-            decls.add("    logic " + logicType + " " + name + ";");
+            decls.add("    logic " + logicType + " " + declared + ";");
         }
         if (decls.isEmpty()) return "";
 
@@ -133,11 +136,13 @@ public final class BxmlConstantsAndProperties {
             String name = e.getAttribute("value");
             if (name == null || name.isBlank()) continue;
             if (excluded.contains(name)) continue;
+            String declared = ProjectSymbolTable.declarationNameOrSelf(machineName, name);
+            if (declared == null) continue;
             List<String> params = lambdaParams.get(name);
             if (params != null && !params.isEmpty()) {
                 String paramStr = String.join(", ", params.stream()
                         .map(v -> "integer " + v).toList());
-                decls.add("    logic boolean " + name + "(" + paramStr + ");");
+                decls.add("    logic boolean " + declared + "(" + paramStr + ");");
             } else {
                 // ctx.variableLogicTypes() primeiro: cobre constantes tipadas por predicado de
                 // sequência em PROPERTIES (ex. "SQ : seq(0..9)" -> \list<integer>) — o typref cru
@@ -147,7 +152,7 @@ public final class BxmlConstantsAndProperties {
                 if (logicType == null) {
                     logicType = ctx.types().variableLogicTypeOf(e);
                 }
-                decls.add("    logic " + logicType + " " + name + ";");
+                decls.add("    logic " + logicType + " " + declared + ";");
             }
         }
         if (decls.isEmpty()) return "";

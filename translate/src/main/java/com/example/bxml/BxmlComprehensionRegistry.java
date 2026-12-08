@@ -392,7 +392,7 @@ public final class BxmlComprehensionRegistry {
         if (free[0].isEmpty()) return base;
         List<String> args = new ArrayList<>();
         for (String n : free[0]) {
-            String arg = ctx.annotationScope().helperArg(n);
+            String arg = ctx.helperArg(n);
             args.add(BxmlExpressionToAcsl.castCVariableIfConstructorChild(
                     firstIdNamed(comprehensionElement, n), arg, ctx));
         }
@@ -788,7 +788,7 @@ public final class BxmlComprehensionRegistry {
      * saída (ver {@link BxmlAnnotationScope#helperArg}).
      */
     private static String callSuffix(List<String> names, BxmlTranslateContext callerCtx) {
-        return names.isEmpty() ? "" : "(" + callerCtx.annotationScope().helperArgs(names) + ")";
+        return names.isEmpty() ? "" : "(" + callerCtx.helperArgs(names) + ")";
     }
 
     /** {@code "tipo1 nome1, "} para prefixar o {@code \\forall} do axioma; vazio se sem livres. */

@@ -694,7 +694,7 @@ final class GeneralizedQuantifierTranslator {
      * BxmlAnnotationScope#helperArg}).
      */
     private static String callFreeArgs(java.util.List<String> freeVarNames, BxmlTranslateContext ctx) {
-        return freeVarNames.isEmpty() ? "" : ctx.annotationScope().helperArgs(freeVarNames) + ", ";
+        return freeVarNames.isEmpty() ? "" : ctx.helperArgs(freeVarNames) + ", ";
     }
 
     /** §2/§2b: domínio-intervalo — recursão (SIGMA/PI) ou declaração+axiomas guardados (MIN/MAX). */

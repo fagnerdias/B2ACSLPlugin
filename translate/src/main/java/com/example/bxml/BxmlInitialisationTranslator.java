@@ -144,7 +144,7 @@ public final class BxmlInitialisationTranslator {
     /**
      * Cláusulas {@code ensures} da inicialização para variáveis cujo LHS esteja em
      * {@code keepVariableNames} — tipicamente (a) variáveis SEM camada ghost (ex.: colapsadas na
-     * implementação — ver {@link VariableStorageResolver#declaredBelowRoot}) e
+     * implementação — ver {@link VariableStorageResolver#declaredOutsideRoot}) e
      * (b) variáveis COM camada ghost mas diretamente atribuídas na inicialização abstrata (ex.:
      * RobustFifo's {@code queue := []}): quando a máquina usa abstração ghost, o contrato real da
      * INITIALISATION descarta {@code translate(...).ensures()} por inteiro (fica só a garantia
@@ -495,17 +495,19 @@ public final class BxmlInitialisationTranslator {
             if ("Id".equals(lhsEl.getLocalName())) {
                 String v = lhsEl.getAttribute("value");
                 if (v == null || v.isBlank()) return false;
-                expectedName = BxmlExpressionToAcsl.translateBNamedConstant(v.trim());
+                // nome lógico (ProjectSymbolTable): é o que formatEquality escreve no lado esquerdo
+                expectedName = BxmlExpressionToAcsl.translateBNamedConstant(ctx.logicalName(v.trim()));
             } else {
                 expectedName = functionOverrideTargetName(lhsEl);
                 if (expectedName == null) return false;
+                expectedName = ctx.logicalName(expectedName);
             }
             String eq = BxmlExpressionToAcsl.formatEquality(lhsEl, rhsEl, ctx);
             String[] parts = splitEqualityParts(eq);
             if (parts == null || !expectedName.equals(parts[0].trim())) {
                 return false;
             }
-            String valueExpr = substituteSequentialState(parts[1], sigma, oldNames);
+            String valueExpr = substituteSequentialState(parts[1], sigma, acslNames(oldNames, ctx));
             sigma.put(expectedName, SeqVal.of(valueExpr));
         }
         return true;
@@ -552,7 +554,7 @@ public final class BxmlInitialisationTranslator {
 
         String cond = BxmlPredicateToAcsl.translateBodyPredicate(condEl, ctx);
         if (cond == null || cond.isBlank()) return false;
-        cond = substituteSequentialState(cond, sigma, oldNames);
+        cond = substituteSequentialState(cond, sigma, acslNames(oldNames, ctx));
 
         Map<String, SeqVal> thenSigma = new LinkedHashMap<>(sigma);
         if (!evaluateSequentialEffects(thenSub, thenSigma, oldNames, ctx)) return false;
@@ -562,7 +564,8 @@ public final class BxmlInitialisationTranslator {
         Set<String> written = new LinkedHashSet<>();
         collectAssignedLhsNames(thenSub, written);
         collectAssignedLhsNames(elseSub, written);
-        for (String v : written) {
+        for (String bv : written) {
+            String v = ctx.logicalName(bv);
             SeqVal thenVal = thenSigma.containsKey(v) ? thenSigma.get(v) : sigmaLookup(v, sigma);
             SeqVal elseVal = elseSigma.containsKey(v) ? elseSigma.get(v) : sigmaLookup(v, sigma);
             if (renderSeqVal(thenVal).equals(renderSeqVal(elseVal))) {
@@ -586,7 +589,11 @@ public final class BxmlInitialisationTranslator {
         if (!val.isCond() && ("\\old(" + varName + ")").equals(val.literal())) {
             return;
         }
-        boolean setValued = BxmlExpressionToAcsl.isSetValuedVariableName(varName, ctx);
+        // varName é o nome lógico (chave de sigma); o tipo é guardado pelo nome B
+        boolean setValued = BxmlExpressionToAcsl.isSetValuedVariableName(varName, ctx)
+                || (ctx != null && ctx.variableLogicTypes().keySet().stream()
+                        .anyMatch(b -> !b.equals(varName) && varName.equals(ctx.logicalName(b))
+                                && BxmlExpressionToAcsl.isSetValuedVariableName(b, ctx)));
         List<Map.Entry<List<String>, String>> cases = new ArrayList<>();
         flattenSeqValCases(val, new ArrayList<>(), cases);
         for (Map.Entry<List<String>, String> c : cases) {
@@ -835,7 +842,7 @@ public final class BxmlInitialisationTranslator {
             }
             String t = BxmlPredicateToAcsl.translatePropertyPred(c, ctx).trim();
             if (t.isBlank()) continue;
-            t = applyOldWrapping(t, assignedRealNames);
+            t = applyOldWrapping(t, acslNames(assignedRealNames, ctx));
             t = renameEliminatedAuxVars(t, eliminated, aliasRealName);
             guardParts.add(t);
         }
@@ -864,7 +871,7 @@ public final class BxmlInitialisationTranslator {
                     continue;
                 }
                 String eq = BxmlExpressionToAcsl.formatEquality(realIdEl, definingExpr.get(auxHere), ctx);
-                thenParts.add(wrapLhsVarsInRhsWithOld(eq, assignedRealNames));
+                thenParts.add(wrapLhsVarsInRhsWithOld(eq, acslNames(assignedRealNames, ctx)));
                 continue;
             }
             List<String> tmp = new ArrayList<>();
@@ -934,7 +941,7 @@ public final class BxmlInitialisationTranslator {
                 return Unsupported.marker("LET");
             }
             String eq = BxmlExpressionToAcsl.formatEquality(idEl, exps.get(0), ctx);
-            parts.add(assignedRealNames.isEmpty() ? eq : applyOldWrapping(eq, assignedRealNames));
+            parts.add(assignedRealNames.isEmpty() ? eq : applyOldWrapping(eq, acslNames(assignedRealNames, ctx)));
         }
         List<String> thenParts = new ArrayList<>();
         walkSubstitution(thenSub, thenParts, ctx, assignedRealNames);
@@ -1051,7 +1058,7 @@ public final class BxmlInitialisationTranslator {
             Element call, List<String> ensures, BxmlTranslateContext ctx, Set<String> oldNames) {
         List<String> clauses = OperationCallOutputSpecs.outputClauses(call, ctx);
         for (String c : clauses) {
-            ensures.add(oldNames == null || oldNames.isEmpty() ? c : wrapLhsVarsInRhsWithOld(c, oldNames));
+            ensures.add(oldNames == null || oldNames.isEmpty() ? c : wrapLhsVarsInRhsWithOld(c, acslNames(oldNames, ctx)));
         }
         Element outs = BxmlDomUtils.firstChildElement(call, "Output_Parameters");
         if (clauses.isEmpty() && outs != null && !BxmlDomUtils.directExpChildren(outs).isEmpty()) {
@@ -1257,7 +1264,7 @@ public final class BxmlInitialisationTranslator {
             return;
         }
         if (!condOldNames.isEmpty()) {
-            cond = applyOldWrapping(cond, condOldNames);
+            cond = applyOldWrapping(cond, acslNames(condOldNames, ctx));
         }
 
         emitConditionalEnsures(
@@ -1343,7 +1350,7 @@ public final class BxmlInitialisationTranslator {
             return;
         }
         if (!condOldNames.isEmpty()) {
-            cond = applyOldWrapping(cond, condOldNames);
+            cond = applyOldWrapping(cond, acslNames(condOldNames, ctx));
         }
         Set<String> thenAssigned = new LinkedHashSet<>();
         collectAssignedLhsNames(thenSub, thenAssigned);
@@ -1422,10 +1429,11 @@ public final class BxmlInitialisationTranslator {
 
     /** {@code v == \\old(v)} (escalar) ou {@code equals(v, \\old(v))} (conjunto/relação/função). */
     private static String frameEquality(String varName, BxmlTranslateContext ctx) {
+        String n = ctx.logicalName(varName);
         if (BxmlExpressionToAcsl.isSetValuedVariableName(varName, ctx)) {
-            return "equals(" + varName + ", \\old(" + varName + "))";
+            return "equals(" + n + ", \\old(" + n + "))";
         }
-        return varName + " == \\old(" + varName + ")";
+        return n + " == \\old(" + n + ")";
     }
 
     /**
@@ -1478,7 +1486,7 @@ public final class BxmlInitialisationTranslator {
                 continue;
             }
             if (!condOldNames.isEmpty()) {
-                cond = applyOldWrapping(cond, condOldNames);
+                cond = applyOldWrapping(cond, acslNames(condOldNames, ctx));
             }
 
             List<String> branchEnsures = new ArrayList<>();
@@ -1620,7 +1628,7 @@ public final class BxmlInitialisationTranslator {
         if (setExprText == null || setExprText.isBlank()) {
             return;
         }
-        ensures.add("belongs(" + element + ", " + applyOldWrapping(setExprText, preStateNames) + ")");
+        ensures.add("belongs(" + element + ", " + applyOldWrapping(setExprText, acslNames(preStateNames, ctx)) + ")");
     }
 
     /**
@@ -1652,8 +1660,8 @@ public final class BxmlInitialisationTranslator {
             Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(setExp);
             if (domRng[0] == null || domRng[1] == null) return null;
             String domainSet = applyOldWrapping(
-                    BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx), preStateNames);
-            String rangeSet = applyOldWrapping(BxmlExpressionToAcsl.translate(domRng[1], ctx), preStateNames);
+                    BxmlExpressionToAcsl.intervalOrSetComprehensionRef(domRng[0], ctx), acslNames(preStateNames, ctx));
+            String rangeSet = applyOldWrapping(BxmlExpressionToAcsl.translate(domRng[1], ctx), acslNames(preStateNames, ctx));
             String base = "becomes_element_of(" + v + ", " + domainSet + ", " + rangeSet + ")";
             if (BxmlExpressionToAcsl.isTotalSurjectionArrowType(setExp)) {
                 return base + " && is_surjective(" + v + ", " + rangeSet + ")";
@@ -1667,7 +1675,7 @@ public final class BxmlInitialisationTranslator {
         }
         String setExprText = BxmlExpressionToAcsl.translate(setExp, ctx);
         if (setExprText == null || setExprText.isBlank()) return null;
-        return "belongs(" + v + ", " + applyOldWrapping(setExprText, preStateNames) + ")";
+        return "belongs(" + v + ", " + applyOldWrapping(setExprText, acslNames(preStateNames, ctx)) + ")";
     }
 
     /**
@@ -1725,7 +1733,7 @@ public final class BxmlInitialisationTranslator {
             }
             String e = BxmlExpressionToAcsl.formatEquality(lhs.get(i), rhs.get(i), ctx);
             if (!lhsNames.isEmpty()) {
-                e = wrapLhsVarsInRhsWithOld(e, lhsNames);
+                e = wrapLhsVarsInRhsWithOld(e, acslNames(lhsNames, ctx));
             }
             ensures.add(e);
         }
@@ -1861,6 +1869,18 @@ public final class BxmlInitialisationTranslator {
             else if (c == ')' && --depth == 0) return i;
         }
         return -1;
+    }
+
+    /**
+     * Nomes ACSL de {@code names} para o {@code \old}: os nomes B e os nomes lógicos da tabela de
+     * símbolos ({@code cnt} e {@code CntA_cnt}, ver {@link BxmlTranslateContext#logicalName}), pois o
+     * texto já traduzido traz o nome lógico.
+     */
+    private static Set<String> acslNames(Set<String> names, BxmlTranslateContext ctx) {
+        if (names == null || names.isEmpty() || ctx == null) return names;
+        Set<String> out = new LinkedHashSet<>(names);
+        for (String n : names) out.add(ctx.logicalName(n));
+        return out;
     }
 
     private static String applyOldWrapping(String expr, Set<String> varNames) {

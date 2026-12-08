@@ -57,7 +57,7 @@ public final class MachineAxiomaticBlockFormatter {
      * (deferred sets como {@code GOODS}) valorados em máquinas VISTAS (SEES), omitindo por completo
      * (sem {@code reads dummy_ghost_v} NEM declaração bare) as variáveis em {@code
      * excludeVariableNames} — as colapsadas numa única definição na camada da implementação ({@link
-     * VariableStorageResolver#declaredBelowRoot}), declaradas pelo bloco da
+     * VariableStorageResolver#declaredOutsideRoot}), declaradas pelo bloco da
      * máquina fundida com o nome ORIGINAL — e com {@code perVariableLinkRoot}: variáveis ligadas a
      * {@code Raiz__v} uma a uma quando {@code rootAbstractForConcreteLink} é nulo (CONCRETE_VARIABLES
      * da abstração, que são sempre globais C, mesmo quando a implementação declara variáveis
@@ -285,14 +285,17 @@ public final class MachineAxiomaticBlockFormatter {
             // do SetValuationResolver — nunca o ponteiro C como valor da função.
             arrayWithoutSize = implRhs == null;
         }
-        sb.append("    logic ").append(logicType).append(" ").append(var);
+        // nome lógico (ProjectSymbolTable, E5): <Dono>_v quando outro símbolo distinto tem o mesmo
+        // nome; o global C do lado direito continua Raiz__v
+        String logicalVar = ProjectSymbolTable.logicalNameOrSelf(ctx == null ? null : ctx.machineName(), var);
+        sb.append("    logic ").append(logicType).append(" ").append(logicalVar);
         // reads dummy_ghost_v só quando a variável não tem definição concreta (= rhs):
         // as duas cláusulas são mutuamente exclusivas em ACSL.
         boolean hasConcreteRhs = rootAbstractForImplRhs != null;
         if (!hasConcreteRhs
                 && ghostDummyReadsForAbstractVars != null
                 && ghostDummyReadsForAbstractVars.contains(var)) {
-            sb.append(" reads dummy_ghost_").append(var);
+            sb.append(" reads dummy_ghost_").append(logicalVar);
         }
         if (rootAbstractForImplRhs != null && !arrayWithoutSize) {
             String rhs;

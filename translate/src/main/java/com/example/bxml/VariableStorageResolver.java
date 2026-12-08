@@ -93,48 +93,71 @@ public final class VariableStorageResolver {
     }
 
     /**
-     * Variáveis da raiz declaradas por uma camada abaixo dela: as que um refinamento ou a
-     * implementação torna concretas com o mesmo nome ({@code limit} em {@code Customer} e {@code
-     * Customer_i}; {@code contagem} em {@code Semaforo} e {@code Semaforo_r1}). A raiz não as
-     * declara; a camada que as concretiza as liga ao C.
+     * Variáveis da raiz que ela não declara: as que um refinamento ou a implementação torna
+     * concretas com o mesmo nome ({@code limit} em {@code Customer} e {@code Customer_i}; {@code
+     * contagem} em {@code Semaforo} e {@code Semaforo_r1}: a camada que as concretiza as liga ao
+     * C), e as que são o símbolo de uma máquina instanciada ({@link #homonymousNames}: o dono as
+     * declara e guarda o estado).
      */
-    public static Set<String> declaredBelowRoot(Element root, List<Element> chain) {
+    public static Set<String> declaredOutsideRoot(Element root, List<Element> chain) {
         Set<String> out = new LinkedHashSet<>();
-        if (root == null || chain == null || chain.isEmpty()) {
+        if (root == null) {
             return out;
         }
-        Map<String, ChainVariable> table = table(root, chain);
+        Set<String> homonymous = homonymousNames(root);
+        Map<String, ChainVariable> table = chain == null || chain.isEmpty() ? Map.of() : table(root, chain);
         for (String v : BxmlMachineVariables.declaredVariableNames(root)) {
             ChainVariable cv = table.get(v);
-            if (cv != null && cv.declaringLayer() != root) out.add(v);
+            if (homonymous.contains(v) || (cv != null && cv.declaringLayer() != root)) out.add(v);
         }
         return out;
     }
 
-    /** A raiz tem variáveis e todas são declaradas por camadas abaixo dela (bloco da raiz vazio). */
-    public static boolean allRootVariablesDeclaredBelowRoot(Element root, List<Element> chain) {
-        if (root == null) return false;
-        Set<String> own = BxmlMachineVariables.declaredVariableNames(root);
-        return !own.isEmpty() && declaredBelowRoot(root, chain).containsAll(own);
+    /**
+     * Nomes da cadeia de {@code root} que são símbolo de uma máquina que a cadeia instancia
+     * (homonímia, {@link ProjectSymbolTable}): nem a raiz nem as suas camadas os declaram.
+     */
+    public static Set<String> homonymousNames(Element root) {
+        return root == null ? Set.of() : ProjectSymbolTable.homonymousNamesOf(root.getAttribute("name").trim());
     }
 
-    /** Todo o estado da raiz vive no C (nenhuma variável GHOST): não há camada ghost. */
+    /** Variáveis declaradas pela raiz que são dela (sem as homônimas de máquinas instanciadas). */
+    public static Set<String> ownVariableNames(Element root) {
+        Set<String> out = new LinkedHashSet<>(BxmlMachineVariables.declaredVariableNames(root));
+        out.removeAll(homonymousNames(root));
+        return out;
+    }
+
+    /** A raiz tem variáveis e nenhuma é declarada por ela (bloco da raiz vazio). */
+    public static boolean allRootVariablesDeclaredOutsideRoot(Element root, List<Element> chain) {
+        if (root == null) return false;
+        Set<String> declared = BxmlMachineVariables.declaredVariableNames(root);
+        return !declared.isEmpty() && declaredOutsideRoot(root, chain).containsAll(declared);
+    }
+
+    /**
+     * A raiz tem estado próprio ({@link #ownVariableNames}) e todo ele vive no C (nenhuma variável
+     * GHOST): não há camada ghost.
+     */
     public static boolean rootStateIsConcrete(Element root, List<Element> chain) {
         Map<String, Storage> storage = resolve(root, chain);
+        storage.keySet().removeAll(homonymousNames(root));
         return !storage.isEmpty() && !storage.containsValue(Storage.GHOST);
     }
 
     /**
      * Nomes de {@code ownNames} (variáveis que a camada {@code layer} declara) que outra camada da
-     * cadeia declara: são a mesma variável e {@code layer} não os redeclara.
+     * cadeia declara, ou que são símbolo de uma máquina instanciada ({@link #homonymousNames}):
+     * {@code layer} não os redeclara.
      */
     public static Set<String> declaredElsewhere(
             Element layer, Set<String> ownNames, Element root, List<Element> chain) {
         Set<String> out = new LinkedHashSet<>();
         Map<String, ChainVariable> table = table(root, chain);
+        Set<String> homonymous = homonymousNames(root);
         for (String v : ownNames) {
             ChainVariable cv = table.get(v);
-            if (cv != null && cv.declaringLayer() != layer) out.add(v);
+            if (homonymous.contains(v) || (cv != null && cv.declaringLayer() != layer)) out.add(v);
         }
         return out;
     }

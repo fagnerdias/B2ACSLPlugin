@@ -124,7 +124,7 @@ public final class GhostContractPredicates {
     /**
      * Como acima, mas excluindo {@code collapsedVariableNames} — variáveis abstratas de mesmo nome
      * que uma {@code Concrete_Variables} da implementação (ver {@code
-     * VariableStorageResolver#declaredBelowRoot}): sem camada ghost paralela
+     * VariableStorageResolver#declaredOutsideRoot}): sem camada ghost paralela
      * para elas (regra B: nome igual = mesma variável, só concreta), {@code dummy_ghost_<v>} nunca é
      * lido por ninguém, e uma operação cuja ÚNICA variável abstrata atribuída está nesse conjunto não
      * precisa de {@code predicate ghost__<op>} nenhum — sem este filtro, as duas declarações ficavam
@@ -157,7 +157,7 @@ public final class GhostContractPredicates {
             sb.append("    logic ")
                     .append(GhostParamTypeResolver.ghostLogicTypeFromInferred(t))
                     .append(" dummy_ghost_")
-                    .append(v)
+                    .append(ProjectSymbolTable.logicalNameOrSelf(machineNamePrefix, v))
                     .append(";\n\n");
         }
         if (initialisationAssignsAbstract(abstractMachineEl, abstractSet)) {

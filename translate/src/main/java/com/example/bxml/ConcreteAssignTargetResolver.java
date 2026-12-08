@@ -184,7 +184,7 @@ public final class ConcreteAssignTargetResolver {
                                 abstractMachineEl, mergedMachineElements))) {
             return List.of();
         }
-        Set<String> declared = BxmlMachineVariables.declaredVariableNames(abstractMachineEl);
+        Set<String> declared = VariableStorageResolver.ownVariableNames(abstractMachineEl);
         Set<String> assigned =
                 GhostContractPredicates.variablesAssignedInInitialisation(
                         abstractMachineEl, declared);
@@ -239,7 +239,7 @@ public final class ConcreteAssignTargetResolver {
                                 abstractMachineEl, mergedMachineElements))) {
             return List.of();
         }
-        Set<String> declared = BxmlMachineVariables.declaredVariableNames(abstractMachineEl);
+        Set<String> declared = VariableStorageResolver.ownVariableNames(abstractMachineEl);
         Set<String> filtered = new LinkedHashSet<>();
         for (String v : assignedVariableNames) {
             if (v != null && declared.contains(v.trim())) {

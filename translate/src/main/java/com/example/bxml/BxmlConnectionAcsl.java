@@ -102,6 +102,8 @@ public final class BxmlConnectionAcsl {
                 VariableStorageResolver.table(rootMachine, mergedOrdered);
         Set<String> chainVarNames = table.keySet();
         String root = rootMachine.getAttribute("name").trim();
+        // homônimas de uma máquina instanciada: o estado é do dono, sem return_valid (E5)
+        Set<String> homonymous = VariableStorageResolver.homonymousNames(rootMachine);
         // variáveis abstratas já declaradas (com o componente da primeira declaração, para o tipo)
         LinkedHashMap<String, Element> earlierAbstract = new LinkedHashMap<>();
         Set<String> declaredBefore = new LinkedHashSet<>();
@@ -125,6 +127,7 @@ public final class BxmlConnectionAcsl {
                 }
                 List<Link> links = new ArrayList<>();
                 for (String v : newVars) {
+                    if (homonymous.contains(v)) continue;
                     List<Element> rel = new ArrayList<>();
                     for (Element c : conjuncts) {
                         Set<String> names = varNames(c, chainVarNames);

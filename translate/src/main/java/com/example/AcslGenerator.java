@@ -383,7 +383,7 @@ public final class AcslGenerator {
         // Customer e Customer_i, "contagem" em Semaforo e Semaforo_r1): são a mesma variável, declarada
         // uma vez só, pela camada que a liga ao C (VariableStorageResolver).
         Set<String> collapsedVariableNames =
-                VariableStorageResolver.declaredBelowRoot(machineEl, mergedMachineElements);
+                VariableStorageResolver.declaredOutsideRoot(machineEl, mergedMachineElements);
         state.collapsedVariableNames = collapsedVariableNames;
 
         Set<String> abstractVariableNamesForGhost =
@@ -548,8 +548,10 @@ public final class AcslGenerator {
                         initEnsuresForContract,
                         initBare.assignsTargets(),
                         initGhostAssert,
-                        // registo abstrato: um ensures dummy_ghost_<v>__<campo> por campo
-                        RecordVariableFields.expand(machineEl, dummyGhostVarsForInit),
+                        // registo abstrato: um ensures dummy_ghost_<v>__<campo> por campo; nome
+                        // lógico da variável (ProjectSymbolTable, E5)
+                        com.example.bxml.ProjectSymbolTable.logicalNamesOrSelf(baseName,
+                                RecordVariableFields.expand(machineEl, dummyGhostVarsForInit)),
                         initBare.loopSpecs(),
                         initBare.explicitLoops(),
                         // Sempre um contrato, mesmo sem nada a atribuir: a INITIALISATION de uma
@@ -650,8 +652,7 @@ public final class AcslGenerator {
         state.headerLen = headerLen;
 
         // 0) Conjuntos deferred (Sets) — posicionados logo após os includes
-        String setsBlock = BxmlSetsTranslator.formatSetsBlock(
-                machineEl, mergedMachineElements, bxmlDirectory, seesGraph, importsGraph);
+        String setsBlock = BxmlSetsTranslator.formatSetsBlock(machineEl);
         if (!setsBlock.isBlank()) {
             sb.append(setsBlock);
             sb.append("\n");
@@ -800,7 +801,7 @@ public final class AcslGenerator {
         // (e.g. numbers_s usa numbers), por isso todos os blocos de variáveis devem vir ANTES das
         // compreensões e das constantes/propriedades das máquinas fundidas.
         String varsAbstract =
-                VariableStorageResolver.allRootVariablesDeclaredBelowRoot(machineEl, mergedMachineElements)
+                VariableStorageResolver.allRootVariablesDeclaredOutsideRoot(machineEl, mergedMachineElements)
                         ? ""
                         : MachineAxiomaticBlockFormatter.formatAxiomaticBlockWithGhostDummyReads(
                                 machineEl, ctx, null, abstractVariableNamesForGhost,

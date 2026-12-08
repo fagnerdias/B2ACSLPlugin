@@ -205,8 +205,13 @@ final class CrossMachineBxmlLoader {
         if (abstractEl != null) {
             Map<String, VariableStorageResolver.ChainVariable> table =
                     VariableStorageResolver.table(abstractEl, chain);
+            // Homônima (ProjectSymbolTable): é o símbolo da máquina instanciada que a declara; o seu
+            // armazenamento e o seu frame vêm do dono, pela recursão abaixo (safetyflasher:
+            // csp_safetyFlasher_input.v_watchdogLiveness_clock é a de csp_cs0Lib).
+            java.util.Set<String> homonymous = ProjectSymbolTable.homonymousNamesOf(abstractEl.getAttribute("name").trim());
             List<String> ghost = new ArrayList<>();
             for (String v : BxmlMachineVariables.declaredVariableNames(abstractEl)) {
+                if (homonymous.contains(v)) continue;
                 VariableStorageResolver.ChainVariable cv = table.get(v);
                 if (cv == null) continue;
                 if (cv.storage() == VariableStorageResolver.Storage.GHOST) {
@@ -220,7 +225,7 @@ final class CrossMachineBxmlLoader {
                                 base, v, cv.declaringLayer(), implCtx, bxmlDirectory);
                 result.add(ranged == null ? base : ranged);
             }
-            for (String g : ghost) result.add("ghost_" + g);
+            for (String g : ghost) result.add("ghost_" + ProjectSymbolTable.logicalNameOrSelf(machineName, g));
         }
 
         for (String transitiveImport : BxmlSetsTranslator.listImportedMachineNames(implEl)) {
@@ -273,6 +278,8 @@ final class CrossMachineBxmlLoader {
         java.util.Set<String> implWritten = ConcreteAssignTargetResolver.implementationWrittenVariables(
                 implEl, opName, BxmlConnectionAcsl.introducedStateVariableIds(implEl));
         if (implWritten != null) related.addAll(implWritten);
+        // os alvos ghost levam o nome lógico (ProjectSymbolTable): CntA_cnt para cnt
+        for (String v : List.copyOf(related)) related.add(ProjectSymbolTable.logicalNameOrSelf(machineName, v));
         java.util.Set<String> imports = new java.util.LinkedHashSet<>(BxmlSetsTranslator.listImportedMachineNames(implEl));
         for (String t : loadConcreteAssignsForImportedMachine(machineName, bxmlDirectory, new java.util.HashSet<>(imports))) {
             if (related.contains(assignTargetVariable(t, machineName))) out.add(t);
