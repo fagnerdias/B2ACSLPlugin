@@ -428,7 +428,7 @@ public final class AcslGenerator {
         // machineEl + abstrata raiz (o que forMachineWithSharedComprehensions já cobre). Sem isto,
         // o invariante de uma camada que referencia a variável de OUTRA camada intermédia (ex.:
         // _i_invariant usando ss_r, declarada só em _r) cai no fallback por typref cru em
-        // isListValued, que não distingue \list de Relation (ambas POW(INTEGER*T) em B) — gerando
+        // ExpressionSort, que não distingue \list de Relation (ambas POW(INTEGER*T) em B) — gerando
         // sequence_ran/relation_ran trocados.
         Map<String, String> refinementChainVariableLogicTypes =
                 refinementChainVariableLogicTypes(machineEl, mergedMachineElements);

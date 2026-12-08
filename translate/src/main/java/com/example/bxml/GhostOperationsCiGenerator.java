@@ -1425,7 +1425,7 @@ public final class GhostOperationsCiGenerator {
         String rhsGhost = rewriteAbstractIdsWithOld(rhs, abstractSet);
         // igualdade pelo tipo, como o contrato real (BxmlExpressionToAcsl.formatEquality) e o rules:
         // conjunto/relação/função -> equals; escalar, par, \list, record -> ==
-        if (BxmlExpressionToAcsl.isSetValued(lhsExp, ctx)) {
+        if (ExpressionSort.of(lhsExp, ctx).isSetLike()) {
             return "equals(dummy_" + v + ", " + rhsGhost + ")";
         }
         return "dummy_" + v + " == " + rhsGhost;

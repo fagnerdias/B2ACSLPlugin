@@ -241,12 +241,9 @@ final class GeneralizedQuantifierTranslator {
         if (explicit != null) {
             return explicit;
         }
-        String t = ctx.variableLogicTypes().get(target);
-        if (t == null || t.isBlank()) {
-            t = ctx.crossMachineVariableLogicTypes().get(target);
-        }
-        if (t != null && !t.isBlank()) {
-            return t.startsWith("\\list");
+        ExpressionSort declared = ExpressionSort.ofName(target, ctx);
+        if (declared.kind() != ExpressionSort.Kind.UNKNOWN) {
+            return declared.isList();
         }
         return lo != null && "1".equals(lo.trim());
     }
@@ -333,7 +330,7 @@ final class GeneralizedQuantifierTranslator {
         String e = BxmlExpressionToAcsl.translate(bodyExp, rhsCtx);
         String vz = "function_apply(" + v + ", " + z + ")";
         String wz = "function_apply(" + w + ", " + z + ")";
-        boolean setValued = BxmlExpressionToAcsl.isSetValued(bodyExp, rhsCtx);
+        boolean setValued = ExpressionSort.of(bodyExp, rhsCtx).isSetLike();
         String inLambda = setValued ? "equals(" + vz + ", " + e + ")" : "(" + vz + " == " + e + ")";
         String outside = setValued ? "equals(" + vz + ", " + wz + ")" : "(" + vz + " == " + wz + ")";
         return "(\\forall " + decl + "; ((" + q + ") ==> " + inLambda + ") && (!(" + q + ") ==> " + outside
@@ -876,10 +873,8 @@ final class GeneralizedQuantifierTranslator {
         Element bodyExp = BxmlExpressionToAcsl.firstExpChild(bodyEl);
         if (bodyExp == null) return Unsupported.marker(unionInterOpName(op) + " sem corpo");
 
-        // isSetValued (genérico) só reconhece operadores ESTRUTURAIS de conjunto (união/interseção/
-        // …), não uma aplicação funcional cujo CODOMÍNIO é um conjunto (ex.: player_islands(pp) :
-        // Set<integer>, via player_islands : Relation<integer, Set<integer>>) — por isso a
-        // verificação aqui é pelo TIPO (typref do próprio corpo), não pela forma estrutural.
+        // pelo TIPO do corpo (ex.: player_islands(pp) : Set<integer>, via player_islands :
+        // Relation<integer, Set<integer>>): um conjunto de elementos, não de pares
         if (!isUnionInterBodySetValued(bodyExp, ctx)) {
             return Unsupported.marker("" + unionInterOpName(op)
                     + " com corpo não set-valued — construção B mal tipada, não improvisado");
@@ -933,16 +928,13 @@ final class GeneralizedQuantifierTranslator {
     }
 
     /**
-     * {@code true} se o TIPO de {@code exp} (via o seu próprio {@code typref}) for {@code Set<...>}
-     * — ao contrário de {@link #isSetValued}, que só reconhece operadores ESTRUTURAIS de conjunto
-     * (união/interseção/…), esta verificação cobre também uma aplicação funcional cujo CODOMÍNIO é
-     * um conjunto (ex.: {@code player_islands(pp)}, via {@code player_islands :
-     * Relation<integer, Set<integer>>}), o caso mais comum de corpo de {@code UNION}/{@code INTER}.
+     * {@code true} se a sorte de {@code exp} ({@link ExpressionSort}) for um conjunto de elementos
+     * ({@code Set<...>}, não relação): cobre também uma aplicação funcional cujo CODOMÍNIO é um
+     * conjunto (ex.: {@code player_islands(pp)}), o caso mais comum de corpo de {@code UNION}/{@code
+     * INTER}.
      */
     private static boolean isUnionInterBodySetValued(Element exp, BxmlTranslateContext ctx) {
-        if (!BxmlTypeRegistry.hasTypref(exp)) return false;
-        String full = ctx.types().variableLogicTypeOf(exp);
-        return full != null && full.startsWith("Set<") && full.endsWith(">");
+        return ExpressionSort.of(exp, ctx).kind() == ExpressionSort.Kind.SET;
     }
 
     /**

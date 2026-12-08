@@ -117,7 +117,7 @@ public final class OperationCallOutputSpecs {
             if (k < 0 || !rewritable(vals.get(i), visible)) return List.of();
             String lhs = actualOuts.get(k).getAttribute("value");
             String rhs = substitute(BxmlExpressionToAcsl.translate(vals.get(i), calleeCtx), actualByFormal);
-            out.add(BxmlExpressionToAcsl.isSetValued(vals.get(i), calleeCtx)
+            out.add(ExpressionSort.of(vals.get(i), calleeCtx).isSetLike()
                     ? "equals(" + lhs + ", " + rhs + ")"
                     : lhs + " == " + rhs);
         }

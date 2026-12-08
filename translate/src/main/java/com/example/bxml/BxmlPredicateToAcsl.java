@@ -363,8 +363,7 @@ public final class BxmlPredicateToAcsl {
             if (listRelation != null) {
                 return "!" + listRelation;
             }
-            if (BxmlExpressionToAcsl.isSetValued(leftEl, ctx)
-                    && BxmlExpressionToAcsl.isSetValued(rightEl, ctx)) {
+            if (ExpressionSort.equalsBySort(leftEl, rightEl, ctx)) {
                 return "!equals(" + left + ", " + right + ")";
             }
         }
@@ -569,7 +568,7 @@ public final class BxmlPredicateToAcsl {
         }
         // x : s com s sequência: em B s é o conjunto de pares (i |-> s(i)); em ACSL é \list
         // (P10/P11/P17: vv : (vv : INT & (ii |-> vv) : lista)). Pertença à função equivalente.
-        if (BxmlOperandShapes.isListValued(rightEl, ctx)) {
+        if (ExpressionSort.of(rightEl, ctx).isList()) {
             return "belongs(" + left + ", " + BxmlOperandShapes.asRelation(rightEl, right, ctx) + ")";
         }
         return "belongs(" + left + ", " + right + ")";
@@ -672,8 +671,7 @@ public final class BxmlPredicateToAcsl {
         setValuedLambdaEq =
                 GeneralizedQuantifierTranslator.setValuedMapLambdaPointwiseEquality(rightEl, leftEl, ctx);
         if (setValuedLambdaEq != null) return setValuedLambdaEq;
-        if (BxmlExpressionToAcsl.isSetValued(leftEl, ctx)
-                && BxmlExpressionToAcsl.isSetValued(rightEl, ctx)) {
+        if (ExpressionSort.equalsBySort(leftEl, rightEl, ctx)) {
             return "equals(" + left + ", " + right + ")";
         }
         return "(" + left + " == " + right + ")";

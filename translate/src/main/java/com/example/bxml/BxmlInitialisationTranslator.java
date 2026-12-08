@@ -590,10 +590,10 @@ public final class BxmlInitialisationTranslator {
             return;
         }
         // varName é o nome lógico (chave de sigma); o tipo é guardado pelo nome B
-        boolean setValued = BxmlExpressionToAcsl.isSetValuedVariableName(varName, ctx)
+        boolean setValued = ExpressionSort.ofName(varName, ctx).isSetLike()
                 || (ctx != null && ctx.variableLogicTypes().keySet().stream()
                         .anyMatch(b -> !b.equals(varName) && varName.equals(ctx.logicalName(b))
-                                && BxmlExpressionToAcsl.isSetValuedVariableName(b, ctx)));
+                                && ExpressionSort.ofName(b, ctx).isSetLike()));
         List<Map.Entry<List<String>, String>> cases = new ArrayList<>();
         flattenSeqValCases(val, new ArrayList<>(), cases);
         for (Map.Entry<List<String>, String> c : cases) {
@@ -1430,7 +1430,7 @@ public final class BxmlInitialisationTranslator {
     /** {@code v == \\old(v)} (escalar) ou {@code equals(v, \\old(v))} (conjunto/relação/função). */
     private static String frameEquality(String varName, BxmlTranslateContext ctx) {
         String n = ctx.logicalName(varName);
-        if (BxmlExpressionToAcsl.isSetValuedVariableName(varName, ctx)) {
+        if (ExpressionSort.ofName(varName, ctx).isSetLike()) {
             return "equals(" + n + ", \\old(" + n + "))";
         }
         return n + " == \\old(" + n + ")";

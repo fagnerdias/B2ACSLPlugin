@@ -57,7 +57,7 @@ public final class BxmlExpressionToAcsl {
         } else if ("Boolean_Literal".equals(leftExp.getLocalName())) {
             l = booleanLiteralRhsForVariable(rightExp, leftExp.getAttribute("value"), ctx);
         }
-        if (isSetValued(leftExp, ctx) && isSetValued(rightExp, ctx)) {
+        if (ExpressionSort.equalsBySort(leftExp, rightExp, ctx)) {
             return "equals(" + l + ", " + r + ")";
         }
         return l + " == " + r;
@@ -277,124 +277,6 @@ public final class BxmlExpressionToAcsl {
         return GhostOperationsCiGenerator.rewriteIntegerTernaryPredicateConditionForGhost(result);
     }
 
-    /**
-     * Expressão cuja sorte lógica é conjunto (não inteiro nem lista) — usado para escolher
-     * {@code equals} vs {@code ==}.
-     */
-    public static boolean isSetValued(Element exp, BxmlTranslateContext ctx) {
-        if (exp == null) return false;
-        String ln = exp.getLocalName();
-        return switch (ln) {
-            case "Id" -> isSetValuedId(exp, ctx);
-            case "Unary_Exp" -> {
-                String op = exp.getAttribute("op");
-                // "rel"/"fnc" (B: transforma relação<->função, ver relation_functions/rel.acsl e
-                // fnc.acsl) caem no fallback genérico "opname(arg)" de translateUnary — nunca
-                // precisaram de um case próprio ali para GERAR o texto certo, mas isSetValued não
-                // tem fallback genérico (é uma lista fechada) e sem esta entrada
-                // translateEqualityComparison nunca reconhecia "rel(FF) == RC"/"fnc(RC) == FF"
-                // como comparação entre dois valores Set-valued, caindo no "==" nativo em vez de
-                // equals(...) — ambos Relation<A,B>/Function<A,B> (Set<Tuple<A,B>>), == não
-                // compara extensionalmente.
-                yield "ran".equals(op) || "dom".equals(op) || "id".equals(op)
-                        || "closure".equals(op) || "closure1".equals(op)
-                        || "union".equals(op) || "inter".equals(op)
-                        || "rel".equals(op) || "fnc".equals(op);
-            }
-            case "EmptySet" -> true;
-            case "Quantified_Set" -> true;
-            case "Binary_Exp" -> {
-                String op = exp.getAttribute("op");
-                yield isSetUnion(op)
-                        || isSetIntersection(op)
-                        || isSetDifferenceOp(op)
-                        || isCartesianProduct(op)
-                        || isDomainRestrictionOp(op)
-                        || isRangeRestrictionOp(op)
-                        || isDomainSubtractionOp(op)
-                        || isRangeSubtractionOp(op)
-                        || isIntervalBinaryExp(exp)
-                        || isDirectProductOp(op)
-                        || isParallelProductOp(op)
-                        || "prj1".equals(op) || "prj2".equals(op)
-                        || "<+".equals(op)
-                        || ";".equals(op == null ? "" : op.trim())
-                        // iterate(R, n) é uma relação
-                        || "iterate".equals(op)
-                        // f(x) com codomínio conjunto (ex. player_islands(pp) : POW(ISLAND))
-                        || ("(".equals(op == null ? "" : op.trim()) && hasPlainPowTypref(exp, ctx));
-            }
-            // UNION/INTER quantificados devolvem sempre um conjunto
-            case "Quantified_Exp" -> {
-                String type = exp.getAttribute("type");
-                yield "UNION".equals(type) || "INTER".equals(type);
-            }
-            case "Nary_Exp" -> "{".equals(exp.getAttribute("op"));
-            default -> false;
-        };
-    }
-
-    /**
-     * {@code true} se o tipo B cru do {@code typref} de {@code exp} é {@code POW(X)} sem produto no
-     * nível de topo de {@code X} — um conjunto, nunca uma relação nem uma sequência (que em B também é
-     * {@code POW(INTEGER*T)} e em ACSL é {@code \list}, comparada com {@code ==}). Lê só o tipo cru:
-     * {@code acslVariableLogicTypeFromTypref} registaria tipos de tupla como efeito colateral.
-     */
-    private static boolean hasPlainPowTypref(Element exp, BxmlTranslateContext ctx) {
-        if (ctx == null || !BxmlTypeRegistry.hasTypref(exp)) return false;
-        String raw = ctx.types().rawTypeOf(exp);
-        if (raw == null) return false;
-        String t = raw.replace(" ", "");
-        if (!t.startsWith("POW(") || !t.endsWith(")")) return false;
-        String inner = t.substring(4, t.length() - 1);
-        int depth = 0;
-        for (int i = 0; i < inner.length(); i++) {
-            char c = inner.charAt(i);
-            if (c == '(') depth++;
-            else if (c == ')') depth--;
-            else if (c == '*' && depth == 0) return false;
-        }
-        return true;
-    }
-
-    /**
-     * Variável de outra máquina (ex. {@code ss} no invariante de refinamento) não entra em
-     * {@link BxmlTranslateContext#variableLogicTypes()}; usa-se então o {@code typref} do {@code Id} no BXML.
-     * Se a variável já está no mapa, usa-se apenas esse tipo (o typref do elemento BXML pode vir de
-     * uma implementação com numeração diferente da máquina abstrata usada no ctx).
-     */
-    private static boolean isSetValuedId(Element idEl, BxmlTranslateContext ctx) {
-        String name = idEl.getAttribute("value");
-        String knownType = ctx.variableLogicTypes().get(name);
-        if (knownType != null) {
-            return isSetLikeVariableType(knownType);
-        }
-        if (!BxmlTypeRegistry.hasTypref(idEl)) {
-            return false;
-        }
-        return isSetLikeVariableType(ctx.types().variableLogicTypeOf(idEl));
-    }
-
-    /**
-     * Como {@link #isSetValuedId}, mas a partir só do nome (sem o {@code Id} original do BXML) —
-     * usado por quem só tem a variável já resolvida como {@code String} (ex.: {@link
-     * BxmlInitialisationTranslator}'s condições de "frame" para variáveis intocadas num ramo de
-     * {@code If_Sub}). Sem {@code typref} disponível, cai em {@code false} (equalidade escalar) se
-     * a variável não estiver em {@link BxmlTranslateContext#variableLogicTypes()} — mesmo padrão de
-     * "resposta autoritativa só quando presente" usado nos outros pontos deste ficheiro.
-     */
-    public static boolean isSetValuedVariableName(String name, BxmlTranslateContext ctx) {
-        if (name == null || ctx == null) return false;
-        return isSetLikeVariableType(ctx.variableLogicTypes().get(name));
-    }
-
-    private static boolean isSetLikeVariableType(String t) {
-        if (t == null || t.isBlank()) return false;
-        if (t.startsWith("Set<")) return true;
-        return t.startsWith("Relation_") || t.startsWith("Relation<")
-                || t.startsWith("Function_") || t.startsWith("Function<");
-    }
-
     /** Intervalo B {@code a..b} em {@code Binary_Exp} (conjunto de inteiros). */
     public static boolean isIntervalBinaryExp(Element e) {
         if (e == null || !"Binary_Exp".equals(e.getLocalName())) {
@@ -505,16 +387,6 @@ public final class BxmlExpressionToAcsl {
         if (o == null) return false;
         o = o.trim();
         return ">->>".equals(o) || "&gt;-&gt;&gt;".equals(o);
-    }
-
-    /** {@code Id} cujo tipo B (typref) é produto ou conjunto, ou cujo tipo lógico declarado não é escalar. */
-    static boolean isNonScalarTypedId(Element id, BxmlTranslateContext ctx) {
-        if (id == null || ctx == null) return false;
-        String declared = ctx.variableLogicTypes().get(id.getAttribute("value"));
-        if (declared != null && declared.contains("<")) return true;
-        if (!BxmlTypeRegistry.hasTypref(id)) return false;
-        String raw = ctx.types().rawTypeOf(id);
-        return raw != null && (raw.contains("*") || raw.startsWith("POW("));
     }
 
     /** B maplet {@code cc |-> bb} → {@code couple(cc, bb)} (ACSL_Lib/tuple_functions/tuple_couple.acsl). */
@@ -940,10 +812,11 @@ public final class BxmlExpressionToAcsl {
         String a = BxmlOperandShapes.coerce(arg, raw, BxmlOperandShapes.unaryPosition(opTrim), ctx);
         return switch (opTrim) {
             case "card" -> "card(" + a + ")";
-            // size sobre o que não é reconhecido como sequência fica cru: o reconhecimento depende do
-            // contexto (os contextos auxiliares de nomes não sabem que uma variável abstrata é
+            // size de uma relação: \length da lista (function_to_list, posição LIST). Sobre o que não
+            // é reconhecido nem como sequência nem como relação fica cru: o reconhecimento depende
+            // do contexto (os contextos auxiliares de nomes não sabem que uma variável abstrata é
             // \list), e um marcador aqui mudaria a numeração _invariant_k só nesses contextos.
-            case "size" -> opTrim + "(" + a + ")";
+            case "size" -> ExpressionSort.of(arg, ctx).isRelation() ? "\\length(" + a + ")" : opTrim + "(" + a + ")";
             // B ran de uma relação: relation_ran (Relation<A,B>, ACSL_Lib/relation_functions/range.acsl);
             // "ran" sozinho não existe na lib (a de uma sequência é sequence_ran, acima).
             case "ran" -> "relation_ran(" + a + ")";
@@ -1046,7 +919,7 @@ public final class BxmlExpressionToAcsl {
             // s(i) sobre uma sequência B (1-based) → \nth(s, i - 1) (\list é 0-based). Antes saía
             // sempre function_apply, que só aceita Function<A,B>: "incompatible types \list<integer>
             // and DRelation" (lunh, SIGMA sobre a sequência num).
-            if (BxmlOperandShapes.isKnownListValued(pair[0], ctx)) {
+            if (ExpressionSort.of(pair[0], ctx).isList()) {
                 return "\\nth(" + left + ", " + minusOne(right) + ")";
             }
             // f(x) em B → function_apply(f, x) em ACSL
@@ -1113,7 +986,7 @@ public final class BxmlExpressionToAcsl {
             // B: s /|\ n (mantém os primeiros n elementos) → restrict_front (ACSL_Lib/sequence_functions/restrict_front.acsl)
             // restrict_front só aceita \list<A> — "s" pode ser uma RELAÇÃO em B (B não distingue
             // "sequência" de "função de INTEGER" ao nível do tipo bruto; ver
-            // isRelationOrFunctionValued), ex.: "(pred ; p_trame) /|\ p_size" em
+            // ExpressionSort#isRelation), ex.: "(pred ; p_trame) /|\ p_size" em
             // csp_stdLib_crc__get_stdlib_CRC16Polynom3D65 (p_trame array-backed vira
             // Function<integer,uint8_t> via array_to_function_int, "pred;p_trame" fica
             // Relation<integer,integer> via relation_composition) — sem a ponte function_to_list,

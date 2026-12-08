@@ -48,7 +48,7 @@ final class CValueToLogic {
         if (ctx.annotationScope().kind() == BxmlAnnotationScope.Kind.HELPER_BODY) {
             return Kind.NONE;
         }
-        if (BxmlExpressionToAcsl.isNonScalarTypedId(id, ctx)) {
+        if (ExpressionSort.of(id, ctx).isNonScalar()) {
             return Kind.NONE;
         }
         if (!isCValue(id)) {

@@ -214,7 +214,7 @@ public final class BxmlMachineVariables {
             // "contents" em Fifo.bxml) vive no invariante ABSTRATO — o invariante de colagem da
             // implementação usa a variável sem a retipar, por isso inferVariableLogicTypes só na
             // implementação nunca a encontra (fica sem entrada, cai no fallback por typref cru em
-            // isListValued/isRelationOrFunctionValued, que não distingue \list de Relation).
+            // ExpressionSort, que não distingue \list de Relation).
             Element abs = BxmlSetsTranslator.findAbstractMachineElement(name, bxmlDirectory);
             if (abs != null) {
                 BxmlTypeRegistry absTypes = BxmlTypeRegistry.fromMachine(abs);
