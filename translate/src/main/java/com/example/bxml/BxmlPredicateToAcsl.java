@@ -479,6 +479,17 @@ public final class BxmlPredicateToAcsl {
         return "belongs(" + fieldRef + ", " + typeText + ")";
     }
 
+    /** {@code C = %..} com {@code C} constante lambda de valor BOOL do contexto; {@code null} senão. */
+    private static String lambdaConstantEquality(Element leftEl, Element rightEl, BxmlTranslateContext ctx) {
+        if (!"Id".equals(leftEl.getLocalName())
+                || !ctx.multiArgLambdaConstantNames().contains(leftEl.getAttribute("value").trim())
+                || !"Quantified_Exp".equals(rightEl.getLocalName())
+                || !"%".equals(rightEl.getAttribute("type").trim())) {
+            return null;
+        }
+        return new LambdaConstant(leftEl.getAttribute("value").trim(), rightEl).definition(ctx);
+    }
+
     private static String translateEqualityComparison(Element leftEl, Element rightEl, BxmlTranslateContext ctx) {
         // registo = registo (P16 pos_c = pos): campo a campo
         String fieldwise = BxmlExpressionToAcsl.formatRecordVariableEquality(leftEl, rightEl, ctx);
@@ -495,6 +506,9 @@ public final class BxmlPredicateToAcsl {
         if (listRelation != null) {
             return listRelation;
         }
+        // C = %(x1,..).(P | E) com C constante lambda de valor BOOL (LambdaConstant): C(xs) <==> lambda
+        String lambdaConstant = lambdaConstantEquality(leftEl, rightEl, ctx);
+        if (lambdaConstant != null) return lambdaConstant;
         // V = %x.(x:D | {y|Q}) — lambda "mapa" valorado-em-conjunto (ver
         // BxmlExpressionToAcsl#setValuedMapLambdaPointwiseEquality): V é a relação inteira, o
         // corpo é só o valor pontual — precisa de \forall pontual, não igualdade nua.

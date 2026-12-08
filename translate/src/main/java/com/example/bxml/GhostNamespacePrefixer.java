@@ -14,8 +14,8 @@ import org.w3c.dom.NodeList;
 
 /**
  * Reescrita de namespace para o universo {@code dummy_ghost}: prefixa valores de enum,
- * conjuntos enumerados/globais, funções da lib ACSL, tipos de função, e uncurry de constantes
- * abstratas aplicadas — a última etapa antes de {@code ghost_operations.ci} ficar pronto para o
+ * conjuntos enumerados/globais, funções da lib ACSL e tipos de função — a última etapa antes de
+ * {@code ghost_operations.ci} ficar pronto para o
  * Frama-C isolado o analisar. Extraído de {@code GhostOperationsCiGenerator} (WMC=746, o maior do
  * projeto) por extract-class puro: nenhuma linha de lógica mudou, só o arquivo em que vive.
  */
@@ -62,11 +62,10 @@ final class GhostNamespacePrefixer {
             List<BxmlSetsTranslator.EnumeratedSetInfo> enumeratedSets,
             Element operation,
             Element anySub,
-            BxmlTranslateContext ctx,
-            Map<String, List<String>> abstractConstParams) {
+            BxmlTranslateContext ctx) {
+        // constante lambda C(a, b) já sai como chamada direta (LambdaConstant no contexto) e o
+        // ligador BOOL como boolean (BinderType): nada a reescrever no texto
         String s = GhostTypes.inText(text);
-        s = uncurryAbstractConstantApplications(s, abstractConstParams);
-        s = fixForallQuantifierTypeAfterUncurry(s, abstractConstParams);
         s = prefixAcslLibFunctionsForGhost(s);
         s = GhostNamespace.of(ctx, enumeratedSets, concreteConstantNames, abstractVars).apply(s);
         s = wrapOutputArraysInEquals(s, operation, anySub, ctx, concreteConstantNames);
@@ -200,64 +199,6 @@ final class GhostNamespacePrefixer {
         return out.toString();
     }
 
-    /**
-     * Reescreve {@code function_apply(NAME, couple(...))} → {@code NAME(arg1, arg2, ...)} para
-     * constantes abstratas declaradas como funções lógicas (não como relações B).
-     */
-    private static String uncurryAbstractConstantApplications(
-            String text, Map<String, List<String>> abstractConstParams) {
-        if (text == null || abstractConstParams == null || abstractConstParams.isEmpty()) {
-            return text;
-        }
-        String result = text;
-        for (String prefix : new String[]{"function_apply(", "dlib_function_apply("}) {
-            StringBuilder sb = new StringBuilder();
-            int idx = 0;
-            while (idx < result.length()) {
-                int callStart = result.indexOf(prefix, idx);
-                if (callStart < 0) {
-                    sb.append(result.substring(idx));
-                    break;
-                }
-                if (callStart > 0) {
-                    char before = result.charAt(callStart - 1);
-                    if (Character.isLetterOrDigit(before) || before == '_') {
-                        sb.append(result.charAt(idx));
-                        idx = callStart + 1;
-                        continue;
-                    }
-                }
-                int openParen = callStart + prefix.length() - 1;
-                int closeParen = GhostOperationsCiGenerator.findMatchingClose(result, openParen);
-                if (closeParen < 0) {
-                    sb.append(result.substring(idx, openParen + 1));
-                    idx = openParen + 1;
-                    continue;
-                }
-                String argsStr = result.substring(openParen + 1, closeParen);
-                int commaIdx = findTopLevelCommaInText(argsStr, 0);
-                if (commaIdx < 0) {
-                    sb.append(result.substring(idx, closeParen + 1));
-                    idx = closeParen + 1;
-                    continue;
-                }
-                String constName = argsStr.substring(0, commaIdx).trim();
-                if (!abstractConstParams.containsKey(constName)) {
-                    sb.append(result.substring(idx, closeParen + 1));
-                    idx = closeParen + 1;
-                    continue;
-                }
-                String coupleExpr = argsStr.substring(commaIdx + 1).trim();
-                List<String> flatArgs = extractCoupleArgs(coupleExpr);
-                sb.append(result.substring(idx, callStart));
-                sb.append(constName).append("(").append(String.join(", ", flatArgs)).append(")");
-                idx = closeParen + 1;
-            }
-            result = sb.toString();
-        }
-        return result;
-    }
-
     private static List<String> extractCoupleArgs(String expr) {
         String trimmed = expr.trim();
         boolean isCouple = trimmed.startsWith("dlib_couple(") || trimmed.startsWith("couple(");
@@ -289,33 +230,6 @@ final class GhostNamespacePrefixer {
         }
         return -1;
     }
-
-    /**
-     * Quando um quantificador {@code \\forall integer VAR} é seguido de {@code VAR == NAME(...)}
-     * onde NAME é uma constante abstrata que retorna boolean, muda para {@code \\forall boolean VAR}.
-     */
-    private static String fixForallQuantifierTypeAfterUncurry(
-            String text, Map<String, List<String>> abstractConstParams) {
-        if (text == null || abstractConstParams.isEmpty()) return text;
-        java.util.regex.Pattern forallPat =
-                java.util.regex.Pattern.compile("\\\\forall\\s+integer\\s+(\\w+)\\b");
-        java.util.regex.Matcher m = forallPat.matcher(text);
-        while (m.find()) {
-            String varName = m.group(1);
-            for (String name : abstractConstParams.keySet()) {
-                if (text.contains(varName + " == " + name + "(")
-                        || text.contains(varName + "==" + name + "(")) {
-                    text = text.replaceFirst(
-                            "\\\\forall\\s+integer\\s+" + java.util.regex.Pattern.quote(varName) + "\\b",
-                            "\\\\forall boolean " + varName);
-                    m = forallPat.matcher(text);
-                    break;
-                }
-            }
-        }
-        return text;
-    }
-
 
     /**
      * Em ACSL os parâmetros de saída são modelados como ponteiros C ({@code int *}); os escalares

@@ -356,8 +356,7 @@ public record BxmlTranslateContext(
         merged.putAll(BxmlMachineVariables.inferAbstractConstantsLogicTypesFromProperties(machineEl, types));
         Map<String, String> variableTypes = BxmlMachineVariables.inferVariableLogicTypes(machineEl, tmp);
         merged.putAll(variableTypes);
-        Set<String> lambdaConstantNames =
-                BxmlConstantsAndProperties.collectLambdaDefsFromProperties(machineEl).keySet();
+        Set<String> lambdaConstantNames = LambdaConstant.of(machineEl).keySet();
         return new BxmlTranslateContext(
                 types, reg, merged, null, Map.of(), Map.of(), Set.of(), lambdaConstantNames, machineName,
                 Set.of(), Map.of(), setNames, null, null, Set.of(), BxmlAnnotationScope.CONTRACT,
@@ -406,8 +405,7 @@ public record BxmlTranslateContext(
         merged.putAll(BxmlMachineVariables.inferConcreteConstantsLogicTypes(machineEl, types));
         merged.putAll(BxmlMachineVariables.inferAbstractConstantsLogicTypesFromProperties(machineEl, types));
         Set<String> lambdaConstantNames =
-                new java.util.LinkedHashSet<>(
-                        BxmlConstantsAndProperties.collectLambdaDefsFromProperties(machineEl).keySet());
+                new java.util.LinkedHashSet<>(LambdaConstant.of(machineEl).keySet());
         java.util.LinkedHashSet<String> stateNames = new java.util.LinkedHashSet<>();
         if (abstractMachineElForSharedVariableTypes != null) {
             BxmlTypeRegistry absTypes =
@@ -437,9 +435,7 @@ public record BxmlTranslateContext(
                             abstractMachineElForSharedVariableTypes, tmpAbs);
             merged.putAll(absVariableTypes);
             stateNames.addAll(absVariableTypes.keySet());
-            lambdaConstantNames.addAll(
-                    BxmlConstantsAndProperties.collectLambdaDefsFromProperties(
-                            abstractMachineElForSharedVariableTypes).keySet());
+            lambdaConstantNames.addAll(LambdaConstant.of(abstractMachineElForSharedVariableTypes).keySet());
         }
         Map<String, String> variableTypes = BxmlMachineVariables.inferVariableLogicTypes(machineEl, tmp);
         // Variável redeclarada sem tipo no próprio invariante (só typref, que não distingue \list

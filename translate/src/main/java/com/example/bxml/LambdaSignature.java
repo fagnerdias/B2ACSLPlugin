@@ -62,9 +62,17 @@ record LambdaSignature(List<String> boundTypes, String rangeType) {
         return rangeIsSet(lambda, ctx) ? BxmlOperandShapes.asRelation(bodyExp, text, ctx) : text;
     }
 
+    /** {@code R} é BOOL: a lambda é um predicado (constante lambda, {@link LambdaConstant}). */
+    static boolean rangeIsBool(Element lambda, BxmlTypeRegistry types) {
+        return rangeBType(lambda, types) instanceof BType.Scalar s && s.kind() == BType.ScalarKind.BOOL;
+    }
+
     private static BType rangeBType(Element lambda, BxmlTranslateContext ctx) {
+        return rangeBType(lambda, ctx.types().ofNode(lambda));
+    }
+
+    private static BType rangeBType(Element lambda, BxmlTypeRegistry types) {
         if (!BxmlTypeRegistry.hasTypref(lambda)) return null;
-        BxmlTypeRegistry types = ctx.types().ofNode(lambda);
         return types.typeOf(lambda) instanceof BType.Pow pow && pow.element() instanceof BType.Product pr
                 ? pr.right()
                 : null;

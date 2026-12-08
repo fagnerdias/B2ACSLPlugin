@@ -220,18 +220,14 @@ public final class GhostOperationsCiGenerator {
                 BxmlSetsTranslator.listEnumeratedSetsWithSees(
                         abstractMachineEl, mergedMachineElements, bxmlDirectory,
                         seesGraph, importsGraph);
-        Map<String, List<String>> abstractConstParams =
-                BxmlConstantsAndProperties.collectLambdaDefsFromProperties(abstractMachineEl);
+        Map<String, LambdaConstant> lambdaConstants = LambdaConstant.of(abstractMachineEl);
         Map<String, String> abstractConstDecls =
-                GhostParamTypeResolver.buildAbstractConstantDecls(abstractMachineEl, ctx, abstractConstParams);
+                GhostParamTypeResolver.buildAbstractConstantDecls(abstractMachineEl, ctx, lambdaConstants);
         // Só as constantes definidas por lambda (ID = %(..), logic boolean ID(..)) ficam no bloco
         // que sobrevive ao merged_code.c: o ghost as usa sem prefixo, e o .acsl real as omite (ver
         // AcslGenerator, ciDeclaredAbstractConsts). As outras o ghost usa como dummy_X; declará-las
         // aqui sem prefixo duplicava a declaração do .acsl ("crc16 is already declared", cv_subst).
-        abstractConstDecls.keySet().removeIf(name -> {
-            List<String> ps = abstractConstParams.get(name);
-            return ps == null || ps.isEmpty();
-        });
+        abstractConstDecls.keySet().removeIf(name -> !lambdaConstants.containsKey(name));
         List<GhostOp> ghostOps =
                 buildGhostOperations(
                         abstractMachineEl,
@@ -240,8 +236,7 @@ public final class GhostOperationsCiGenerator {
                         ctx,
                         varTypes,
                         concreteConstants,
-                        enumeratedSetsForGhost,
-                        abstractConstParams);
+                        enumeratedSetsForGhost);
         if (ghostOps.isEmpty()) {
             // Idem: não apagar — ver comentário no early-return acima.
             return null;
@@ -676,8 +671,7 @@ public final class GhostOperationsCiGenerator {
             BxmlTranslateContext ctx,
             Map<String, String> varTypes,
             Set<String> concreteConstants,
-            List<BxmlSetsTranslator.EnumeratedSetInfo> enumeratedSetsForGhost,
-            Map<String, List<String>> abstractConstParams) {
+            List<BxmlSetsTranslator.EnumeratedSetInfo> enumeratedSetsForGhost) {
         List<GhostOp> ops = new ArrayList<>();
         List<String> initEnsures = collectGhostEnsuresFromInit(abstractMachineEl, abstractSet, ctx);
         if (initEnsures.stream().anyMatch(Unsupported::in)) {
@@ -747,7 +741,7 @@ public final class GhostOperationsCiGenerator {
                     existsForm =
                             GhostNamespacePrefixer.rewriteAnySubEnsureForGhost(
                                     existsForm, ghostLogicVars, concreteConstants, enumeratedSetsForGhost,
-                                    op, anySub, ctx, abstractConstParams);
+                                    op, anySub, ctx);
                     existsForm = rewriteBoolOutputPredicateTernary(existsForm);
                     String opSlug = GhostNames.slug(abstractMachineEl.getAttribute("name"), opName);
                     if (Unsupported.in(existsForm)) {
@@ -863,12 +857,11 @@ public final class GhostOperationsCiGenerator {
         if (machineEl == null) return out;
         Element block = BxmlDomUtils.firstChildElement(machineEl, "Abstract_Constants");
         if (block == null) return out;
-        Map<String, List<String>> lambdas = BxmlConstantsAndProperties.collectLambdaDefsFromProperties(machineEl);
+        Map<String, LambdaConstant> lambdas = LambdaConstant.of(machineEl);
         for (Node n = block.getFirstChild(); n != null; n = n.getNextSibling()) {
             if (n instanceof Element e && "Id".equals(e.getLocalName())) {
                 String v = e.getAttribute("value").trim();
-                List<String> ps = lambdas.get(v);
-                if (!v.isBlank() && (ps == null || ps.isEmpty())) out.add(v);
+                if (!v.isBlank() && !lambdas.containsKey(v)) out.add(v);
             }
         }
         return out;

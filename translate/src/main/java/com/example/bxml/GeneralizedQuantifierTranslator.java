@@ -123,7 +123,7 @@ final class GeneralizedQuantifierTranslator {
      * Nomes das variáveis ligadas de {@code quantifiedExp} (filho {@code Variables}), ignorando
      * nós {@code Attr}.
      */
-    private static List<Element> lambdaBoundVarIdElements(Element quantifiedExp) {
+    static List<Element> lambdaBoundVarIdElements(Element quantifiedExp) {
         Element varsEl = BxmlExpressionToAcsl.childByLocalName(quantifiedExp, "Variables");
         List<Element> ids = new ArrayList<>();
         if (varsEl == null) return ids;
@@ -1057,8 +1057,8 @@ final class GeneralizedQuantifierTranslator {
      * lambda_funcNN(x))} (corpo valorado-em-conjunto) ou {@code \forall Tx x; D ==>
      * function_apply(V,x) == lambda_funcNN(x)} (corpo escalar). Com N&gt;1 variáveis ligadas (ex.
      * {@code add_uint32 = %(x1,x2).(x1:D1 & x2:D2 | x1+x2)}), o argumento de {@code
-     * function_apply} é o par ACHATADO À ESQUERDA {@code couple(x1, x2)} (mesma convenção de
-     * {@code GhostNamespacePrefixer#uncurryAbstractConstantApplications}), com um {@code \forall}
+     * function_apply} é o par ACHATADO À ESQUERDA {@code couple(x1, x2)} (a convenção de
+     * {@code f(a |-> b)} em todo o tradutor), com um {@code \forall}
      * por cada variável — sem isto ({@code function_apply(V, x1, x2)} ou pior, nenhum envolvimento
      * nenhum) x1/x2 ficavam LIVRES na comparação nua {@code V == lambda_funcNN(...)}, "unbound
      * logic variable x1" no {@code -acsl-import} (só descoberto ao corrigir a tipagem de variável

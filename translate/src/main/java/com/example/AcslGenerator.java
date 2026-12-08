@@ -672,7 +672,7 @@ public final class AcslGenerator {
         // separate axiomatic (not dummy_ghost); exclude them here to avoid "already declared" in Frama-C.
         Set<String> ciDeclaredAbstractConsts =
                 GhostOperationsCiGenerator.machineHasStateChangingAnySubOperations(machineEl)
-                        ? BxmlConstantsAndProperties.collectLambdaDefsFromProperties(machineEl).keySet()
+                        ? BxmlConstantsAndProperties.lambdaConstantNames(machineEl)
                         : Set.of();
         String abstractConstants = BxmlConstantsAndProperties.formatAbstractConstantsBlock(
                 machineEl, ctx, ciDeclaredAbstractConsts);
@@ -877,8 +877,7 @@ public final class AcslGenerator {
         // com "already declared with the same profile").
         Set<String> ciDeclaredAbstractConsts =
                 GhostOperationsCiGenerator.machineHasStateChangingAnySubOperations(state.machineEl)
-                        ? BxmlConstantsAndProperties.collectLambdaDefsFromProperties(state.machineEl)
-                                .keySet()
+                        ? BxmlConstantsAndProperties.lambdaConstantNames(state.machineEl)
                         : Set.of();
         Set<String> declaredConstantNames =
                 new LinkedHashSet<>(BxmlConstantsAndProperties.abstractConstantNames(state.machineEl));

@@ -76,6 +76,11 @@ public final class BxmlConstantsAndProperties {
         return sb.toString();
     }
 
+    /** As constantes abstratas definidas por lambda de valor BOOL ({@link LambdaConstant}). */
+    public static Set<String> lambdaConstantNames(Element machineEl) {
+        return LambdaConstant.of(machineEl).keySet();
+    }
+
     /** Nomes declarados em {@code <Abstract_Constants>} (ordem de declaração no BXML). */
     public static Set<String> abstractConstantNames(Element machineEl) {
         return idChildNames(BxmlDomUtils.firstChildElement(machineEl, "Abstract_Constants"));
@@ -124,7 +129,7 @@ public final class BxmlConstantsAndProperties {
         if (machineName == null || machineName.isBlank()) return "";
 
         Set<String> excluded = excludeNames == null ? Set.of() : excludeNames;
-        Map<String, List<String>> lambdaParams = collectLambdaDefsFromProperties(machineEl);
+        Map<String, LambdaConstant> lambdas = LambdaConstant.of(machineEl);
 
         List<String> decls = new ArrayList<>();
         NodeList ch = block.getChildNodes();
@@ -138,11 +143,9 @@ public final class BxmlConstantsAndProperties {
             if (excluded.contains(name)) continue;
             String declared = ProjectSymbolTable.declarationNameOrSelf(machineName, name);
             if (declared == null) continue;
-            List<String> params = lambdaParams.get(name);
-            if (params != null && !params.isEmpty()) {
-                String paramStr = String.join(", ", params.stream()
-                        .map(v -> "integer " + v).toList());
-                decls.add("    logic boolean " + declared + "(" + paramStr + ");");
+            LambdaConstant lambda = lambdas.get(name);
+            if (lambda != null) {
+                decls.add("    " + lambda.declaration(declared, ctx, java.util.function.UnaryOperator.identity()) + ";");
             } else {
                 // ctx.variableLogicTypes() primeiro: cobre constantes tipadas por predicado de
                 // sequência em PROPERTIES (ex. "SQ : seq(0..9)" -> \list<integer>) — o typref cru
@@ -164,28 +167,6 @@ public final class BxmlConstantsAndProperties {
         return sb.toString();
     }
 
-    public static Map<String, List<String>> collectLambdaDefsFromProperties(Element machineEl) {
-        Map<String, List<String>> result = new LinkedHashMap<>();
-        Element propsEl = BxmlDomUtils.firstChildElement(machineEl, "Properties");
-        if (propsEl == null) return result;
-        NodeList ch = propsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element e = (Element) n;
-            if (!"Exp_Comparison".equals(e.getLocalName()) || !"=".equals(e.getAttribute("op"))) continue;
-            Element[] pair = BxmlExpressionToAcsl.twoDirectExpChildren(e);
-            if (pair[0] == null || pair[1] == null) continue;
-            if (!"Id".equals(pair[0].getLocalName())) continue;
-            if (!"Quantified_Exp".equals(pair[1].getLocalName())) continue;
-            if (!"%".equals(pair[1].getAttribute("type"))) continue;
-            String idName = pair[0].getAttribute("value");
-            List<String> vars = lambdaBoundVarNames(pair[1]);
-            if (!vars.isEmpty()) result.put(idName, vars);
-        }
-        return result;
-    }
-
     /**
      * {@code axiomatic Nome_properties { axiom Nome_properties_id: P; … }} a partir dos filhos
      * preditivos de {@code <Properties>} (cada um traduzido com {@link BxmlPredicateToAcsl}).
@@ -205,28 +186,6 @@ public final class BxmlConstantsAndProperties {
             if (n.getNodeType() != Node.ELEMENT_NODE) continue;
             Element e = (Element) n;
             if ("Attr".equals(e.getLocalName())) continue;
-
-            // ID = %(v1,...,vn).(P|E): a declaração fica em abstract_constants; aqui só o axioma \forall
-            if ("Exp_Comparison".equals(e.getLocalName()) && "=".equals(e.getAttribute("op"))) {
-                Element[] pair = BxmlExpressionToAcsl.twoDirectExpChildren(e);
-                if (pair[0] != null && pair[1] != null
-                        && "Id".equals(pair[0].getLocalName())
-                        && "Quantified_Exp".equals(pair[1].getLocalName())
-                        && "%".equals(pair[1].getAttribute("type"))) {
-                    String idName = pair[0].getAttribute("value");
-                    List<String> boundVars = lambdaBoundVarNames(pair[1]);
-                    if (!boundVars.isEmpty()) {
-                        String lambdaCall = GeneralizedQuantifierTranslator.lambdaPointCall(pair[1], ctx);
-                        String idCall = idName + "(" + String.join(", ", boundVars) + ")";
-                        String quantVars = "integer " + String.join(", ", boundVars);
-                        String axiomName = axiomNameForProperty(machineName, e, propIndex);
-                        propIndex++;
-                        axioms.add("    axiom " + axiomName + ":\n        \\forall "
-                                + quantVars + "; " + idCall + " <==> " + lambdaCall + ";");
-                        continue;
-                    }
-                }
-            }
 
             String pred = BxmlPredicateToAcsl.translatePropertyPred(e, ctx);
             if (Unsupported.in(pred)) {
@@ -266,28 +225,6 @@ public final class BxmlConstantsAndProperties {
             }
         }
         return String.join(" && ", kept);
-    }
-
-    private static List<String> lambdaBoundVarNames(Element quantifiedExp) {
-        List<String> names = new ArrayList<>();
-        NodeList nl = quantifiedExp.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element e = (Element) n;
-            if (!"Variables".equals(e.getLocalName())) continue;
-            NodeList vnl = e.getChildNodes();
-            for (int j = 0; j < vnl.getLength(); j++) {
-                Node vn = vnl.item(j);
-                if (vn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element ve = (Element) vn;
-                if ("Attr".equals(ve.getLocalName()) || !"Id".equals(ve.getLocalName())) continue;
-                String v = ve.getAttribute("value");
-                if (v != null && !v.isBlank()) names.add(v.trim());
-            }
-            break;
-        }
-        return names;
     }
 
     /**

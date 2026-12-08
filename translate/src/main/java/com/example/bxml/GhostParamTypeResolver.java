@@ -21,7 +21,7 @@ final class GhostParamTypeResolver {
     static Map<String, String> buildAbstractConstantDecls(
             Element machineEl,
             BxmlTranslateContext ctx,
-            Map<String, List<String>> lambdaParams) {
+            Map<String, LambdaConstant> lambdas) {
         Map<String, String> result = new java.util.LinkedHashMap<>();
         Element block = BxmlDomUtils.firstChildElement(machineEl, "Abstract_Constants");
         if (block == null) return result;
@@ -34,12 +34,10 @@ final class GhostParamTypeResolver {
             String name = e.getAttribute("value");
             if (name == null || name.isBlank()) continue;
             name = name.trim();
-            List<String> params = lambdaParams.get(name);
-            if (params != null && !params.isEmpty()) {
-                String paramStr = params.stream()
-                        .map(v -> "integer " + v)
-                        .collect(java.util.stream.Collectors.joining(", "));
-                result.put(name, "logic boolean " + name + "(" + paramStr + ")");
+            LambdaConstant lambda = lambdas.get(name);
+            if (lambda != null) {
+                // a mesma decisão do lado real (LambdaConstant), com os tipos na forma ghost
+                result.put(name, lambda.declaration(name, ctx, GhostTypes::of));
             } else {
                 String logicType = ctx.types().variableLogicTypeOf(e);
                 // Este bloco vive dentro de ghost_operations.ci (front-end isolado, sem os aliases
