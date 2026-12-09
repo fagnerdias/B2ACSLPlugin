@@ -511,7 +511,7 @@ public final class BxmlExpressionToAcsl {
         }
         return switch (id.trim()) {
             case "MAXINT" -> "2147483647"; // INT_MAX (32-bit int)
-            case "MININT" -> "-2147483648"; // INT_MIN (32-bit int)
+            case "MININT" -> "-2147483647"; // MININT do Atelier B (o C gerado usa o mesmo valor)
             default -> {
                 String lib = libSetForBTypeName(id);
                 yield lib != null ? lib : id;
