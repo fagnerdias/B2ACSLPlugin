@@ -93,3 +93,8 @@ continuar do primeiro item não marcado.
         (ordem de cláusulas/localizações, apelido Relation_integer_integer, MAX_COPY vs 9), 7 com
         falha de geração
 
+- [x] 15. Aba Per-function Summary no relatório de comparação (pedido de 2026-12-18): entre Results e
+      Specifications, um bloco por função como no relatório simples (linha de status + os cinco
+      cartões), Plugin e ATL Rules lado a lado, selo "Different" (tooltip com a diferença) quando os
+      resultados diferem; a linha de status do bloco passou para `ReportSupport.statusTitle`, usada
+      também pelo relatório simples

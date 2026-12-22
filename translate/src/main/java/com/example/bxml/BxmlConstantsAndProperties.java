@@ -34,7 +34,7 @@ public final class BxmlConstantsAndProperties {
      * {@code ABSTRACT_CONSTANTS} (ou já concretizado por uma camada de refinamento anterior) — em B
      * isso é apenas a mesma constante sendo refinada (não uma segunda entidade), então redeclará-la
      * causaria "already declared with the same profile" no Frama-C. Ao contrário de variáveis (ver
-     * {@code BxmlMachineVariables#collapsedIntoImplementationVariableNames}), constantes nunca
+     * {@code VariableStorageResolver#declaredOutsideRoot}), constantes nunca
      * precisam de dupla representação ghost/array — omitir a redeclaração é sempre correto, não uma
      * opção sujeita a trade-off de prova.
      */
@@ -59,10 +59,11 @@ public final class BxmlConstantsAndProperties {
             String name = e.getAttribute("value");
             if (name == null || name.isBlank()) continue;
             if (excluded.contains(name)) continue;
-            String tr = e.getAttribute("typref");
-            int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-            String logicType = ctx.types().acslVariableLogicTypeFromTypref(typref);
-            decls.add("    logic " + logicType + " " + name + ";");
+            // homônima de uma máquina instanciada: o dono a declara (ProjectSymbolTable, E5)
+            String declared = ProjectSymbolTable.declarationNameOrSelf(machineName, name);
+            if (declared == null) continue;
+            String logicType = ctx.types().variableLogicTypeOf(e);
+            decls.add("    logic " + logicType + " " + declared + ";");
         }
         if (decls.isEmpty()) return "";
 
@@ -73,6 +74,11 @@ public final class BxmlConstantsAndProperties {
         }
         sb.append("}\n");
         return sb.toString();
+    }
+
+    /** As constantes abstratas definidas por lambda de valor BOOL ({@link LambdaConstant}). */
+    public static Set<String> lambdaConstantNames(Element machineEl) {
+        return LambdaConstant.of(machineEl).keySet();
     }
 
     /** Nomes declarados em {@code <Abstract_Constants>} (ordem de declaração no BXML). */
@@ -123,7 +129,7 @@ public final class BxmlConstantsAndProperties {
         if (machineName == null || machineName.isBlank()) return "";
 
         Set<String> excluded = excludeNames == null ? Set.of() : excludeNames;
-        Map<String, List<String>> lambdaParams = collectLambdaDefsFromProperties(machineEl);
+        Map<String, LambdaConstant> lambdas = LambdaConstant.of(machineEl);
 
         List<String> decls = new ArrayList<>();
         NodeList ch = block.getChildNodes();
@@ -135,11 +141,11 @@ public final class BxmlConstantsAndProperties {
             String name = e.getAttribute("value");
             if (name == null || name.isBlank()) continue;
             if (excluded.contains(name)) continue;
-            List<String> params = lambdaParams.get(name);
-            if (params != null && !params.isEmpty()) {
-                String paramStr = String.join(", ", params.stream()
-                        .map(v -> "integer " + v).toList());
-                decls.add("    logic boolean " + name + "(" + paramStr + ");");
+            String declared = ProjectSymbolTable.declarationNameOrSelf(machineName, name);
+            if (declared == null) continue;
+            LambdaConstant lambda = lambdas.get(name);
+            if (lambda != null) {
+                decls.add("    " + lambda.declaration(declared, ctx, java.util.function.UnaryOperator.identity()) + ";");
             } else {
                 // ctx.variableLogicTypes() primeiro: cobre constantes tipadas por predicado de
                 // sequência em PROPERTIES (ex. "SQ : seq(0..9)" -> \list<integer>) — o typref cru
@@ -147,11 +153,9 @@ public final class BxmlConstantsAndProperties {
                 // bruto), ver BxmlMachineVariables#inferAbstractConstantsLogicTypesFromProperties.
                 String logicType = ctx.variableLogicTypes().get(name);
                 if (logicType == null) {
-                    String tr = e.getAttribute("typref");
-                    int typref = (tr == null || tr.isBlank()) ? -1 : Integer.parseInt(tr.trim());
-                    logicType = ctx.types().acslVariableLogicTypeFromTypref(typref);
+                    logicType = ctx.types().variableLogicTypeOf(e);
                 }
-                decls.add("    logic " + logicType + " " + name + ";");
+                decls.add("    logic " + logicType + " " + declared + ";");
             }
         }
         if (decls.isEmpty()) return "";
@@ -161,28 +165,6 @@ public final class BxmlConstantsAndProperties {
         for (String line : decls) sb.append(line).append("\n");
         sb.append("}\n");
         return sb.toString();
-    }
-
-    public static Map<String, List<String>> collectLambdaDefsFromProperties(Element machineEl) {
-        Map<String, List<String>> result = new LinkedHashMap<>();
-        Element propsEl = BxmlDomUtils.firstChildElement(machineEl, "Properties");
-        if (propsEl == null) return result;
-        NodeList ch = propsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element e = (Element) n;
-            if (!"Exp_Comparison".equals(e.getLocalName()) || !"=".equals(e.getAttribute("op"))) continue;
-            Element[] pair = BxmlExpressionToAcsl.twoDirectExpChildren(e);
-            if (pair[0] == null || pair[1] == null) continue;
-            if (!"Id".equals(pair[0].getLocalName())) continue;
-            if (!"Quantified_Exp".equals(pair[1].getLocalName())) continue;
-            if (!"%".equals(pair[1].getAttribute("type"))) continue;
-            String idName = pair[0].getAttribute("value");
-            List<String> vars = lambdaBoundVarNames(pair[1]);
-            if (!vars.isEmpty()) result.put(idName, vars);
-        }
-        return result;
     }
 
     /**
@@ -204,28 +186,6 @@ public final class BxmlConstantsAndProperties {
             if (n.getNodeType() != Node.ELEMENT_NODE) continue;
             Element e = (Element) n;
             if ("Attr".equals(e.getLocalName())) continue;
-
-            // ID = %(v1,...,vn).(P|E): a declaração fica em abstract_constants; aqui só o axioma \forall
-            if ("Exp_Comparison".equals(e.getLocalName()) && "=".equals(e.getAttribute("op"))) {
-                Element[] pair = BxmlExpressionToAcsl.twoDirectExpChildren(e);
-                if (pair[0] != null && pair[1] != null
-                        && "Id".equals(pair[0].getLocalName())
-                        && "Quantified_Exp".equals(pair[1].getLocalName())
-                        && "%".equals(pair[1].getAttribute("type"))) {
-                    String idName = pair[0].getAttribute("value");
-                    List<String> boundVars = lambdaBoundVarNames(pair[1]);
-                    if (!boundVars.isEmpty()) {
-                        String lambdaCall = BxmlExpressionToAcsl.translate(pair[1], ctx);
-                        String idCall = idName + "(" + String.join(", ", boundVars) + ")";
-                        String quantVars = "integer " + String.join(", ", boundVars);
-                        String axiomName = axiomNameForProperty(machineName, e, propIndex);
-                        propIndex++;
-                        axioms.add("    axiom " + axiomName + ":\n        \\forall "
-                                + quantVars + "; " + idCall + " <==> " + lambdaCall + ";");
-                        continue;
-                    }
-                }
-            }
 
             String pred = BxmlPredicateToAcsl.translatePropertyPred(e, ctx);
             if (Unsupported.in(pred)) {
@@ -267,28 +227,6 @@ public final class BxmlConstantsAndProperties {
         return String.join(" && ", kept);
     }
 
-    private static List<String> lambdaBoundVarNames(Element quantifiedExp) {
-        List<String> names = new ArrayList<>();
-        NodeList nl = quantifiedExp.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element e = (Element) n;
-            if (!"Variables".equals(e.getLocalName())) continue;
-            NodeList vnl = e.getChildNodes();
-            for (int j = 0; j < vnl.getLength(); j++) {
-                Node vn = vnl.item(j);
-                if (vn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element ve = (Element) vn;
-                if ("Attr".equals(ve.getLocalName()) || !"Id".equals(ve.getLocalName())) continue;
-                String v = ve.getAttribute("value");
-                if (v != null && !v.isBlank()) names.add(v.trim());
-            }
-            break;
-        }
-        return names;
-    }
-
     /**
      * {@code axiomatic Nome_values { axiom Nome_values_id: id == E; … }} a partir de {@code <Values>}
      * (filhos {@code Valuation} com {@code ident} e expressão filha, p.ex. {@code Integer_Literal}).
@@ -316,24 +254,13 @@ public final class BxmlConstantsAndProperties {
         String machineName = machineEl.getAttribute("name");
         if (machineName == null || machineName.isBlank()) return "";
 
-        // Sets valuated in Values belong to the abstract machine; their ACSL logic name
-        // is abstractMachineName_SETNAME (e.g. DateFields_HOUR).
-        String abstractMachineName = null;
-        Element abstractionEl = BxmlDomUtils.firstChildElement(machineEl, "Abstraction");
-        if (abstractionEl != null) {
-            String t = abstractionEl.getTextContent();
-            if (t != null && !t.isBlank()) abstractMachineName = t.trim();
-        }
-        // O prefixo é a máquina que DECLARA os conjuntos, não o pai imediato: com um refinamento
-        // intermediário (P05_ConjuntoDiferido: VAGA em ConjuntoDiferido, valorado em
-        // ConjuntoDiferido_i, que refina ConjuntoDiferido_r1) o <Abstraction> da implementação
-        // dava ConjuntoDiferido_r1_VAGA, nunca declarado.
-        if (deferredSetsSourceMachineEl != null && deferredSetsSourceMachineEl != machineEl) {
-            String declarer = deferredSetsSourceMachineEl.getAttribute("name");
-            if (declarer != null && !declarer.isBlank()) abstractMachineName = declarer.trim();
-        }
-
-        Set<String> deferredSetNames = deferredSetNames(deferredSetsSourceMachineEl);
+        // Conjunto diferido valorado em VALUES: o dono é a raiz da cadeia (ES, ver
+        // BxmlSetsTranslator#ownedSets), também quando o conjunto foi declarado num refinamento
+        // ou na própria implementação (P31 COR, em Semaforo_r1, valorado em Semaforo_i). Antes o
+        // prefixo vinha de quem o declarava entre abstração e implementação, e um conjunto do
+        // refinamento saía sem prefixo nenhum.
+        Set<String> deferredSetNames = BxmlSetsTranslator.buildDeferredSetRenames(machineEl).keySet();
+        String abstractMachineName = BxmlSetsTranslator.setOwnerName(machineEl);
 
         List<String> axioms = new ArrayList<>();
         NodeList ch = block.getChildNodes();
@@ -411,9 +338,9 @@ public final class BxmlConstantsAndProperties {
 
     private static String formatValuationEquality(
             String ident, Element valueExp, BxmlTranslateContext ctx, String abstractMachineName) {
-        String lt = ctx.variableLogicTypes().get(ident);
-        boolean isSet = (lt != null && (lt.startsWith("Set<") || lt.startsWith("Relation_")))
-                || BxmlExpressionToAcsl.isSetValued(valueExp, ctx);
+        ExpressionSort identSort = ExpressionSort.ofName(ident, ctx);
+        ExpressionSort valueSort = ExpressionSort.of(valueExp, ctx);
+        boolean isSet = identSort.isSetLike() || valueSort.isSetLike();
         if (isSet) {
             String acslIdent = qualifySetIdent(ident, abstractMachineName);
             // For B interval (lo..hi): generate range predicate directly — no interval_set needed.
@@ -435,7 +362,8 @@ public final class BxmlConstantsAndProperties {
             // Conjunto de pares (P06_TabelaConstantes: tab_crc8 = {0 |-> 0, 1 |-> 7, ...}): o binder
             // "integer x" não tipa com Relation<integer,integer> ("incompatible types Tuple"); igualdade
             // lógica direta, como o B2ACSLRules (tab_crc8 == set_union(...)).
-            if (isPairSetValuation(lt, valueExp)) {
+            if (identSort.kind() == ExpressionSort.Kind.RELATION
+                    || valueSort.kind() == ExpressionSort.Kind.RELATION) {
                 return acslIdent + " == " + rhs;
             }
             return "\\forall integer x; belongs(x, " + acslIdent + ") <==> belongs(x, " + rhs + ")";
@@ -445,53 +373,9 @@ public final class BxmlConstantsAndProperties {
         return ident + " == " + rhs;
     }
 
-    /** Constante valorada por um conjunto de pares: tipo lógico relação/função/tupla, ou extensão com maplets. */
-    private static boolean isPairSetValuation(String logicType, Element valueExp) {
-        if (logicType != null
-                && (logicType.startsWith("Relation") || logicType.startsWith("Function")
-                        || logicType.contains("Tuple"))) {
-            return true;
-        }
-        if (valueExp == null || !"Nary_Exp".equals(valueExp.getLocalName())
-                || !"{".equals(valueExp.getAttribute("op"))) {
-            return false;
-        }
-        Element first = BxmlExpressionToAcsl.firstExpChild(valueExp);
-        return first != null && "Binary_Exp".equals(first.getLocalName())
-                && "|->".equals(first.getAttribute("op"));
-    }
-
     private static String qualifySetIdent(String ident, String abstractMachineName) {
         if (abstractMachineName == null || abstractMachineName.isBlank()) return ident;
         return abstractMachineName + "_" + ident;
-    }
-
-    /** Nomes de conjuntos deferred declarados em {@code <Sets>} (própria ou enumerada). */
-    private static Set<String> deferredSetNames(Element machineEl) {
-        LinkedHashSet<String> out = new LinkedHashSet<>();
-        if (machineEl == null) return out;
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return out;
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            NodeList setChildren = setEl.getChildNodes();
-            for (int j = 0; j < setChildren.getLength(); j++) {
-                Node sn = setChildren.item(j);
-                if (sn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element idEl = (Element) sn;
-                if (!"Id".equals(idEl.getLocalName())) continue;
-                String name = idEl.getAttribute("value");
-                if (name != null && !name.isBlank()) {
-                    out.add(name.trim());
-                }
-                break;
-            }
-        }
-        return out;
     }
 
     private static Element[] intervalBounds(Element binaryExp) {

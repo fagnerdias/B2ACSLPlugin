@@ -137,10 +137,10 @@ public final class BxmlOperationsTranslator {
 
     /**
      * @param useGhostAbstraction {@code false} quando a implementação usa as mesmas variáveis C
-     *        ({@link BxmlMachineVariables#usesDirectImplementationVariables}): contratos com
+     *        ({@link VariableStorageResolver#rootStateIsConcrete}): contratos com
      *        {@code ensures} do corpo e sem {@code assert ghost__…}
-     * @param importedOpAssigns mapa de nome-local-de-operação → targets {@code assigns} da máquina
-     *        importada; quando não nulo, propaga assigns de {@code Operation_Call} na implementação
+     * @param calleeFrames frames das chamadas da cadeia ({@link CalleeFrames}); quando não nulo,
+     *        propaga ao assigns o que escrevem as operações chamadas pela implementação
      */
     public static List<OperationAcsl> translateOperations(
             Element machineEl,
@@ -152,10 +152,10 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns) {
+            CalleeFrames calleeFrames) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, List.of());
+                gluing, useGhostAbstraction, calleeFrames, List.of());
     }
 
     /**
@@ -172,31 +172,12 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             List<String> requiresOnlyPredicateNames) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
-                Map.of());
-    }
-
-    public static List<OperationAcsl> translateOperations(
-            Element machineEl,
-            BxmlTranslateContext ctx,
-            List<String> invariantPredicateNames,
-            Set<String> abstractVariableNames,
-            StringBuilder libScanGhostOperationBodies,
-            String rootAbstractMachineName,
-            List<Element> mergedRefinementChain,
-            Map<String, String> gluing,
-            boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
-            List<String> requiresOnlyPredicateNames,
-            Map<String, String> varRhsOverrides) {
-        return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
-                libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
-                varRhsOverrides, null);
+                gluing, useGhostAbstraction, calleeFrames, requiresOnlyPredicateNames,
+                (Path) null);
     }
 
     /**
@@ -215,14 +196,13 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             List<String> requiresOnlyPredicateNames,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
-                varRhsOverrides, bxmlDirectory, List.of());
+                gluing, useGhostAbstraction, calleeFrames, requiresOnlyPredicateNames,
+                bxmlDirectory, List.of());
     }
 
     /**
@@ -244,20 +224,19 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             List<String> requiresOnlyPredicateNames,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory,
             List<String> arraySeparationMachineNames) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, importedOpAssigns, requiresOnlyPredicateNames,
-                varRhsOverrides, bxmlDirectory, arraySeparationMachineNames, Set.of());
+                gluing, useGhostAbstraction, calleeFrames, requiresOnlyPredicateNames,
+                bxmlDirectory, arraySeparationMachineNames, Set.of());
     }
 
     /**
      * @param collapsedVariableNames variáveis abstratas com o mesmo nome na implementação
-     *        (array-backed, sem camada ghost — ver {@code BxmlMachineVariables#collapsedIntoImplementationVariableNames});
+     *        (array-backed, sem camada ghost — ver {@code VariableStorageResolver#declaredOutsideRoot});
      *        já excluídas de {@code abstractVariableNames} pelo chamador (não devem disparar
      *        {@code ghostSlug}/{@code dummyGhostEnsureVarNames}), mas uma operação que as atribui
      *        (ex.: açúcar de sobrescrita {@code array(ii) := vv}) ainda precisa de um {@code assigns}
@@ -274,9 +253,8 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             List<String> requiresOnlyPredicateNames,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory,
             List<String> arraySeparationMachineNames,
             Set<String> collapsedVariableNames) {
@@ -291,7 +269,8 @@ public final class BxmlOperationsTranslator {
         if (ops.getLength() == 0) return out;
         Element operationsEl = (Element) ops.item(0);
 
-        Set<String> promotedOpNames = listPromotedOperationNames(mergedRefinementChain);
+        Set<String> promotedOpNames =
+                BxmlComponentGraph.promotedOperationNames(mergedRefinementChain, bxmlDirectory);
         Set<String> declaredSetNamesForParams = BxmlSetsTranslator.declaredSetNames(machineEl);
 
         NodeList children = operationsEl.getChildNodes();
@@ -303,7 +282,8 @@ public final class BxmlOperationsTranslator {
 
             String opName = child.getAttribute("name");
 
-            // Operações promovidas viram macro #define no header C — sem função C real.
+            // Promovida (PROMOTES/EXTENDS da implementação): #define ou a função da máquina
+            // estendida no header C — sem função C própria.
             if (promotedOpNames.contains(opName)) continue;
             String funcName = machineName + "__" + sanitize(opName);
 
@@ -314,15 +294,20 @@ public final class BxmlOperationsTranslator {
             // BxmlMachineVariables#deferredSetTypedOperationParameterNames.
             BxmlTranslateContext opCtx =
                     ctx.withDeferredSetTypedParameterNames(
-                            BxmlMachineVariables.deferredSetTypedOperationParameterNames(
-                                    pre, declaredSetNamesForParams));
+                                    BxmlMachineVariables.deferredSetTypedOperationParameterNames(
+                                            pre, declaredSetNamesForParams))
+                            // pp : seq(T) no PRE: o parâmetro é uma \list<T> (BxmlOperandShapes)
+                            .withLocalSequenceTypes(
+                                    pre == null ? null : BxmlDomUtils.firstPredChild(pre),
+                                    inputParameterBNames(child));
             List<String> outputParams = parseOutputParameterNames(child);
-            Map<String, ArrayFunctionParamInfo> arrayParamLens = inferArrayFunctionParamLengths(child, opCtx);
+            // entradas array C: o Id delas sai array_to_function_*(...) em todo termo lógico
+            opCtx = opCtx.withArrayParams(inferArrayFunctionParamLengths(child, opCtx));
 
             OperationRequiresResult requiresResult =
                     buildRequiresForOperation(
                             child, pre, opCtx, invariantPredicateNames, requiresOnlyPredicateNames,
-                            outputParams, arrayParamLens, separationArrayTargets);
+                            outputParams, separationArrayTargets);
             List<String> requires = requiresResult.requires();
             Set<String> funcTypedOutputs = requiresResult.funcTypedOutputs();
 
@@ -352,7 +337,7 @@ public final class BxmlOperationsTranslator {
             // vê o contrato real (o "at return: assert ghost__…" é interno ao corpo), então sem
             // isto o chamador só sabia do invariante genérico, não do que a operação de facto faz.
             // Usa abstractVariableNames (já filtrado pelo chamador, sem as variáveis colapsadas na
-            // implementação — ver BxmlMachineVariables#collapsedIntoImplementationVariableNames),
+            // implementação — ver VariableStorageResolver#declaredOutsideRoot),
             // não a lista COMPLETA de variáveis abstratas: uma variável colapsada não tem
             // dummy_ghost_<v> declarado (não há camada ghost paralela para ela), então referenciá-la
             // aqui geraria "unbound logic variable" no Frama-C.
@@ -360,16 +345,18 @@ public final class BxmlOperationsTranslator {
             // dizia que a operação também mexia nas que ela não toca (Biblioteca.addCopy: books).
             List<String> dummyGhostEnsureVars =
                     useGhostAbstraction && assignsAbstract && abstractVariableNames != null
-                            ? new ArrayList<>(RecordVariableFields.expand(machineEl,
+                            ? new ArrayList<>(ProjectSymbolTable.logicalNamesOrSelf(
+                                    machineEl.getAttribute("name").trim(),
+                                    RecordVariableFields.expand(machineEl,
                                     GhostContractPredicates.assignedAbstractVariablesInOperation(
-                                            child, new LinkedHashSet<>(abstractVariableNames))))
+                                            child, new LinkedHashSet<>(abstractVariableNames)))))
                             : List.of();
 
             List<String> connectionConcreteAssigns =
                     resolveConnectionConcreteAssigns(
                             child, opCtx, assignsAbstract, abstractVariableNames, collapsedVariableNames,
                             rootAbstractMachineName, machineEl, mergedRefinementChain, gluing,
-                            useGhostAbstraction, varRhsOverrides, bxmlDirectory);
+                            useGhostAbstraction, bxmlDirectory);
 
             // Nos laços, uma saída escalar é lida e escrita através do ponteiro C: o contexto leva
             // as saídas para que invariant, variant e loop assigns usem *p (BxmlAnnotationScope).
@@ -380,23 +367,22 @@ public final class BxmlOperationsTranslator {
             ImplementationLoopsResult implResult =
                     resolveImplementationLoops(
                             opName, opCtx.withOutputParams(scalarOutputParams), machineEl, mergedRefinementChain,
-                            importedOpAssigns, bxmlDirectory);
+                            calleeFrames, bxmlDirectory);
             Element implOp = implResult.implOp();
             List<BxmlLoopTranslator.LoopContract> loops = implResult.loops();
 
             connectionConcreteAssigns =
-                    mergeCalledOperationAssigns(connectionConcreteAssigns, importedOpAssigns, implOp);
+                    mergeCalledOperationAssigns(connectionConcreteAssigns, calleeFrames, implOp);
             connectionConcreteAssigns =
                     addOwnConcreteVariableAssigns(
                             connectionConcreteAssigns, child, implOp, rootAbstractMachineName, machineEl,
-                            mergedRefinementChain, opCtx, varRhsOverrides, bxmlDirectory);
+                            mergedRefinementChain, opCtx, bxmlDirectory);
 
             // Becomes_In (v :: S) compila para rand() → Frama-C exige __fc_random_counter no assigns.
             // Apenas o corpo da implementação é compilado para C; a abstrata pode ter Becomes_In
             // como especificação não-determinística sem que rand() apareça no código gerado.
             connectionConcreteAssigns = addRandomCounterAssignIfNeeded(connectionConcreteAssigns, implOp, body);
 
-            loops = rewriteEnsuresAndLoopsForArrayBackedParams(ensures, arrayParamLens, loops);
             // Intervalo do domínio de cada saída array-backed (ex.: cc -> "MAX_COPY", de
             // "loop variant (MAX_COPY - ii) + 1"), derivado ANTES da reescrita do assigns do
             // laço para funcTypedOutputs (que já consome este mesmo padrão por laço).
@@ -482,6 +468,22 @@ public final class BxmlOperationsTranslator {
             BxmlTranslateContext ctx,
             List<String> invariantPredicateNames,
             List<String> importedInvariantPredicateNames) {
+        return translateLocalOperations(implementationMachineEl, rootAbstractMachineName, ctx,
+                invariantPredicateNames, importedInvariantPredicateNames, CalleeFrames.none());
+    }
+
+    /**
+     * Como acima; {@code calleeFrames} dá o estado que uma operação local escreve: só as variáveis
+     * da cadeia da raiz levam {@code Raiz__v}; o estado de máquina instanciada vem do frame das
+     * chamadas do corpo de implementação dela.
+     */
+    public static List<OperationAcsl> translateLocalOperations(
+            Element implementationMachineEl,
+            String rootAbstractMachineName,
+            BxmlTranslateContext ctx,
+            List<String> invariantPredicateNames,
+            List<String> importedInvariantPredicateNames,
+            CalleeFrames calleeFrames) {
         List<OperationAcsl> out = new ArrayList<>();
         if (implementationMachineEl == null) return out;
         Element localOpsEl = BxmlDomUtils.firstChildElement(implementationMachineEl, "Local_Operations");
@@ -492,10 +494,10 @@ public final class BxmlOperationsTranslator {
         for (String opName : listOperationNames(localOpsEl)) {
             Element declOp = findOperationByName(localOpsEl, opName);
             if (declOp == null) continue;
-            // Guarda defensiva: a <Operations> irmã (corpo real, usado só para a verificação do
-            // WP, nunca como fonte de cláusula) deve existir — não é mais lida aqui, mas a sua
-            // ausência indicaria BXML malformado.
-            if (findOperationByName(operationsEl, opName) == null) continue;
+            // A <Operations> irmã tem o corpo real: não é fonte de cláusula, só do frame das
+            // chamadas que ele faz (o que o C da operação local de fato escreve fora dela).
+            Element implOp = findOperationByName(operationsEl, opName);
+            if (implOp == null) continue;
             Element body = BxmlDomUtils.firstChildElement(declOp, "Body");
             if (body == null) continue;
 
@@ -514,11 +516,17 @@ public final class BxmlOperationsTranslator {
             Set<String> assignedLhs = new LinkedHashSet<>();
             BxmlInitialisationTranslator.collectAssignedLhsNames(
                     BxmlDomUtils.firstSubChild(body), assignedLhs);
-            List<String> connectionConcreteAssigns = new ArrayList<>();
+            Set<String> chainState = calleeFrames.chainStateNames();
+            LinkedHashSet<String> frame = new LinkedHashSet<>();
             for (String v : assignedLhs) {
-                connectionConcreteAssigns.add(
-                        outputParamSet.contains(v) ? "*" + v : machineName + "__" + v);
+                if (outputParamSet.contains(v)) {
+                    frame.add("*" + v);
+                } else if (chainState.isEmpty() || chainState.contains(v)) {
+                    frame.add(machineName + "__" + v);
+                }
             }
+            frame.addAll(calleeFrames.ofCallsIn(BxmlDomUtils.firstChildElement(implOp, "Body")));
+            List<String> connectionConcreteAssigns = new ArrayList<>(frame);
 
             List<String> requires = new ArrayList<>(invariantPredicateNames);
             if (importedInvariantPredicateNames != null) {
@@ -599,7 +607,6 @@ public final class BxmlOperationsTranslator {
             List<String> invariantPredicateNames,
             List<String> requiresOnlyPredicateNames,
             List<String> outputParams,
-            Map<String, ArrayFunctionParamInfo> arrayParamLens,
             List<String> separationArrayTargets) {
         List<String> requires = new ArrayList<>();
         for (String inv : invariantPredicateNames) {
@@ -610,7 +617,6 @@ public final class BxmlOperationsTranslator {
         }
         if (pre != null) {
             requires.addAll(BxmlPredicateToAcsl.translatePredicateBlock(pre, opCtx));
-            rewriteAcslListForArrayBackedParams(requires, arrayParamLens);
             rewriteRequiresForOutputParameters(requires, outputParams);
         }
 
@@ -686,22 +692,6 @@ public final class BxmlOperationsTranslator {
         List<String> scalarOutputs = new ArrayList<>(outputParams);
         scalarOutputs.removeAll(funcTypedOutputs);
         applyStarPrefixToEnsures(ensures, scalarOutputs);
-        // Antes de rewriteEnsuresBoolOutputEquality (que só troca o LHS "*p" por "(integer)(*p !=
-        // 0)"): "*p == (pred ? \true : \false)" pode ter um predicado da lib (ex.: equals(...))
-        // na condição do ternário, que o Frama-C rejeita ("symbol X is a predicate, not a
-        // function") — precisa virar bicondicional ANTES, enquanto o LHS ainda é "*p" (o regex
-        // desta função exige esse formato). Mesma correção já usada no lado ghost; só nunca
-        // apareceu aqui porque este ensures era descartado do contrato real (ver abaixo).
-        // rewriteIntegerTernaryPredicateConditionForGhost cobre a forma irmã (ternário INTEIRO,
-        // não booleano — ex. "v := v <+ %z.(...)" via formatOverwriteWithLambdaAssignment,
-        // mesmo erro do kernel "symbol X is a predicate, not a function" quando a guarda B
-        // testa pertença a uma variável de máquina em vez de um conjunto literal).
-        for (int ei = 0; ei < ensures.size(); ei++) {
-            String e = GhostOperationsCiGenerator.rewriteBoolOutputPredicateTernary(ensures.get(ei));
-            e = GhostOperationsCiGenerator.rewriteIntegerTernaryPredicateConditionForGhost(e);
-            ensures.set(ei, e);
-        }
-        rewriteEnsuresBoolOutputEquality(ensures, outputParams, child, opCtx);
         removeEnsuresForFunctionTypedOutputs(ensures, funcTypedOutputs);
         // Captura ANTES da substituição por marcador (abaixo): bodyEnsuresOnly alimenta a
         // varredura de símbolos da lib para o lado ghost (appendLibScanGhostOperationBodies) — o
@@ -735,7 +725,8 @@ public final class BxmlOperationsTranslator {
         if (ensures.isEmpty() || operation == null) {
             return;
         }
-        String opSlug = GhostContractPredicates.ghostOperationSlug(operation.getAttribute("name"));
+        String opSlug = GhostContractPredicates.ghostOperationSlug(
+                BxmlDomUtils.enclosingMachineName(operation), operation.getAttribute("name"));
         for (int i = 0; i < ensures.size(); i++) {
             String e = ensures.get(i);
             if (com.example.AnySubMarkerSpec.isNonScalarQuantifiedClause(e)) {
@@ -772,10 +763,8 @@ public final class BxmlOperationsTranslator {
         if (realStateVariables.isEmpty()) {
             return false;
         }
-        Set<String> realStateAssigned = new LinkedHashSet<>();
-        GhostOperationsCiGenerator.collectAssignedAbstractVarsInBody(body, realStateVariables, realStateAssigned);
-        Set<String> ghostAssigned = new LinkedHashSet<>();
-        GhostOperationsCiGenerator.collectAssignedAbstractVarsInBody(body, abstractVariableNames, ghostAssigned);
+        Set<String> realStateAssigned = WriteSetAnalyzer.written(body, realStateVariables);
+        Set<String> ghostAssigned = WriteSetAnalyzer.written(body, abstractVariableNames);
         List<String> kept =
                 GhostStateClauses.withoutRealStateOnlyClauses(bodyEnsuresOnly, ghostAssigned, realStateVariables);
         return GhostStateClauses.callAtEntry(
@@ -799,7 +788,7 @@ public final class BxmlOperationsTranslator {
         // posicao, Register elements) ganhava função ghost e "assert ghost__op", que o merged_code.c
         // virava um ensures repetido.
         if (useGhostAbstraction && assignsAbstract) {
-            ghostSlug = GhostContractPredicates.ghostOperationSlug(opName);
+            ghostSlug = GhostContractPredicates.ghostOperationSlug(BxmlDomUtils.enclosingMachineName(child), opName);
         }
         List<String> ghostBehaviorArgs = new ArrayList<>(inputParamNames);
         if (bodyHasAnySub || assignsAbstract) {
@@ -813,7 +802,8 @@ public final class BxmlOperationsTranslator {
         if (libScanGhostOperationBodies != null && !ghostSlug.isBlank()) {
             for (String line : bodyEnsuresOnly) {
                 if (line != null && !line.isBlank()) {
-                    libScanGhostOperationBodies.append(line).append('\n');
+                    // como cláusula, para o LibUsage tipar as chamadas (sobrecarga por tipo)
+                    libScanGhostOperationBodies.append("ensures ").append(line).append(";\n");
                 }
             }
         }
@@ -830,7 +820,6 @@ public final class BxmlOperationsTranslator {
             List<Element> mergedRefinementChain,
             Map<String, String> gluing,
             boolean useGhostAbstraction,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory) {
         List<String> connectionConcreteAssigns = List.of();
         // mergedRefinementChain vazio normalmente significa "nada a ligar" (sem refinamento nem
@@ -842,7 +831,7 @@ public final class BxmlOperationsTranslator {
         // — contrato UNSOUND (mesma classe de bug já corrigida para a INITIALISATION).
         boolean selfContainedArrayBacked =
                 machineEl != null
-                        && BxmlMachineVariables.abstractMachineIsSelfContainedArrayBacked(
+                        && VariableStorageResolver.rootIsItsOwnImplementation(
                                 machineEl, mergedRefinementChain);
         if (rootAbstractMachineName == null
                 || rootAbstractMachineName.isBlank()
@@ -906,8 +895,7 @@ public final class BxmlOperationsTranslator {
                             machineEl,
                             mergedRefinementChain,
                             assignedAbs,
-                            opCtx,
-                            varRhsOverrides);
+                            opCtx);
         }
         return connectionConcreteAssigns;
     }
@@ -917,7 +905,7 @@ public final class BxmlOperationsTranslator {
             BxmlTranslateContext opCtx,
             Element machineEl,
             List<Element> mergedRefinementChain,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             Path bxmlDirectory) {
         List<BxmlLoopTranslator.LoopContract> loops = List.of();
         Element implOp = null;
@@ -925,7 +913,7 @@ public final class BxmlOperationsTranslator {
             implOp = BxmlLoopTranslator.findImplementationOperation(mergedRefinementChain, opName);
             if (implOp != null) {
                 loops = BxmlLoopTranslator.translateLoopsFromImplementationOperation(
-                        implOp, opCtx, machineEl, importedOpAssigns, bxmlDirectory);
+                        implOp, opCtx, machineEl, calleeFrames, bxmlDirectory);
             }
         }
         return new ImplementationLoopsResult(implOp, loops);
@@ -933,10 +921,10 @@ public final class BxmlOperationsTranslator {
 
     private static List<String> mergeCalledOperationAssigns(
             List<String> connectionConcreteAssigns,
-            Map<String, List<String>> importedOpAssigns,
+            CalleeFrames calleeFrames,
             Element implOp) {
-        if (importedOpAssigns != null && !importedOpAssigns.isEmpty() && implOp != null) {
-            List<String> calledAssigns = collectAssignsFromOperationCalls(implOp, importedOpAssigns);
+        if (calleeFrames != null && implOp != null) {
+            List<String> calledAssigns = calleeFrames.ofCallsIn(BxmlDomUtils.firstChildElement(implOp, "Body"));
             if (!calledAssigns.isEmpty()) {
                 LinkedHashSet<String> merged = new LinkedHashSet<>(connectionConcreteAssigns);
                 merged.addAll(calledAssigns);
@@ -955,13 +943,12 @@ public final class BxmlOperationsTranslator {
     private static List<String> addOwnConcreteVariableAssigns(
             List<String> current, Element absOp, Element implOp, String rootAbstractMachineName,
             Element machineEl, List<Element> mergedRefinementChain, BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides, Path bxmlDirectory) {
+            Path bxmlDirectory) {
         if (rootAbstractMachineName == null || rootAbstractMachineName.isBlank() || machineEl == null) {
             return current;
         }
         List<String> extra = new ArrayList<>();
         Set<String> own = new LinkedHashSet<>(GhostOperationsCiGenerator.listConcreteVariableNames(machineEl));
-        if (varRhsOverrides != null) own.removeAll(varRhsOverrides.keySet());
         extra.addAll(ConcreteAssignTargetResolver.ownConcreteAssignTargets(
                 rootAbstractMachineName, machineEl,
                 GhostContractPredicates.assignedAbstractVariablesInOperation(absOp, own), ctx, bxmlDirectory));
@@ -992,24 +979,6 @@ public final class BxmlOperationsTranslator {
             return new ArrayList<>(withRandom);
         }
         return connectionConcreteAssigns;
-    }
-
-    private static List<BxmlLoopTranslator.LoopContract> rewriteEnsuresAndLoopsForArrayBackedParams(
-            List<String> ensures,
-            Map<String, ArrayFunctionParamInfo> arrayParamLens,
-            List<BxmlLoopTranslator.LoopContract> loops) {
-        rewriteAcslListForArrayBackedParams(ensures, arrayParamLens);
-        if (!arrayParamLens.isEmpty() && !loops.isEmpty()) {
-            List<BxmlLoopTranslator.LoopContract> rewrittenLoops = new ArrayList<>();
-            for (BxmlLoopTranslator.LoopContract lc : loops) {
-                List<String> inv = lc.invariant().stream()
-                        .map(s -> rewriteAcslStringForArrayBackedParams(s, arrayParamLens))
-                        .toList();
-                rewrittenLoops.add(lc.withInvariantAndAssigns(inv, lc.assigns()));
-            }
-            return rewrittenLoops;
-        }
-        return loops;
     }
 
     private static FunctionTypedOutputHandling finalizeFunctionTypedOutputHandling(
@@ -1129,22 +1098,17 @@ public final class BxmlOperationsTranslator {
         return skipBody;
     }
 
-    /** Nomes de operações promovidas via {@code <Promotes>} em qualquer elemento da cadeia de refinamento. */
-    private static Set<String> listPromotedOperationNames(List<Element> chain) {
-        Set<String> out = new HashSet<>();
-        if (chain == null || chain.isEmpty()) return out;
-        for (Element el : chain) {
-            NodeList promotes = el.getElementsByTagNameNS("*", "Promotes");
-            for (int p = 0; p < promotes.getLength(); p++) {
-                NodeList promoted = ((Element) promotes.item(p))
-                        .getElementsByTagNameNS("*", "Promoted_Operation");
-                for (int q = 0; q < promoted.getLength(); q++) {
-                    String name = promoted.item(q).getTextContent();
-                    if (name != null && !name.isBlank()) out.add(name.trim());
-                }
+    /** Nomes B dos {@code Id} em {@code Input_Parameters} (ordem do BXML). */
+    private static List<String> inputParameterBNames(Element operation) {
+        List<String> names = new ArrayList<>();
+        Element inEl = BxmlDomUtils.firstChildElement(operation, "Input_Parameters");
+        if (inEl == null) return names;
+        for (Element e : BxmlDomUtils.directExpChildren(inEl)) {
+            if ("Id".equals(e.getLocalName()) && !e.getAttribute("value").isBlank()) {
+                names.add(e.getAttribute("value").trim());
             }
         }
-        return out;
+        return names;
     }
 
     /** Nomes dos {@code Id} em {@code Input_Parameters} (ordem do BXML), identificadores C-sanitizados. */
@@ -1212,40 +1176,6 @@ public final class BxmlOperationsTranslator {
         }
     }
 
-    /**
-     * Saída C {@code bool}/{@code _Bool} vs variável lógica {@code integer} (0/1): evita mistura bool/int no WP.
-     */
-    private static void rewriteEnsuresBoolOutputEquality(
-            List<String> ensures, List<String> outputParams, Element operation, BxmlTranslateContext ctx) {
-        if (ensures == null || ensures.isEmpty() || outputParams == null || outputParams.isEmpty()) {
-            return;
-        }
-        Set<String> boolOut = boolOutputParameterNames(operation, ctx);
-        if (boolOut.isEmpty()) {
-            return;
-        }
-        for (int i = 0; i < ensures.size(); i++) {
-            String s = ensures.get(i);
-            if (s == null || s.isBlank()) {
-                continue;
-            }
-            int eq = s.indexOf(" == ");
-            if (eq < 0) {
-                continue;
-            }
-            String lhs = s.substring(0, eq).trim();
-            if (!lhs.startsWith("*")) {
-                continue;
-            }
-            String param = lhs.substring(1).trim();
-            if (!boolOut.contains(param)) {
-                continue;
-            }
-            String rhs = s.substring(eq + 4).trim();
-            ensures.set(i, "(integer)(*" + param + " != 0) == " + rhs);
-        }
-    }
-
     private static Set<String> functionTypedOutputParamNames(Element operation, BxmlTranslateContext ctx) {
         Set<String> out = new HashSet<>();
         Element outEl = BxmlDomUtils.firstChildElement(operation, "Output_Parameters");
@@ -1261,8 +1191,7 @@ public final class BxmlOperationsTranslator {
             String trAttr = e.getAttribute("typref");
             if (trAttr == null || trAttr.isBlank()) continue;
             try {
-                int tr = Integer.parseInt(trAttr.trim());
-                String rawType = ctx.types().getRawType(tr);
+                String rawType = ctx.types().rawTypeOf(e);
                 // POW(X*Y) representa uma função ou relação B → output é array em C
                 if (rawType != null && rawType.startsWith("POW(") && rawType.contains("*")) {
                     out.add(name.trim());
@@ -1445,7 +1374,7 @@ public final class BxmlOperationsTranslator {
             String tr = e.getAttribute("typref");
             if (tr == null || tr.isBlank()) continue;
             try {
-                String raw = ctx.types().getRawType(Integer.parseInt(tr.trim()));
+                String raw = ctx.types().rawTypeOf(e);
                 if (raw != null && raw.startsWith("POW(") && raw.replace(" ", "").endsWith("*BOOL)")) {
                     out.add(e.getAttribute("value").trim());
                 }
@@ -1472,42 +1401,6 @@ public final class BxmlOperationsTranslator {
         return s;
     }
 
-    private static Set<String> boolOutputParameterNames(Element operation, BxmlTranslateContext ctx) {
-        Set<String> out = new HashSet<>();
-        Element outEl = BxmlDomUtils.firstChildElement(operation, "Output_Parameters");
-        if (outEl == null || ctx == null) {
-            return out;
-        }
-        NodeList ch = outEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) {
-                continue;
-            }
-            Element e = (Element) n;
-            if (!"Id".equals(e.getLocalName())) {
-                continue;
-            }
-            String name = e.getAttribute("value");
-            if (name == null || name.isBlank()) {
-                continue;
-            }
-            String trAttr = e.getAttribute("typref");
-            if (trAttr.isBlank()) {
-                continue;
-            }
-            try {
-                int tr = Integer.parseInt(trAttr.trim());
-                if ("BOOL".equals(ctx.types().getRawType(tr))) {
-                    out.add(name.trim());
-                }
-            } catch (NumberFormatException ignored) {
-                // skip
-            }
-        }
-        return out;
-    }
-
     private static String sanitize(String name) {
         return name.replace('-', '_');
     }
@@ -1531,42 +1424,6 @@ public final class BxmlOperationsTranslator {
             if (!"Attr".equals(e.getLocalName())) return e;
         }
         return null;
-    }
-
-    private static List<String> collectAssignsFromOperationCalls(
-            Element implOp, Map<String, List<String>> importedOpAssigns) {
-        Element body = BxmlDomUtils.firstChildElement(implOp, "Body");
-        if (body == null) return List.of();
-        Set<String> calledOps = new LinkedHashSet<>();
-        collectOperationCallNames(body, calledOps);
-        List<String> result = new ArrayList<>();
-        for (String opName : calledOps) {
-            List<String> assigns = importedOpAssigns.get(opName);
-            if (assigns != null) result.addAll(assigns);
-        }
-        return result;
-    }
-
-    private static void collectOperationCallNames(Element sub, Set<String> out) {
-        if (sub == null) return;
-        if ("Operation_Call".equals(sub.getLocalName())) {
-            Element nameEl = BxmlDomUtils.firstChildElement(sub, "Name");
-            if (nameEl != null) {
-                Element idEl = BxmlDomUtils.firstChildElement(nameEl, "Id");
-                if (idEl != null) {
-                    String v = idEl.getAttribute("value");
-                    if (v != null && !v.isBlank()) out.add(v.trim());
-                }
-            }
-            return;
-        }
-        NodeList nl = sub.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element ch = (Element) n;
-            if (!"Attr".equals(ch.getLocalName())) collectOperationCallNames(ch, out);
-        }
     }
 
     /** Verifica recursivamente se {@code el} contém algum {@code Becomes_In} (B: {@code v :: S}). */
@@ -1666,46 +1523,11 @@ public final class BxmlOperationsTranslator {
         String castType() {
             return boolCodomain ? "_Bool" : "int";
         }
-    }
 
-    /**
-     * Em operações cuja entrada concreta é array/pointer representando função total em B
-     * ({@code xx : A --> B}), reescreve chamadas de contrato que esperam {@code Function_int_int}
-     * para usar {@code array_to_function_int(xx, len)}/{@code array_to_function_bool(xx, len)}.
-     */
-    /**
-     * Reescreve em {@code strings} todas as ocorrências de parâmetros array-backed ({@code param}
-     * como palavra isolada) para {@code array_to_function_int(param, len)}/{@code
-     * array_to_function_bool(param, len)}. Não re-envolve se já está dentro de {@code
-     * array_to_function_int(}/{@code array_to_function_bool(}.
-     */
-    static void rewriteAcslListForArrayBackedParams(
-            List<String> strings, Map<String, ArrayFunctionParamInfo> infoByParam) {
-        if (strings == null || strings.isEmpty() || infoByParam == null || infoByParam.isEmpty()) {
-            return;
+        /** O ponteiro C {@code cText} como função lógica: {@code fn((T*)(cText), len)}. */
+        String wrap(String cText) {
+            return functionName() + "((" + castType() + "*)(" + cText + "), " + lengthExpr + ")";
         }
-        for (int i = 0; i < strings.size(); i++) {
-            strings.set(i, rewriteAcslStringForArrayBackedParams(strings.get(i), infoByParam));
-        }
-    }
-
-    static String rewriteAcslStringForArrayBackedParams(
-            String s, Map<String, ArrayFunctionParamInfo> infoByParam) {
-        if (s == null || s.isBlank() || infoByParam == null || infoByParam.isEmpty()) return s;
-        for (Map.Entry<String, ArrayFunctionParamInfo> e : infoByParam.entrySet()) {
-            String p = e.getKey();
-            ArrayFunctionParamInfo info = e.getValue();
-            String fn = info.functionName();
-            // Substitui ocorrências isoladas de p que não estejam já dentro de array_to_function_*(
-            // Cast (int*)/(_Bool*) explícito: p pode ser um tipo inteiro C mais estreito que "int"
-            // (ex.: uint8_t *p_trame, domínio B uint8_t) — sem o cast, "invalid implicit conversion
-            // from 'uint8_t *' to 'int *'" no -acsl-import (mesmo cast já usado no caminho de
-            // variáveis concretas array-backed, ver ArrayFunctionParamInfo#castType).
-            s = s.replaceAll(
-                    "(?<!array_to_function_int\\()(?<!array_to_function_bool\\()\\b" + Pattern.quote(p) + "\\b",
-                    fn + "((" + info.castType() + "*)(" + p + "), " + info.lengthExpr() + ")");
-        }
-        return s;
     }
 
     static Map<String, ArrayFunctionParamInfo> inferArrayFunctionParamLengths(
@@ -1736,7 +1558,7 @@ public final class BxmlOperationsTranslator {
                     String p = pair[0].getAttribute("value");
                     String len = arrayDomainCardinalityAcsl(pair[1], ctx);
                     if (p != null && !p.isBlank() && len != null && !len.isBlank()) {
-                        out.put(p.trim(), new ArrayFunctionParamInfo(len, arrowCodomainIsBool(pair[1])));
+                        out.put(p.trim(), new ArrayFunctionParamInfo(len, arrowCodomainIsBool(pair[1], ctx)));
                     }
                 }
             }
@@ -1752,12 +1574,11 @@ public final class BxmlOperationsTranslator {
     }
 
     /** Verdadeiro se o codomínio da seta {@code -->} for {@code BOOL}. */
-    private static boolean arrowCodomainIsBool(Element arrowEl) {
+    /** Codomínio {@code BOOL} da seta, pelo tipo B do nó ({@link CValueToLogic#isBoolSet}). */
+    private static boolean arrowCodomainIsBool(Element arrowEl, BxmlTranslateContext ctx) {
         if (arrowEl == null) return false;
         Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(arrowEl);
-        if (domRng[1] == null) return false;
-        Element codomain = domRng[1];
-        return "Id".equals(codomain.getLocalName()) && "BOOL".equals(codomain.getAttribute("value"));
+        return CValueToLogic.isBoolSet(domRng[1], ctx == null ? null : ctx.types().ofNode(arrowEl));
     }
 
     private static String arrayDomainCardinalityAcsl(Element arrowEl, BxmlTranslateContext ctx) {
@@ -1765,20 +1586,10 @@ public final class BxmlOperationsTranslator {
         if (domRng[0] == null) {
             return null;
         }
-        Element domain = domRng[0];
-        if (!BxmlExpressionToAcsl.isIntervalBinaryExp(domain)) {
-            return null;
-        }
-        Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(domain);
-        if (lr[0] == null || lr[1] == null) {
-            return null;
-        }
-        String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-        String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
-        if (low.isBlank() || high.isBlank()) {
-            return null;
-        }
-        return "(" + high + " - (" + low + ") + 1)";
+        // intervalo literal ou conjunto nomeado valorado (SetValuationResolver)
+        return SetValuationResolver.of(domRng[0], BxmlDomUtils.enclosingMachine(arrowEl), ctx, null)
+                .map(SetValuationResolver.Interval::cardinality)
+                .orElse(null);
     }
 
     public record OperationAcsl(
@@ -1908,8 +1719,8 @@ public final class BxmlOperationsTranslator {
                 sb.append("    assigns \\nothing;\n");
             }
             if (ghostBehaviorSlug != null && !ghostBehaviorSlug.isBlank()) {
-                sb.append(ghostCallAtEntry ? "    at 1: assert ghost__" : "    at return: assert ghost__")
-                        .append(ghostBehaviorSlug);
+                sb.append(ghostCallAtEntry ? "    at 1: assert " : "    at return: assert ")
+                        .append(GhostNames.predicate(ghostBehaviorSlug));
                 if (ghostBehaviorInputNames != null && !ghostBehaviorInputNames.isEmpty()) {
                     sb.append("(").append(String.join(", ", ghostBehaviorInputNames)).append(")");
                 }

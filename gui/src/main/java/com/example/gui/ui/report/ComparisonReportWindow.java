@@ -22,7 +22,7 @@ import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
 import javax.swing.WindowConstants;
 
-/** Comparison report (mockups 5 and 6): Results and Specifications tabs. */
+/** Comparison report (mockups 5 and 6): Results, Per-function Summary and Specifications tabs. */
 public final class ComparisonReportWindow extends JFrame {
 
     private final Runnable onClose;
@@ -52,6 +52,7 @@ public final class ComparisonReportWindow extends JFrame {
         results = new ResultsTab(plugin, atl, rows, this::showSpecifications);
         specifications = new SpecificationsTab(plugin, atl, rows, diffs, this::showResults);
         tabs.addTab("Results", results);
+        tabs.addTab("Per-function Summary", new PerFunctionTab(plugin, atl, rows));
         tabs.addTab("Specifications", specifications);
 
         JPanel root = new JPanel(new BorderLayout(0, 12));

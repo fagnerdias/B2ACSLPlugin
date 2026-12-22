@@ -4,7 +4,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.w3c.dom.Element;
@@ -93,15 +92,14 @@ public final class BxmlLoopTranslator {
     }
 
     /**
-     * @param importedOpAssigns mapa de nome-local-de-operação → assigns concretos da máquina importada;
-     *     usado para incluir no {@code loop assigns} os alvos modificados por {@code Operation_Call}
-     *     dentro do corpo do loop.
+     * @param calleeFrames frames das chamadas da cadeia ({@link CalleeFrames}); inclui no {@code
+     *     loop assigns} o que escrevem as operações chamadas dentro do corpo do laço.
      */
     public static List<LoopContract> translateLoopsFromImplementationOperation(
             Element implementationOperation, BxmlTranslateContext ctx, Element abstractMachineEl,
-            Map<String, List<String>> importedOpAssigns) {
+            CalleeFrames calleeFrames) {
         return translateLoopsFromImplementationOperation(
-                implementationOperation, ctx, abstractMachineEl, importedOpAssigns, null);
+                implementationOperation, ctx, abstractMachineEl, calleeFrames, null);
     }
 
     /**
@@ -114,7 +112,7 @@ public final class BxmlLoopTranslator {
      */
     public static List<LoopContract> translateLoopsFromImplementationOperation(
             Element implementationOperation, BxmlTranslateContext ctx, Element abstractMachineEl,
-            Map<String, List<String>> importedOpAssigns, Path bxmlDirectory) {
+            CalleeFrames calleeFrames, Path bxmlDirectory) {
         if (implementationOperation == null || ctx == null) {
             return List.of();
         }
@@ -122,7 +120,7 @@ public final class BxmlLoopTranslator {
         if (body == null) {
             return List.of();
         }
-        return translateLoopsFromSubstitution(body, ctx, abstractMachineEl, importedOpAssigns, bxmlDirectory);
+        return translateLoopsFromSubstitution(body, ctx, abstractMachineEl, calleeFrames, bxmlDirectory);
     }
 
     /**
@@ -134,15 +132,15 @@ public final class BxmlLoopTranslator {
      */
     public static List<LoopContract> translateLoopsFromSubstitution(
             Element substitutionRoot, BxmlTranslateContext ctx, Element abstractMachineEl,
-            Map<String, List<String>> importedOpAssigns) {
+            CalleeFrames calleeFrames) {
         return translateLoopsFromSubstitution(
-                substitutionRoot, ctx, abstractMachineEl, importedOpAssigns, null);
+                substitutionRoot, ctx, abstractMachineEl, calleeFrames, null);
     }
 
     /** Como acima, com {@code bxmlDirectory} — ver {@link #translateLoopsFromImplementationOperation}. */
     public static List<LoopContract> translateLoopsFromSubstitution(
             Element substitutionRoot, BxmlTranslateContext ctx, Element abstractMachineEl,
-            Map<String, List<String>> importedOpAssigns, Path bxmlDirectory) {
+            CalleeFrames calleeFrames, Path bxmlDirectory) {
         if (substitutionRoot == null || ctx == null) {
             return List.of();
         }
@@ -153,7 +151,7 @@ public final class BxmlLoopTranslator {
         Element implementationMachineEl = BxmlMachineVariables.enclosingMachineElement(substitutionRoot);
         List<LoopContract> loops = new ArrayList<>();
         walkForWhileLoops(
-                substitutionRoot, ctx, abstractMachineEl, implementationMachineEl, loops, importedOpAssigns,
+                substitutionRoot, ctx, abstractMachineEl, implementationMachineEl, loops, calleeFrames,
                 bxmlDirectory);
         return List.copyOf(loops);
     }
@@ -181,7 +179,7 @@ public final class BxmlLoopTranslator {
     private static void walkForWhileLoops(
             Element sub, BxmlTranslateContext ctx, Element abstractMachineEl,
             Element implementationMachineEl, List<LoopContract> out,
-            Map<String, List<String>> importedOpAssigns, Path bxmlDirectory) {
+            CalleeFrames calleeFrames, Path bxmlDirectory) {
         if (sub == null) {
             return;
         }
@@ -204,10 +202,10 @@ public final class BxmlLoopTranslator {
         if ("While".equals(sub.getLocalName())) {
             out.add(translateWhile(
                     sub, ctx, abstractMachineEl, implementationMachineEl, nextLoopIndex(out),
-                    importedOpAssigns, bxmlDirectory));
+                    calleeFrames, bxmlDirectory));
             walkForWhileLoops(
                     BxmlDomUtils.firstChildElement(sub, "Body"), ctx, abstractMachineEl, implementationMachineEl, out,
-                    importedOpAssigns, bxmlDirectory);
+                    calleeFrames, bxmlDirectory);
             return;
         }
         NodeList nl = sub.getChildNodes();
@@ -221,14 +219,14 @@ public final class BxmlLoopTranslator {
                 continue;
             }
             walkForWhileLoops(
-                    ch, ctx, abstractMachineEl, implementationMachineEl, out, importedOpAssigns,
+                    ch, ctx, abstractMachineEl, implementationMachineEl, out, calleeFrames,
                     bxmlDirectory);
         }
     }
 
     private static LoopContract translateWhile(
             Element whileEl, BxmlTranslateContext ctx, Element abstractMachineEl,
-            Element implementationMachineEl, int index, Map<String, List<String>> importedOpAssigns,
+            Element implementationMachineEl, int index, CalleeFrames calleeFrames,
             Path bxmlDirectory) {
         // Anotação de laço: x$0 é \at(x, Pre), não \old(x), que o ACSL proíbe aqui.
         BxmlTranslateContext loopCtx = ctx.withScopeKind(BxmlAnnotationScope.Kind.LOOP);
@@ -252,7 +250,7 @@ public final class BxmlLoopTranslator {
         LinkedHashSet<String> assigns = new LinkedHashSet<>();
         Element body = BxmlDomUtils.firstChildElement(whileEl, "Body");
         collectLoopAssigns(
-                body, ctx, abstractMachineEl, implementationMachineEl, assigns, importedOpAssigns, Set.of(),
+                body, ctx, abstractMachineEl, implementationMachineEl, assigns, calleeFrames, Set.of(),
                 bxmlDirectory);
 
         return new LoopContract(index, invariant, variant, List.copyOf(assigns));
@@ -260,7 +258,7 @@ public final class BxmlLoopTranslator {
 
     private static void collectLoopAssigns(
             Element sub, BxmlTranslateContext ctx, Element abstractMachineEl,
-            Element implementationMachineEl, Set<String> out, Map<String, List<String>> importedOpAssigns,
+            Element implementationMachineEl, Set<String> out, CalleeFrames calleeFrames,
             Set<String> localVars, Path bxmlDirectory) {
         if (sub == null) {
             return;
@@ -274,53 +272,38 @@ public final class BxmlLoopTranslator {
         }
         if ("VAR_IN".equals(sub.getLocalName())) {
             collectVarInBlockAssigns(
-                    sub, ctx, abstractMachineEl, implementationMachineEl, out, importedOpAssigns, localVars,
+                    sub, ctx, abstractMachineEl, implementationMachineEl, out, calleeFrames, localVars,
                     bxmlDirectory);
             return;
         }
         if ("Operation_Call".equals(sub.getLocalName())) {
-            collectOperationCallAssigns(sub, ctx, out, importedOpAssigns, localVars);
+            collectOperationCallAssigns(
+                    sub, ctx, abstractMachineEl, implementationMachineEl, out, calleeFrames, localVars,
+                    bxmlDirectory);
             return;
         }
         collectLoopAssignsFromChildren(
-                sub, ctx, abstractMachineEl, implementationMachineEl, out, importedOpAssigns, localVars,
+                sub, ctx, abstractMachineEl, implementationMachineEl, out, calleeFrames, localVars,
                 bxmlDirectory);
     }
 
     private static void collectAssignmentLhsTargets(
             Element sub, BxmlTranslateContext ctx, Element abstractMachineEl,
             Element implementationMachineEl, Set<String> out, Set<String> localVars, Path bxmlDirectory) {
+        // x := .., f(i) := .., r'f := .., (r'f)(i) := ..: escreve o Id mais à esquerda
         Element vars = BxmlDomUtils.firstChildElement(sub, "Variables");
-        if (vars != null) {
-            for (Element lhs : BxmlDomUtils.directExpChildren(vars)) {
-                if ("Id".equals(lhs.getLocalName())) {
-                    // atribuição simples: x := ...
-                    String name = lhs.getAttribute("value");
-                    if (name != null && !name.isBlank() && !localVars.contains(name.trim())) {
-                        out.add(qualify(
-                                name.trim(), ctx, abstractMachineEl, implementationMachineEl,
-                                bxmlDirectory));
-                    }
-                } else if ("Binary_Exp".equals(lhs.getLocalName())
-                        && "(".equals(lhs.getAttribute("op"))) {
-                    // atribuição funcional: f(idx) := val → extrai o nome base f
-                    List<Element> args = BxmlDomUtils.directExpChildren(lhs);
-                    if (!args.isEmpty() && "Id".equals(args.get(0).getLocalName())) {
-                        String name = args.get(0).getAttribute("value");
-                        if (name != null && !name.isBlank() && !localVars.contains(name.trim())) {
-                            out.add(qualify(
-                                    name.trim(), ctx, abstractMachineEl, implementationMachineEl,
-                                    bxmlDirectory));
-                        }
-                    }
-                }
+        if (vars == null) return;
+        for (Element lhs : BxmlDomUtils.directExpChildren(vars)) {
+            String name = WriteSetAnalyzer.leftmostId(lhs);
+            if (name != null && !name.isEmpty() && !localVars.contains(name)) {
+                out.add(qualify(name, ctx, abstractMachineEl, implementationMachineEl, bxmlDirectory));
             }
         }
     }
 
     private static void collectVarInBlockAssigns(
             Element sub, BxmlTranslateContext ctx, Element abstractMachineEl,
-            Element implementationMachineEl, Set<String> out, Map<String, List<String>> importedOpAssigns,
+            Element implementationMachineEl, Set<String> out, CalleeFrames calleeFrames,
             Set<String> localVars, Path bxmlDirectory) {
         // Variáveis declaradas em VAR_IN são locais ao bloco; não devem aparecer em loop assigns.
         Set<String> innerLocals = new java.util.LinkedHashSet<>(localVars);
@@ -336,41 +319,39 @@ public final class BxmlLoopTranslator {
         Element innerBody = BxmlDomUtils.firstChildElement(sub, "Body");
         if (innerBody != null) {
             collectLoopAssigns(
-                    innerBody, ctx, abstractMachineEl, implementationMachineEl, out, importedOpAssigns,
+                    innerBody, ctx, abstractMachineEl, implementationMachineEl, out, calleeFrames,
                     innerLocals, bxmlDirectory);
         }
     }
 
     private static void collectOperationCallAssigns(
-            Element sub, BxmlTranslateContext ctx, Set<String> out, Map<String, List<String>> importedOpAssigns,
-            Set<String> localVars) {
-        // Parâmetros de saída: variáveis locais C modificadas pela chamada.
+            Element sub, BxmlTranslateContext ctx, Element abstractMachineEl,
+            Element implementationMachineEl, Set<String> out, CalleeFrames calleeFrames,
+            Set<String> localVars, Path bxmlDirectory) {
+        // Parâmetros de saída: variáveis locais C, saídas da operação (*p) ou estado (M__v).
         Element outParams = BxmlDomUtils.firstChildElement(sub, "Output_Parameters");
         if (outParams != null) {
             for (Element id : BxmlDomUtils.directExpChildren(outParams)) {
-                if ("Id".equals(id.getLocalName())) {
-                    String name = id.getAttribute("value");
-                    if (name != null && !name.isBlank() && !localVars.contains(name.trim())) {
-                        out.add(outputParamTarget(name.trim(), ctx));
-                    }
+                String name = WriteSetAnalyzer.leftmostId(id);
+                if (name != null && !name.isEmpty() && !localVars.contains(name)) {
+                    out.add(qualify(name, ctx, abstractMachineEl, implementationMachineEl, bxmlDirectory));
                 }
             }
         }
-        // Assigns concretos da operação importada chamada (ex.: Body__loopnn para body(rr,ii,&ii)).
-        if (importedOpAssigns != null && !importedOpAssigns.isEmpty()) {
-            String calledName = extractOperationCallName(sub);
-            if (calledName != null) {
-                List<String> calledAssigns = importedOpAssigns.get(calledName);
-                if (calledAssigns != null) {
-                    out.addAll(calledAssigns);
-                }
+        if (calleeFrames == null) return;
+        // o que a operação chamada escreve: estado de máquina importada (Body__loopnn para
+        // body(rr,ii,&ii)) e, numa operação local, também o estado da própria implementação
+        for (String v : calleeFrames.localStateWrites(sub)) {
+            if (!localVars.contains(v)) {
+                out.add(qualify(v, ctx, abstractMachineEl, implementationMachineEl, bxmlDirectory));
             }
         }
+        out.addAll(calleeFrames.of(sub));
     }
 
     private static void collectLoopAssignsFromChildren(
             Element sub, BxmlTranslateContext ctx, Element abstractMachineEl,
-            Element implementationMachineEl, Set<String> out, Map<String, List<String>> importedOpAssigns,
+            Element implementationMachineEl, Set<String> out, CalleeFrames calleeFrames,
             Set<String> localVars, Path bxmlDirectory) {
         NodeList nl = sub.getChildNodes();
         for (int i = 0; i < nl.getLength(); i++) {
@@ -383,7 +364,7 @@ public final class BxmlLoopTranslator {
                 continue;
             }
             collectLoopAssigns(
-                    ch, ctx, abstractMachineEl, implementationMachineEl, out, importedOpAssigns, localVars,
+                    ch, ctx, abstractMachineEl, implementationMachineEl, out, calleeFrames, localVars,
                     bxmlDirectory);
         }
     }
@@ -397,23 +378,6 @@ public final class BxmlLoopTranslator {
             return "*" + name;
         }
         return name;
-    }
-
-    /** Nome da operação em {@code <Operation_Call><Name><Id value="..."/></Name>}. */
-    private static String extractOperationCallName(Element opCall) {
-        Element nameEl = BxmlDomUtils.firstChildElement(opCall, "Name");
-        if (nameEl == null) return null;
-        NodeList nl = nameEl.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            Node n = nl.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element e = (Element) n;
-            if ("Id".equals(e.getLocalName())) {
-                String v = e.getAttribute("value");
-                if (v != null && !v.isBlank()) return v.trim();
-            }
-        }
-        return null;
     }
 
     /**

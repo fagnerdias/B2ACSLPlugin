@@ -3,7 +3,6 @@ package com.example.bxml;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 import org.w3c.dom.Element;
@@ -26,7 +25,7 @@ public final class MachineAxiomaticBlockFormatter {
      * declaradas ({@code name} do {@code <Machine>}).
      */
     public static String formatAxiomaticBlock(Element machineEl, BxmlTranslateContext ctx) {
-        return formatAxiomaticBlock(machineEl, ctx, null, null, Map.of(), (Set<String>) null);
+        return formatAxiomaticBlock(machineEl, ctx, null, null, Map.of(), null, null, Set.of(), null, Map.of());
     }
 
     /**
@@ -49,96 +48,32 @@ public final class MachineAxiomaticBlockFormatter {
             String rootAbstractForConcreteLink,
             Set<String> abstractVarNamesForGhostRead) {
         return formatAxiomaticBlock(
-                machineEl,
-                ctx,
-                rootAbstractForConcreteLink,
-                null,
-                Map.of(),
-                abstractVarNamesForGhostRead,
-                Map.of());
+                machineEl, ctx, rootAbstractForConcreteLink, null, Map.of(), abstractVarNamesForGhostRead,
+                null, Set.of(), null, Map.of());
     }
 
     /**
-     * Como {@link #formatAxiomaticBlockWithGhostDummyReads(Element, BxmlTranslateContext, String, Set)}
-     * com sobreposições de RHS por variável (ex.: quando o estado concreto vem de máquina importada
-     * via linking invariant e o nome C real é diferente de {@code Raiz__v}).
+     * Como acima, com {@code bxmlDirectory} para resolver a cardinalidade de conjuntos nomeados
+     * (deferred sets como {@code GOODS}) valorados em máquinas VISTAS (SEES), omitindo por completo
+     * (sem {@code reads dummy_ghost_v} NEM declaração bare) as variáveis em {@code
+     * excludeVariableNames} — as colapsadas numa única definição na camada da implementação ({@link
+     * VariableStorageResolver#declaredOutsideRoot}), declaradas pelo bloco da
+     * máquina fundida com o nome ORIGINAL — e com {@code perVariableLinkRoot}: variáveis ligadas a
+     * {@code Raiz__v} uma a uma quando {@code rootAbstractForConcreteLink} é nulo (CONCRETE_VARIABLES
+     * da abstração, que são sempre globais C, mesmo quando a implementação declara variáveis
+     * próprias).
      */
     public static String formatAxiomaticBlockWithGhostDummyReads(
             Element machineEl,
             BxmlTranslateContext ctx,
             String rootAbstractForConcreteLink,
             Set<String> abstractVarNamesForGhostRead,
-            Map<String, String> varRhsOverrides) {
-        return formatAxiomaticBlockWithGhostDummyReads(
-                machineEl, ctx, rootAbstractForConcreteLink, abstractVarNamesForGhostRead,
-                varRhsOverrides, null);
-    }
-
-    /**
-     * Como {@link #formatAxiomaticBlockWithGhostDummyReads(Element, BxmlTranslateContext, String,
-     * Set, Map)}, mas com {@code bxmlDirectory} para resolver a cardinalidade de conjuntos nomeados
-     * (deferred sets como {@code GOODS}) valorados em máquinas VISTAS (SEES) — ver
-     * {@link #BxmlMachineVariables.lookupSetCardinalityFromValues(String, Element, BxmlTranslateContext, Path)}.
-     */
-    public static String formatAxiomaticBlockWithGhostDummyReads(
-            Element machineEl,
-            BxmlTranslateContext ctx,
-            String rootAbstractForConcreteLink,
-            Set<String> abstractVarNamesForGhostRead,
-            Map<String, String> varRhsOverrides,
-            Path bxmlDirectory) {
-        return formatAxiomaticBlockWithGhostDummyReads(
-                machineEl, ctx, rootAbstractForConcreteLink, abstractVarNamesForGhostRead,
-                varRhsOverrides, bxmlDirectory, Set.of());
-    }
-
-    /**
-     * Como acima, mas omitindo por completo (sem {@code reads dummy_ghost_v} NEM declaração bare)
-     * variáveis em {@code excludeVariableNames} — usado para as variáveis que
-     * {@link #collapsedIntoImplementationVariableNames} identifica como devendo colapsar numa única
-     * definição array-backed na camada da implementação (sem gerar uma camada ghost paralela para
-     * elas): a declaração delas fica inteiramente a cargo do bloco da máquina fundida
-     * correspondente, com o nome ORIGINAL (sem colisão a resolver, já que esta camada não as declara).
-     */
-    public static String formatAxiomaticBlockWithGhostDummyReads(
-            Element machineEl,
-            BxmlTranslateContext ctx,
-            String rootAbstractForConcreteLink,
-            Set<String> abstractVarNamesForGhostRead,
-            Map<String, String> varRhsOverrides,
-            Path bxmlDirectory,
-            Set<String> excludeVariableNames) {
-        return formatAxiomaticBlockWithGhostDummyReads(
-                machineEl, ctx, rootAbstractForConcreteLink, abstractVarNamesForGhostRead,
-                varRhsOverrides, bxmlDirectory, excludeVariableNames, Map.of());
-    }
-
-    /**
-     * Como acima, com {@code perVariableLinkRoot}: variáveis ligadas a {@code Raiz__v} uma a uma
-     * quando {@code rootAbstractForConcreteLink} é nulo (CONCRETE_VARIABLES da abstração, que são
-     * sempre globais C, mesmo quando a implementação declara variáveis próprias).
-     */
-    public static String formatAxiomaticBlockWithGhostDummyReads(
-            Element machineEl,
-            BxmlTranslateContext ctx,
-            String rootAbstractForConcreteLink,
-            Set<String> abstractVarNamesForGhostRead,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory,
             Set<String> excludeVariableNames,
             Map<String, String> perVariableLinkRoot) {
         return formatAxiomaticBlock(
-                machineEl,
-                ctx,
-                rootAbstractForConcreteLink,
-                null,
-                Map.of(),
-                abstractVarNamesForGhostRead,
-                varRhsOverrides == null ? Map.of() : varRhsOverrides,
-                bxmlDirectory,
-                excludeVariableNames,
-                null,
-                perVariableLinkRoot);
+                machineEl, ctx, rootAbstractForConcreteLink, null, Map.of(), abstractVarNamesForGhostRead,
+                bxmlDirectory, excludeVariableNames, null, perVariableLinkRoot);
     }
 
     /**
@@ -152,7 +87,7 @@ public final class MachineAxiomaticBlockFormatter {
     public static String formatAxiomaticBlock(
             Element machineEl, BxmlTranslateContext ctx, String rootAbstractMachineName) {
         return formatAxiomaticBlock(
-                machineEl, ctx, rootAbstractMachineName, null, Map.of(), (Set<String>) null);
+                machineEl, ctx, rootAbstractMachineName, null, Map.of(), null, null, Set.of(), null, Map.of());
     }
 
     /**
@@ -166,14 +101,14 @@ public final class MachineAxiomaticBlockFormatter {
             Element refinementParent,
             Map<String, String> gluing) {
         return formatAxiomaticBlock(
-                machineEl, ctx, rootAbstractMachineName, refinementParent, gluing, null, null);
+                machineEl, ctx, rootAbstractMachineName, refinementParent, gluing, null, null, Set.of(), null,
+                Map.of());
     }
 
     /**
      * Como {@link #formatAxiomaticBlock(Element, BxmlTranslateContext, String, Element, Map)}, mas
      * com {@code bxmlDirectory} para resolver a cardinalidade de conjuntos nomeados (deferred sets
-     * como {@code GOODS}) valorados em máquinas VISTAS (SEES) — ver
-     * {@link #BxmlMachineVariables.lookupSetCardinalityFromValues(String, Element, BxmlTranslateContext, Path)}.
+     * como {@code GOODS}) valorados em máquinas VISTAS (SEES) — ver {@link SetValuationResolver}.
      */
     public static String formatAxiomaticBlock(
             Element machineEl,
@@ -183,63 +118,8 @@ public final class MachineAxiomaticBlockFormatter {
             Map<String, String> gluing,
             Path bxmlDirectory) {
         return formatAxiomaticBlock(
-                machineEl, ctx, rootAbstractMachineName, refinementParent, gluing, null,
-                Map.of(), bxmlDirectory);
-    }
-
-    private static String formatAxiomaticBlock(
-            Element machineEl,
-            BxmlTranslateContext ctx,
-            String rootAbstractMachineName,
-            Element refinementParent,
-            Map<String, String> gluing,
-            Set<String> ghostDummyReadsForAbstractVars) {
-        return formatAxiomaticBlock(
-                machineEl, ctx, rootAbstractMachineName, refinementParent,
-                gluing, ghostDummyReadsForAbstractVars, Map.of());
-    }
-
-    private static String formatAxiomaticBlock(
-            Element machineEl,
-            BxmlTranslateContext ctx,
-            String rootAbstractMachineName,
-            Element refinementParent,
-            Map<String, String> gluing,
-            Set<String> ghostDummyReadsForAbstractVars,
-            Map<String, String> varRhsOverrides) {
-        return formatAxiomaticBlock(
-                machineEl, ctx, rootAbstractMachineName, refinementParent, gluing,
-                ghostDummyReadsForAbstractVars, varRhsOverrides, null);
-    }
-
-    private static String formatAxiomaticBlock(
-            Element machineEl,
-            BxmlTranslateContext ctx,
-            String rootAbstractMachineName,
-            Element refinementParent,
-            Map<String, String> gluing,
-            Set<String> ghostDummyReadsForAbstractVars,
-            Map<String, String> varRhsOverrides,
-            Path bxmlDirectory) {
-        return formatAxiomaticBlock(
-                machineEl, ctx, rootAbstractMachineName, refinementParent, gluing,
-                ghostDummyReadsForAbstractVars, varRhsOverrides, bxmlDirectory, Set.of());
-    }
-
-    private static String formatAxiomaticBlock(
-            Element machineEl,
-            BxmlTranslateContext ctx,
-            String rootAbstractMachineName,
-            Element refinementParent,
-            Map<String, String> gluing,
-            Set<String> ghostDummyReadsForAbstractVars,
-            Map<String, String> varRhsOverrides,
-            Path bxmlDirectory,
-            Set<String> excludeVariableNames) {
-        return formatAxiomaticBlock(
-                machineEl, ctx, rootAbstractMachineName, refinementParent, gluing,
-                ghostDummyReadsForAbstractVars, varRhsOverrides, bxmlDirectory, excludeVariableNames, null,
-                Map.of());
+                machineEl, ctx, rootAbstractMachineName, refinementParent, gluing, null, bxmlDirectory,
+                Set.of(), null, Map.of());
     }
 
     /**
@@ -257,8 +137,8 @@ public final class MachineAxiomaticBlockFormatter {
             Set<String> excludeVariableNames,
             Map<String, String> refinementLinks) {
         return formatAxiomaticBlock(
-                machineEl, ctx, rootAbstractMachineName, refinementParent, gluing, null,
-                Map.of(), bxmlDirectory, excludeVariableNames, refinementLinks, Map.of());
+                machineEl, ctx, rootAbstractMachineName, refinementParent, gluing, null, bxmlDirectory,
+                excludeVariableNames, refinementLinks, Map.of());
     }
 
     private static String formatAxiomaticBlock(
@@ -268,7 +148,6 @@ public final class MachineAxiomaticBlockFormatter {
             Element refinementParent,
             Map<String, String> gluing,
             Set<String> ghostDummyReadsForAbstractVars,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory,
             Set<String> excludeVariableNames,
             Map<String, String> refinementLinks,
@@ -314,7 +193,6 @@ public final class MachineAxiomaticBlockFormatter {
                 gl,
                 ghostDummyReadsForAbstractVars,
                 ctx,
-                varRhsOverrides,
                 bxmlDirectory,
                 refinementLinks,
                 perVariableRoot);
@@ -330,7 +208,6 @@ public final class MachineAxiomaticBlockFormatter {
             Map<String, String> gluing,
             Set<String> ghostDummyReadsForAbstractVars,
             BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory,
             Map<String, String> refinementLinks,
             Map<String, String> perVariableLinkRoot) {
@@ -374,7 +251,6 @@ public final class MachineAxiomaticBlockFormatter {
                     gluing,
                     ghostDummyReadsForAbstractVars,
                     ctx,
-                    varRhsOverrides,
                     bxmlDirectory,
                     refinementLinks);
         }
@@ -393,10 +269,10 @@ public final class MachineAxiomaticBlockFormatter {
             Map<String, String> gluing,
             Set<String> ghostDummyReadsForAbstractVars,
             BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory,
             Map<String, String> refinementLinks) {
         String implRhs = null;
+        boolean arrayWithoutSize = false;
         if (rootAbstractForImplRhs != null
                 && refinementChild != null
                 && ctx != null
@@ -405,22 +281,25 @@ public final class MachineAxiomaticBlockFormatter {
             implRhs =
                     BxmlMachineVariables.implementationRhsTotalFunctionFromArray(
                             rootAbstractForImplRhs.trim(), var, refinementChild, ctx, bxmlDirectory);
+            // Sem tamanho (conjunto do domínio sem valoração): sem ligação ao array C, com o AVISO
+            // do SetValuationResolver — nunca o ponteiro C como valor da função.
+            arrayWithoutSize = implRhs == null;
         }
-        sb.append("    logic ").append(logicType).append(" ").append(var);
+        // nome lógico (ProjectSymbolTable, E5): <Dono>_v quando outro símbolo distinto tem o mesmo
+        // nome; o global C do lado direito continua Raiz__v
+        String logicalVar = ProjectSymbolTable.logicalNameOrSelf(ctx == null ? null : ctx.machineName(), var);
+        sb.append("    logic ").append(logicType).append(" ").append(logicalVar);
         // reads dummy_ghost_v só quando a variável não tem definição concreta (= rhs):
         // as duas cláusulas são mutuamente exclusivas em ACSL.
         boolean hasConcreteRhs = rootAbstractForImplRhs != null;
         if (!hasConcreteRhs
                 && ghostDummyReadsForAbstractVars != null
                 && ghostDummyReadsForAbstractVars.contains(var)) {
-            sb.append(" reads dummy_ghost_").append(var);
+            sb.append(" reads dummy_ghost_").append(logicalVar);
         }
-        if (rootAbstractForImplRhs != null) {
+        if (rootAbstractForImplRhs != null && !arrayWithoutSize) {
             String rhs;
-            String override = varRhsOverrides == null ? null : varRhsOverrides.get(var);
-            if (override != null) {
-                rhs = override;
-            } else if (implRhs != null) {
+            if (implRhs != null) {
                 rhs = implRhs;
             } else {
                 rhs = rootAbstractForImplRhs + "__" + var;
@@ -436,24 +315,21 @@ public final class MachineAxiomaticBlockFormatter {
                 }
             }
             sb.append(" = ").append(rhs);
+        } else if (arrayWithoutSize) {
+            // logic T v; sem definição (como o rules): nem o array C, nem uma ligação inventada
         } else if (refinementWithParent && refinementLinks != null) {
             String call = refinementLinks.get(var);
             if (call != null) {
                 sb.append(" = ").append(call);
             }
-        } else if (refinementWithParent) {
-            Optional<String> abs =
-                    BxmlConnectionAcsl.linkingAbstractVariableName(
-                            refinementParent, refinementChild, var, gluing);
-            abs.ifPresent(
-                    a -> sb.append(" = return_valid_").append(var).append("(").append(a).append(")"));
         }
+        // refinamento sem ligação para var: logic T var; (sem return_valid não declarada)
         sb.append(";\n");
     }
 
     /**
      * Espelhos {@code logic} por-campo de uma variável tipada por registo B ({@code v : struct(...)})
-     * — ver comentário no chamador. {@code structSentinel} é {@code "struct:<typref>"} (ver
+     * — ver comentário no chamador. {@code structSentinel} é {@code "struct:<n>"} (ver
      * {@link BxmlMachineVariables#inferVariableLogicTypes}); {@code rootAbstractForImplRhs} já vem
      * "trim()"-ado, ou {@code null} para um registo abstrato com camada ghost ({@code reads
      * dummy_ghost_v__campo} em vez de {@code = Raiz__v.campo}).
@@ -464,8 +340,7 @@ public final class MachineAxiomaticBlockFormatter {
             String structSentinel,
             String rootAbstractForImplRhs,
             BxmlTranslateContext ctx) {
-        int typref = Integer.parseInt(structSentinel.substring("struct:".length()));
-        Element structEl = ctx.types().structTypeElement(typref);
+        Element structEl = ctx.types().structOfSentinel(structSentinel);
         if (structEl == null) return;
         NodeList children = structEl.getChildNodes();
         for (int i = 0; i < children.getLength(); i++) {

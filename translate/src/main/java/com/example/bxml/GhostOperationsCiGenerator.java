@@ -1,6 +1,5 @@
 package com.example.bxml;
 
-import com.example.AcslLibSymbolDependencyMap;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -34,6 +33,9 @@ import org.w3c.dom.NodeList;
  * expressões de comprimento.
  */
 public final class GhostOperationsCiGenerator {
+
+    /** Início do cabeçalho de cada seção; a máquina vem a seguir (lido por {@link GhostHelperAlignment}). */
+    static final String SECTION_HEADER = "/* ghost_operations.ci — operações ghost não puras (gerado) — ";
 
     private static final String GHOST_FILE = "ghost_operations.ci";
 
@@ -109,7 +111,40 @@ public final class GhostOperationsCiGenerator {
         }
         String machineName = abstractMachineEl.getAttribute("name");
         if (machineName == null || machineName.isBlank()) return;
+        // A seção é montada com os nomes B e qualificada no fim (ProjectSymbolTable, E5)
+        ProjectSymbolTable.suspendQualification();
+        String section;
+        try {
+            section = buildSection(cDir, abstractMachineEl, gluing, bxmlDirectory, mergedMachineElements,
+                    seesGraph, importsGraph, machineName);
+        } finally {
+            ProjectSymbolTable.resumeQualification();
+        }
+        if (section == null) return;
+        Files.createDirectories(cDir);
+        // ACRESCENTA: write() é chamado uma vez por máquina que precisa de abstração ghost no
+        // mesmo projeto (ver B2ACSLPipeline, que apaga o ficheiro uma única vez ANTES do loop
+        // sobre as máquinas). Sobrescrever aqui perderia o conteúdo de máquinas já processadas.
+        // O bloco "axiomatic dummy_ghost { ... }" (boilerplate genérico repetido por chamada) é
+        // fundido num só logo depois, em mergeDuplicateDummyGhostBlocks.
+        Files.writeString(
+                target,
+                ProjectSymbolTable.qualifyGhostSection(machineName, section),
+                StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND);
+    }
 
+    /** Texto da seção ghost de {@code abstractMachineEl}, ou {@code null} sem operações ghost. */
+    private static String buildSection(
+            Path cDir,
+            Element abstractMachineEl,
+            Map<String, String> gluing,
+            Path bxmlDirectory,
+            List<Element> mergedMachineElements,
+            BxmlSeesGraph seesGraph,
+            BxmlImportsGraph importsGraph,
+            String machineName) {
         BxmlTranslateContext ctx =
                 BxmlTranslateContext.forMachine(abstractMachineEl, gluing)
                         .withLambdaRegistry(new LambdaFunctionRegistry())
@@ -125,14 +160,15 @@ public final class GhostOperationsCiGenerator {
                                         seesGraph, importsGraph))
                         .withEnumeratedSetNames(
                                 BxmlSetsTranslator.buildEnumeratedSetNames(abstractMachineEl));
+        HelperIdentity.addGhost(machineName, ctx);
         // Variáveis colapsadas na implementação (mesmo nome abstrata/concreta, array-backed — ver
-        // BxmlMachineVariables#collapsedIntoImplementationVariableNames) não têm ghost_<v>/
+        // VariableStorageResolver#declaredOutsideRoot) não têm ghost_<v>/
         // dummy_ghost_<v>: usam só a definição direta array-backed da camada da implementação, sem
         // camada ghost paralela. Excluídas aqui em bloco, upstream de tudo (ghost_<v> C global,
         // dummy_ghost_<v> axiomático, e a deteção de "atribuída" em buildGhostOperations), para não
         // ter de replicar o filtro em cada função abaixo.
         Set<String> collapsedVariableNames =
-                BxmlMachineVariables.collapsedIntoImplementationVariableNames(
+                VariableStorageResolver.declaredOutsideRoot(
                         abstractMachineEl, mergedMachineElements);
         List<String> abstractVarNames =
                 listAbstractVariableNames(abstractMachineEl).stream()
@@ -187,18 +223,14 @@ public final class GhostOperationsCiGenerator {
                 BxmlSetsTranslator.listEnumeratedSetsWithSees(
                         abstractMachineEl, mergedMachineElements, bxmlDirectory,
                         seesGraph, importsGraph);
-        Map<String, List<String>> abstractConstParams =
-                BxmlConstantsAndProperties.collectLambdaDefsFromProperties(abstractMachineEl);
+        Map<String, LambdaConstant> lambdaConstants = LambdaConstant.of(abstractMachineEl);
         Map<String, String> abstractConstDecls =
-                GhostParamTypeResolver.buildAbstractConstantDecls(abstractMachineEl, ctx, abstractConstParams);
+                GhostParamTypeResolver.buildAbstractConstantDecls(abstractMachineEl, ctx, lambdaConstants);
         // Só as constantes definidas por lambda (ID = %(..), logic boolean ID(..)) ficam no bloco
         // que sobrevive ao merged_code.c: o ghost as usa sem prefixo, e o .acsl real as omite (ver
         // AcslGenerator, ciDeclaredAbstractConsts). As outras o ghost usa como dummy_X; declará-las
         // aqui sem prefixo duplicava a declaração do .acsl ("crc16 is already declared", cv_subst).
-        abstractConstDecls.keySet().removeIf(name -> {
-            List<String> ps = abstractConstParams.get(name);
-            return ps == null || ps.isEmpty();
-        });
+        abstractConstDecls.keySet().removeIf(name -> !lambdaConstants.containsKey(name));
         List<GhostOp> ghostOps =
                 buildGhostOperations(
                         abstractMachineEl,
@@ -207,15 +239,14 @@ public final class GhostOperationsCiGenerator {
                         ctx,
                         varTypes,
                         concreteConstants,
-                        enumeratedSetsForGhost,
-                        abstractConstParams);
+                        enumeratedSetsForGhost);
         if (ghostOps.isEmpty()) {
             // Idem: não apagar — ver comentário no early-return acima.
-            return;
+            return null;
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("/* ghost_operations.ci — operações ghost não puras (gerado) — ")
+        sb.append(SECTION_HEADER)
                 .append(machineName)
                 .append(" */\n\n");
 
@@ -246,7 +277,7 @@ public final class GhostOperationsCiGenerator {
         String lambdaBlock = lambdaRegistry != null && !lambdaRegistry.isEmpty()
                 ? GhostNamespacePrefixer.prefixLocalAxiomaticBlockForGhost(
                         GhostNamespacePrefixer.renameGhostAxiomaticBlock(lambdaRegistry.formatAxiomaticBlock(), "lambda_functions"),
-                        ctx, concreteConstants, ghostLogicVars)
+                        ctx, enumeratedSetsForGhost, concreteConstants, ghostLogicVars)
                 : null;
         if (lambdaBlock != null) allGhostEnsureLines.add(lambdaBlock);
 
@@ -255,7 +286,7 @@ public final class GhostOperationsCiGenerator {
                 ? GhostNamespacePrefixer.prefixLocalAxiomaticBlockForGhost(
                         GhostNamespacePrefixer.renameGhostAxiomaticBlock(
                                 sigmaRegistry.formatAxiomaticBlock(), "generalized_quantifier_functions"),
-                        ctx, concreteConstants, ghostLogicVars)
+                        ctx, enumeratedSetsForGhost, concreteConstants, ghostLogicVars)
                 : null;
         if (sigmaBlock != null) allGhostEnsureLines.add(sigmaBlock);
 
@@ -264,7 +295,7 @@ public final class GhostOperationsCiGenerator {
                 ? GhostNamespacePrefixer.prefixLocalAxiomaticBlockForGhost(
                         GhostNamespacePrefixer.renameGhostAxiomaticBlock(
                                 unionInterRegistry.formatAxiomaticBlock(), "generalized_union_inter_functions"),
-                        ctx, concreteConstants, ghostLogicVars)
+                        ctx, enumeratedSetsForGhost, concreteConstants, ghostLogicVars)
                 : null;
         if (unionInterBlock != null) allGhostEnsureLines.add(unionInterBlock);
 
@@ -279,7 +310,7 @@ public final class GhostOperationsCiGenerator {
             }
         }
         String axiomaticBlock =
-                new DummyGhostAxiomaticBuilder(AcslLibSymbolDependencyMap.instance())
+                new DummyGhostAxiomaticBuilder(com.example.acsl.LibManifest.load())
                         .format(
                                 allGhostEnsureLines,
                                 dummyVarNames,
@@ -310,19 +341,7 @@ public final class GhostOperationsCiGenerator {
                     new LinkedHashSet<>(RecordVariableFields.expand(abstractMachineEl, go.assignsAbstract()));
             sb.append(new GhostOp(go.cName(), go.params(), assigns, go.ghostEnsures()).format());
         }
-
-        Files.createDirectories(cDir);
-        // ACRESCENTA: write() é chamado uma vez por máquina que precisa de abstração ghost no
-        // mesmo projeto (ver B2ACSLPipeline, que apaga o ficheiro uma única vez ANTES do loop
-        // sobre as máquinas). Sobrescrever aqui perderia o conteúdo de máquinas já processadas.
-        // O bloco "axiomatic dummy_ghost { ... }" (boilerplate genérico repetido por chamada) é
-        // fundido num só logo depois, em mergeDuplicateDummyGhostBlocks.
-        Files.writeString(
-                target,
-                sb.toString(),
-                StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.APPEND);
+        return sb.toString();
     }
 
     /** Casa um bloco {@code /*@ axiomatic dummy_ghost { ... } *&#47;} inteiro (sem chavetas aninhadas dentro). */
@@ -335,7 +354,7 @@ public final class GhostOperationsCiGenerator {
      * <p>{@link #write} agora ACRESCENTA ao ficheiro (uma chamada por máquina que precisa de
      * abstração ghost no mesmo projeto), e cada chamada inclui o seu próprio bloco {@code
      * axiomatic dummy_ghost { ... }} — mesmo nome e, em boa parte, o MESMO boilerplate genérico
-     * ({@code type DSet<A>;}, {@code type DTuple<A,B>;}, {@code predicate dummy_equals<A>(...);},
+     * ({@code type DSet<A>;}, {@code type DTuple<A,B>;}, {@code predicate dlib_equals<A>(...);},
      * …) em toda chamada, só as linhas específicas da máquina (ex.: {@code logic DSet<integer>
      * dummy_purchases;}) é que mudam. Sem fundir, o Frama-C rejeitaria os tipos/símbolos genéricos
      * repetidos como já declarados. A fusão une os PARÁGRAFOS (blocos separados por linha em
@@ -345,7 +364,7 @@ public final class GhostOperationsCiGenerator {
      * removendo os restantes.
      *
      * <p>Deduplicar por PARÁGRAFO (não por linha crua, como antes): um axioma multi-linha de
-     * conjunto enumerado com 2+ valores (ex.: {@code dummy_belongs(a,S) && dummy_belongs(b,S) &&
+     * conjunto enumerado com 2+ valores (ex.: {@code dlib_belongs(a,S) && dlib_belongs(b,S) &&
      * \forall ...}) repete a linha solta {@code "&&"} entre cada conjunto — deduplicar por LINHA
      * tratava essa {@code "&&"} repetida como "boilerplate já visto" e apagava-a, corrompendo
      * silenciosamente a fórmula (sem erro de parse na maior parte dos casos, mas aqui gerava
@@ -436,8 +455,8 @@ public final class GhostOperationsCiGenerator {
         boolean[] keep = new boolean[decls.size()];
         StringBuilder used = new StringBuilder(outside);
         // tipos das constantes dummy_x (logic T dummy_x;) e sobrecargas por nome+aridade, para
-        // escolher a sobrecarga pelo tipo do 1º argumento (RobustFifo: dummy_first sobre \list ×
-        // sobre DTuple, mesma aridade; as chamadas são dummy_first(\old(dummy_contents)) com
+        // escolher a sobrecarga pelo tipo do 1º argumento (RobustFifo: dlib_first sobre \list ×
+        // sobre DTuple, mesma aridade; as chamadas são dlib_first(\old(dummy_contents)) com
         // logic \list<integer> dummy_contents)
         Map<String, String> constTypes = new java.util.HashMap<>();
         Map<String, Integer> overloads = new java.util.HashMap<>();
@@ -601,7 +620,7 @@ public final class GhostOperationsCiGenerator {
         // logic/predicate: o primeiro dummy_<x> (o tipo pode ter genéricos com espaços,
         // "DSet< DTuple<A,B> >", que um regex de "último identificador antes do (" confunde)
         if (!d.startsWith("logic") && !d.startsWith("predicate")) return null;
-        Matcher m = Pattern.compile("\\b(dummy_\\w+)\\s*(?:<[^();=]*>)?\\s*(?:[(;=]|reads\\b)").matcher(d);
+        Matcher m = Pattern.compile("\\b((?:dummy|dlib)_\\w+)\\s*(?:<[^();=]*>)?\\s*(?:[(;=]|reads\\b)").matcher(d);
         return m.find() ? m.group(1) : null;
     }
 
@@ -613,9 +632,7 @@ public final class GhostOperationsCiGenerator {
             if (!(n instanceof Element op) || !"Operation".equals(op.getLocalName())) continue;
             if (!GhostContractPredicates.operationBodyHasAnySub(op)) continue;
             Element body = BxmlDomUtils.firstChildElement(op, "Body");
-            Set<String> written = new LinkedHashSet<>();
-            if (body != null) collectAssignedAbstractVarsInBody(body, vars, written);
-            if (!written.isEmpty()) return true;
+            if (!WriteSetAnalyzer.written(body, vars).isEmpty()) return true;
         }
         return false;
     }
@@ -657,8 +674,7 @@ public final class GhostOperationsCiGenerator {
             BxmlTranslateContext ctx,
             Map<String, String> varTypes,
             Set<String> concreteConstants,
-            List<BxmlSetsTranslator.EnumeratedSetInfo> enumeratedSetsForGhost,
-            Map<String, List<String>> abstractConstParams) {
+            List<BxmlSetsTranslator.EnumeratedSetInfo> enumeratedSetsForGhost) {
         List<GhostOp> ops = new ArrayList<>();
         List<String> initEnsures = collectGhostEnsuresFromInit(abstractMachineEl, abstractSet, ctx);
         if (initEnsures.stream().anyMatch(Unsupported::in)) {
@@ -667,26 +683,22 @@ public final class GhostOperationsCiGenerator {
             initEnsures = List.of();
         }
         Set<String> initAssigned = new LinkedHashSet<>();
-        collectAssignedAbstractVarsInInit(abstractMachineEl, abstractSet, initAssigned);
+        initAssigned.addAll(WriteSetAnalyzer.writtenByInitialisation(abstractMachineEl, abstractSet));
         initEnsures = GhostStateClauses.withoutRealStateOnlyClauses(initEnsures, initAssigned, logicOnlyVars);
         if (!initAssigned.isEmpty()) {
             List<String> prefixedInitEnsures = new ArrayList<>();
+            GhostNamespace ns = GhostNamespace.of(ctx, enumeratedSetsForGhost, concreteConstants, logicOnlyVars);
             for (String e : initEnsures) {
                 String ge = GhostNamespacePrefixer.prefixAcslLibFunctionsForGhost(e);
-                ge = GhostNamespacePrefixer.prefixEnumValuesForGhost(ge, ctx.enumValueRenames());
-                ge = GhostNamespacePrefixer.prefixEnumeratedSetsForGhost(ge, enumeratedSetsForGhost);
-                ge = GhostNamespacePrefixer.prefixGlobalLogicSetsForGhost(ge);
-                ge = GhostNamespacePrefixer.prefixSetComprehensionsForGhost(ge);
-                ge = ghostDummyConcreteRefs(ge, concreteConstants);
+                ge = ns.apply(ge);
                 ge = stripBTypingCommentsForGhost(ge);
                 ge = normalizeBooleanLiteralsForGhost(ge);
-                ge = GhostNamespacePrefixer.prefixAbstractVarsForGhost(ge, logicOnlyVars);
                 // binders de \forall/\exists com tipo genérico: DRelation/DSet no front-end isolado
-                ge = GhostNamespacePrefixer.prefixFunctionTypesForGhost(ge);
+                ge = GhostTypes.inText(ge);
                 prefixedInitEnsures.add(ge);
             }
-            String initSlug = abstractMachineEl.getAttribute("name").toLowerCase() + "__initialisation";
-            ops.add(new GhostOp(initSlug, List.of(), initAssigned, prefixedInitEnsures));
+            String initSlug = GhostNames.initialisationSlug(abstractMachineEl.getAttribute("name"));
+            ops.add(new GhostOp(GhostNames.function(initSlug), List.of(), initAssigned, prefixedInitEnsures));
         }
 
         Element operationsEl = BxmlDomUtils.firstChildElement(abstractMachineEl, "Operations");
@@ -702,21 +714,19 @@ public final class GhostOperationsCiGenerator {
 
                 Element body = BxmlDomUtils.firstChildElement(op, "Body");
                 if (body == null) continue;
-                Set<String> assigned = new LinkedHashSet<>();
-                collectAssignedAbstractVarsInBody(body, abstractSet, assigned);
+                Set<String> assigned = WriteSetAnalyzer.written(body, abstractSet);
 
-                // Entrada que é um array C (B: "p : A --> B" na pré-condição): como no contrato real
-                // (BxmlOperationsTranslator#rewriteEnsuresAndLoopsForArrayBackedParams), o texto lê
-                // array_to_function_*((int*)(p), len), não o ponteiro p. A prefixação abaixo leva o
-                // símbolo e as constantes para dummy_.
-                Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> arrayParams =
-                        BxmlOperationsTranslator.inferArrayFunctionParamLengths(op, ctx);
+                // Entrada que é um array C (B: "p : A --> B" na pré-condição): como no contrato real,
+                // o Id dela sai array_to_function_*((int*)(p), len), não o ponteiro p (decidido no
+                // Id, BxmlTranslateContext#withArrayParams). A prefixação abaixo leva o símbolo e as
+                // constantes para dummy_.
+                BxmlTranslateContext opCtx =
+                        ctx.withArrayParams(BxmlOperationsTranslator.inferArrayFunctionParamLengths(op, ctx));
 
                 Element anySub = BxmlInitialisationTranslator.findTopLevelAnySub(body);
                 if (anySub != null) {
-                    String existsForm = BxmlInitialisationTranslator.translateAnySubAsExists(anySub, ctx);
+                    String existsForm = BxmlInitialisationTranslator.translateAnySubAsExists(anySub, opCtx);
                     if (existsForm == null || existsForm.isBlank()) continue;
-                    existsForm = BxmlOperationsTranslator.rewriteAcslStringForArrayBackedParams(existsForm, arrayParams);
                     // Antes da reescrita abaixo (que só troca dummy_/DRelation, a FORMA continua
                     // "\exists <Tipo> v; ..."): se o lado REAL (não-ghost) precisar de um marcador
                     // para esta cláusula (binder não-escalar, rejeitado pelo mini-DSL "function X:
@@ -733,26 +743,22 @@ public final class GhostOperationsCiGenerator {
                     ghostLogicVars.addAll(logicOnlyVars);
                     existsForm =
                             GhostNamespacePrefixer.rewriteAnySubEnsureForGhost(
-                                    existsForm, ghostLogicVars, concreteConstants, op, anySub, ctx,
-                                    abstractConstParams);
-                    // Conjunto enumerado (P04: \exists mm; belongs(mm, Enumerados_MES) && ...) também
-                    // vira dummy_<M>__<S>, como no caminho comum: o .ci é lido isolado.
-                    existsForm = GhostNamespacePrefixer.prefixEnumeratedSetsForGhost(existsForm, enumeratedSetsForGhost);
-                    existsForm = rewriteBoolOutputPredicateTernary(existsForm);
-                    String opSlug = GhostParamTypeResolver.sanitizeGhostFunctionName(opName);
+                                    existsForm, ghostLogicVars, concreteConstants, enumeratedSetsForGhost,
+                                    op, anySub, ctx);
+                    String opSlug = GhostNames.slug(abstractMachineEl.getAttribute("name"), opName);
                     if (Unsupported.in(existsForm)) {
                         // corpo sem tradução (ex. produto paralelo de relações no WHERE): a função
                         // ghost fica só com o assigns; sem variável abstrata atribuída, não há função
                         // ghost (o contrato real também não a chama, ver BxmlOperationsTranslator)
                         if (!assigned.isEmpty()) {
-                            ops.add(new GhostOp(opSlug, params, assigned, List.of()));
+                            ops.add(new GhostOp(GhostNames.function(opSlug), params, assigned, List.of()));
                         }
                         continue;
                     }
                     // Sem variável abstrata atribuída, só a gêmea do marcador (se houver): a função
                     // ghost "op" não teria quem a chamasse (ver computeGhostSlugInfo).
                     if (!assigned.isEmpty()) {
-                        ops.add(new GhostOp(opSlug, params, assigned, List.of(existsForm)));
+                        ops.add(new GhostOp(GhostNames.function(opSlug), params, assigned, List.of(existsForm)));
                     }
                     if (needsMarker) {
                         ops.add(
@@ -770,7 +776,7 @@ public final class GhostOperationsCiGenerator {
                 List<Param> params =
                         GhostParamTypeResolver.appendOutputParametersAsPointers(GhostParamTypeResolver.listInputParameters(op), op, false);
                 List<String> ensures = new ArrayList<>();
-                BxmlInitialisationTranslator.appendEnsuresFromBody(body, ensures, ctx);
+                BxmlInitialisationTranslator.appendEnsuresFromBody(body, ensures, opCtx);
                 if (ensures.stream().anyMatch(Unsupported::in)) {
                     // corpo sem tradução: a função ghost fica só com o assigns (como o rules), para o
                     // "at return: assert ghost__op" do contrato real continuar com alvo
@@ -780,36 +786,26 @@ public final class GhostOperationsCiGenerator {
                 // contrato real: a função ghost não as atribui, e no WP elas virariam suposição.
                 ensures = new ArrayList<>(
                         GhostStateClauses.withoutRealStateOnlyClauses(ensures, assigned, logicOnlyVars));
-                BxmlOperationsTranslator.rewriteAcslListForArrayBackedParams(ensures, arrayParams);
                 List<String> ghostEnsures = new ArrayList<>();
                 for (String e : ensures) {
                     String ge =
                             isPostStatePredicateEnsure(e)
                                     ? toGhostEnsurePostState(e, abstractSet)
                                     : toGhostEnsure(e, abstractSet);
-                    ge = GhostDomainRestrictionRewriter.rewriteGhostEnsureForListDomainRestriction(
-                            ge, op, varTypes, params, ctx, concreteConstants);
                     ge = GhostNamespacePrefixer.prefixAcslLibFunctionsForGhost(ge);
-                    ge = GhostNamespacePrefixer.prefixEnumValuesForGhost(ge, ctx.enumValueRenames());
-                    ge = GhostNamespacePrefixer.prefixEnumeratedSetsForGhost(ge, enumeratedSetsForGhost);
-                    ge = GhostNamespacePrefixer.prefixGlobalLogicSetsForGhost(ge);
-                    ge = GhostNamespacePrefixer.prefixSetComprehensionsForGhost(ge);
-                    ge = ghostDummyConcreteRefs(ge, concreteConstants);
+                    ge = GhostNamespace.of(ctx, enumeratedSetsForGhost, concreteConstants, logicOnlyVars).apply(ge);
                     ge = stripBTypingCommentsForGhost(ge);
                     ge = normalizeBooleanLiteralsForGhost(ge);
-                    ge = GhostNamespacePrefixer.prefixAbstractVarsForGhost(ge, logicOnlyVars);
                     ge = GhostNamespacePrefixer.dereferenceScalarOutputParams(ge, op);
-                    ge = rewriteBoolOutputPredicateTernary(ge);
-                    ge = rewriteIntegerTernaryPredicateConditionForGhost(ge);
                     // binders com Function<..>/Relation<..> (railmap: \forall integer c0,
                     // Function<integer,integer> ts) não existem no front-end ghost isolado
-                    ge = GhostNamespacePrefixer.prefixFunctionTypesForGhost(ge);
+                    ge = GhostTypes.inText(ge);
                     ghostEnsures.add(ge);
                 }
 
                 ops.add(
                         new GhostOp(
-                                GhostParamTypeResolver.sanitizeGhostFunctionName(opName),
+                                GhostNames.function(GhostNames.slug(abstractMachineEl.getAttribute("name"), opName)),
                                 params,
                                 assigned,
                                 ghostEnsures));
@@ -861,12 +857,11 @@ public final class GhostOperationsCiGenerator {
         if (machineEl == null) return out;
         Element block = BxmlDomUtils.firstChildElement(machineEl, "Abstract_Constants");
         if (block == null) return out;
-        Map<String, List<String>> lambdas = BxmlConstantsAndProperties.collectLambdaDefsFromProperties(machineEl);
+        Map<String, LambdaConstant> lambdas = LambdaConstant.of(machineEl);
         for (Node n = block.getFirstChild(); n != null; n = n.getNextSibling()) {
             if (n instanceof Element e && "Id".equals(e.getLocalName())) {
                 String v = e.getAttribute("value").trim();
-                List<String> ps = lambdas.get(v);
-                if (!v.isBlank() && (ps == null || ps.isEmpty())) out.add(v);
+                if (!v.isBlank() && !lambdas.containsKey(v)) out.add(v);
             }
         }
         return out;
@@ -962,88 +957,6 @@ public final class GhostOperationsCiGenerator {
         return text.replaceAll("\\s*/\\*\\s*:[^*]*\\*/", "");
     }
 
-    /**
-     * {@code *param == (pred ? \true : \false)} → {@code (*param != 0) <==> pred}.
-     *
-     * <p>Em ACSL, predicados ({@code dummy_equals}, {@code dummy_belongs}, etc.) não podem ser usados
-     * como condição de ternário (contexto de termo). Converte para bicondicional.
-     *
-     * <p>Visibilidade de pacote: também usada por {@link BxmlOperationsTranslator} para o mesmo
-     * padrão fora do universo ghost (ex.: {@code equals(...)} da B2ACSLLib) quando {@code
-     * bodyEnsuresOnly} passa a ser mantido no contrato real da função.
-     */
-    static String rewriteBoolOutputPredicateTernary(String ensure) {
-        if (ensure == null || ensure.isEmpty() || !ensure.contains("\\true")) return ensure;
-        return ensure.replaceAll(
-                "(\\*\\w+)\\s*==\\s*\\((.+?)\\s*\\?\\s*\\\\true\\s*:\\s*\\\\false\\)",
-                "(($1 != 0) <==> $2)");
-    }
-
-    /**
-     * {@code \forall T z; X == (P ? A : B)} (X/A/B termos INTEIROS quaisquer, {@code P} um predicado
-     * da lib como {@code dummy_belongs}) → {@code \forall T z; (P ==> X == A) && (!(P) ==> X == B)}.
-     *
-     * <p>Irmã de {@link #rewriteBoolOutputPredicateTernary}, mesma causa raiz (front-end isolado de
-     * {@code .ci} rejeita predicado em posição de termo — "symbol dummy_X is a predicate, not a
-     * function" — condição de ternário É posição de termo) mas forma diferente: aquela é para
-     * ensures {@code boolean} (produz bicondicional); esta é para {@code X}/{@code A}/{@code B}
-     * inteiros (ex.: vindos de {@link BxmlExpressionToAcsl#formatOverwriteWithLambdaAssignment}, B
-     * {@code v := v <+ %z.(...)} ) — não há bicondicional que sirva, precisa da forma com duas
-     * implicações. Só reescreve quando o ternário ocupa TODO o lado direito de um {@code \forall}
-     * simples (não tenta cobrir aninhamento arbitrário); nas demais formas não mexe.
-     *
-     * <p>Visibilidade de pacote: também usada por {@link BxmlOperationsTranslator} para o mesmo
-     * padrão fora do universo ghost — o contrato REAL de {@code v := v <+ %z.(...)} passa pelo
-     * mesmo {@link BxmlExpressionToAcsl#formatOverwriteWithLambdaAssignment} e sofre exatamente o
-     * mesmo erro do kernel (ex.: {@code RulerOfTheSeas__NextTurn}, {@code player_coins := player_coins
-     * <+ %pp.(pp:players | player_coins(pp)+1)} — {@code players} é variável de máquina, não conjunto
-     * literal, então a guarda {@code pp:players} traduz para {@code belongs(pp, players)}, um
-     * predicado da lib, não uma função).
-     */
-    static String rewriteIntegerTernaryPredicateConditionForGhost(String ensure) {
-        if (ensure == null || !ensure.startsWith("\\forall ") || !ensure.contains(" ? ")) {
-            return ensure;
-        }
-        int semi = ensure.indexOf(';');
-        if (semi < 0) return ensure;
-        String forallPrefix = ensure.substring(0, semi + 1);
-        String rest = ensure.substring(semi + 1).trim();
-        int eqIdx = rest.indexOf(" == (");
-        if (eqIdx < 0) return ensure;
-        String funcApplyPart = rest.substring(0, eqIdx).trim();
-        int openParen = eqIdx + " == (".length() - 1;
-        int closeParen = findMatchingClose(rest, openParen);
-        if (closeParen < 0 || closeParen != rest.length() - 1) {
-            return ensure;
-        }
-        String inner = rest.substring(openParen + 1, closeParen);
-        int qMark = findTopLevelChar(inner, '?', 0);
-        if (qMark < 0) return ensure;
-        int colon = findTopLevelChar(inner, ':', qMark + 1);
-        if (colon < 0) return ensure;
-        String pred = inner.substring(0, qMark).trim();
-        String a = stripOuterParens(inner.substring(qMark + 1, colon).trim());
-        String b = stripOuterParens(inner.substring(colon + 1).trim());
-        return forallPrefix + " (" + pred + " ==> " + funcApplyPart + " == " + a + ")"
-                + " && (!(" + pred + ") ==> " + funcApplyPart + " == " + b + ")";
-    }
-
-    /** Como {@link #findTopLevelComma}, mas procura {@code target} em vez de vírgula. */
-    private static int findTopLevelChar(String s, char target, int start) {
-        int depth = 0;
-        for (int i = start; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '(') depth++;
-            else if (c == ')') {
-                if (depth == 0) return -1;
-                depth--;
-            } else if (c == target && depth == 0) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
     /** {@code TRUE}/{@code FALSE} B restantes → {@code \\true}/{@code \\false} no universo lógico ghost. */
     private static String normalizeBooleanLiteralsForGhost(String text) {
         if (text == null || text.isEmpty()) {
@@ -1069,41 +982,6 @@ public final class GhostOperationsCiGenerator {
         }
 
         if (!s.startsWith("equals(")) {
-            // "\forall T z; function_apply(v, z) == rhs" vem de BxmlExpressionToAcsl's
-            // formatOverwriteWithLambdaAssignment (B "v := v <+ %z.(...)", sobreposição relacional
-            // por lambda) — a MESMA razão do caso "function_apply(v, idx) == rhs" logo abaixo: "v"
-            // aqui já denota o pós-estado (o \old(...) relevante já foi aplicado ao "rhs" pelo passo
-            // partilhado em BxmlInitialisationTranslator, ANTES desta função ver o texto), então
-            // cair no fallback genérico rewriteAbstractIdsWithOld também envolveria "v" errado
-            // (\old(dummy_v) em vez de dummy_v) — e nem SEQUER bateria o formato "\forall" que esse
-            // fallback assume (foi desenhado para o "cond" de uma implicação simples).
-            if (s.startsWith("\\forall ")) {
-                int semi = s.indexOf(';');
-                if (semi > 0) {
-                    String forallPrefix = s.substring(0, semi + 1);
-                    String rest = s.substring(semi + 1).trim();
-                    if (rest.startsWith("function_apply(")) {
-                        int fnOpen = rest.indexOf('(');
-                        int fnClose = findMatchingClose(rest, fnOpen);
-                        if (fnClose > fnOpen) {
-                            String argsPart = rest.substring(fnOpen + 1, fnClose);
-                            int argComma = findTopLevelComma(argsPart, 0);
-                            String tail = rest.substring(fnClose + 1).trim();
-                            if (argComma >= 0 && tail.startsWith("==")) {
-                                String v = argsPart.substring(0, argComma).trim();
-                                String boundVarRef = argsPart.substring(argComma + 1).trim();
-                                String rhs = tail.substring(2).trim();
-                                if (abstractVars.contains(v)) {
-                                    String vGhost = "dummy_" + v;
-                                    String rhsGhost = GhostNamespacePrefixer.prefixAbstractVarsForGhost(rhs, abstractVars);
-                                    return forallPrefix + " function_apply(" + vGhost + ", "
-                                            + boundVarRef + ") == " + rhsGhost;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             // "function_apply(v, idx) == rhs" comes from B's relational-override assignment sugar
             // (f(x) := y, e.g. Price_i.setprice's "price(gg) := pp") via BxmlInitialisationTranslator's
             // generic body-to-ensures translation. Since ACSL "ensures" already denotes post-state,
@@ -1134,10 +1012,10 @@ public final class GhostOperationsCiGenerator {
                 String v = stripIntegerCast(belongsM.group(1).trim());
                 String setExpr = belongsM.group(2).trim();
                 if (abstractVars.contains(v)) {
-                    return "dummy_belongs(dummy_"
+                    return "dlib_belongs(dummy_"
                             + v
                             + ", "
-                            + GhostNamespacePrefixer.prefixGlobalLogicSetsForGhost(setExpr)
+                            + GhostNamespace.prefixLibrary(setExpr)
                             + ")";
                 }
             }
@@ -1401,7 +1279,7 @@ public final class GhostOperationsCiGenerator {
         if (!abstractSet.contains(v)) return null;
         if ("EmptySet".equals(rhsExp.getLocalName())) {
             // testemunha pelo tipo B do próprio {} (INT, BOOL, conjunto adiado, cartesian_product...),
-            // como o contrato real e as operações ghost; o chamador prefixa (dummy_empty(dummy_INT))
+            // como o contrato real e as operações ghost; o chamador prefixa (dlib_empty(dlib_INT))
             return "equals(dummy_" + v + ", " + BxmlExpressionToAcsl.translate(rhsExp, ctx) + ")";
         }
         if ("EmptySeq".equals(rhsExp.getLocalName()) && isListLikeVariable(v, ctx)) {
@@ -1415,11 +1293,20 @@ public final class GhostOperationsCiGenerator {
             return GhostNamespacePrefixer.prefixAbstractVarsForGhost(
                     BxmlExpressionToAcsl.formatEquality(lhsExp, rhsExp, ctx), abstractSet);
         }
+        // v := bool(P): a decisão BOOL única do contrato real (BxmlExpressionToAcsl#formatBoolEquality)
+        if ("Boolean_Exp".equals(rhsExp.getLocalName())) {
+            Element predEl = BxmlDomUtils.firstNonAttrElementChild(rhsExp);
+            if (predEl != null) {
+                String p = rewriteAbstractIdsWithOld(
+                        BxmlPredicateToAcsl.translatePropertyPred(predEl, ctx), abstractSet);
+                return "(" + CValueToLogic.asPredicate(lhsExp, "dummy_" + v, ctx) + " <==> " + p + ")";
+            }
+        }
         String rhs = BxmlExpressionToAcsl.translate(rhsExp, ctx);
         String rhsGhost = rewriteAbstractIdsWithOld(rhs, abstractSet);
         // igualdade pelo tipo, como o contrato real (BxmlExpressionToAcsl.formatEquality) e o rules:
         // conjunto/relação/função -> equals; escalar, par, \list, record -> ==
-        if (BxmlExpressionToAcsl.isSetValued(lhsExp, ctx)) {
+        if (ExpressionSort.of(lhsExp, ctx).isSetLike()) {
             return "equals(dummy_" + v + ", " + rhsGhost + ")";
         }
         return "dummy_" + v + " == " + rhsGhost;
@@ -1428,119 +1315,6 @@ public final class GhostOperationsCiGenerator {
     private static boolean isListLikeVariable(String v, BxmlTranslateContext ctx) {
         String t = ctx.variableLogicTypes().get(v);
         return t != null && t.startsWith("\\list");
-    }
-
-    static void collectAssignedAbstractVarsInInit(
-            Element machineEl, Set<String> abstractSet, Set<String> out) {
-        Element init = BxmlDomUtils.firstChildElement(machineEl, "Initialisation");
-        if (init == null) return;
-        collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(init), abstractSet, out);
-    }
-
-    static void collectAssignedAbstractVarsInBody(
-            Element body, Set<String> abstractSet, Set<String> out) {
-        Element sub = BxmlDomUtils.firstSubChild(body);
-        collectAssignedInSubstitution(sub, abstractSet, out);
-    }
-
-    private static void collectAssignedInSubstitution(Element sub, Set<String> abstractSet, Set<String> out) {
-        if (sub == null) return;
-        String ln = sub.getLocalName();
-        switch (ln) {
-            case "Assignement_Sub", "Becomes_In", "Becomes_Such_That" -> {
-                Element vars = BxmlDomUtils.firstChildElement(sub, "Variables");
-                if (vars == null) return;
-                for (Element id : BxmlDomUtils.directExpChildren(vars)) {
-                    String overridden = functionOverrideTargetName(id);
-                    if (overridden != null) {
-                        if (abstractSet.contains(overridden)) out.add(overridden);
-                        continue;
-                    }
-                    // r'f := E escreve o registo r (P16 espelhar: pos_c'px := pos_c'py; antes o
-                    // frame saía assigns \nothing)
-                    Element target = id;
-                    while ("Record_Field_Access".equals(target.getLocalName())) {
-                        Element base = BxmlDomUtils.firstNonAttrElementChild(target);
-                        if (base == null) break;
-                        target = base;
-                    }
-                    if (!"Id".equals(target.getLocalName())) continue;
-                    String v = target.getAttribute("value");
-                    if (abstractSet.contains(v)) out.add(v);
-                }
-            }
-            case "Nary_Sub" -> {
-                String op = sub.getAttribute("op");
-                if (";".equals(op) || "||".equals(op)) {
-                    // sequencial (;) e paralelo (||): percorrer todos os filhos
-                    NodeList children = sub.getChildNodes();
-                    for (int i = 0; i < children.getLength(); i++) {
-                        Node n = children.item(i);
-                        if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-                        Element ch = (Element) n;
-                        if ("Attr".equals(ch.getLocalName())) continue;
-                        collectAssignedInSubstitution(ch, abstractSet, out);
-                    }
-                } else {
-                    // CHOICE: todos os ramos (só o 1º deixava o assigns menor que o que a operação escreve)
-                    for (Node n = sub.getFirstChild(); n != null; n = n.getNextSibling()) {
-                        if (n instanceof Element ch && !"Attr".equals(ch.getLocalName())) {
-                            collectAssignedInSubstitution(ch, abstractSet, out);
-                        }
-                    }
-                }
-            }
-            case "Bloc_Sub" -> collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(sub), abstractSet, out);
-            case "If_Sub" -> {
-                // Coleta assigns do ramo THEN (e ELSE, se existir)
-                Element thenEl = BxmlDomUtils.firstChildElement(sub, "Then");
-                if (thenEl != null) {
-                    collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(thenEl), abstractSet, out);
-                }
-                Element elseEl = BxmlDomUtils.firstChildElement(sub, "Else");
-                if (elseEl != null) {
-                    collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(elseEl), abstractSet, out);
-                }
-            }
-            case "Select" -> collectAssignedInSelect(sub, abstractSet, out);
-            case "ANY_Sub" -> {
-                Element thenEl = BxmlDomUtils.firstChildElement(sub, "Then");
-                if (thenEl != null) {
-                    collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(thenEl), abstractSet, out);
-                }
-            }
-            case "Skip" -> { }
-            // LET, CASE, ASSERT, …: desce nos filhos (o frame ghost tem de cobrir o que escrevem)
-            default -> {
-                for (Node n = sub.getFirstChild(); n != null; n = n.getNextSibling()) {
-                    if (n instanceof Element ch && !"Attr".equals(ch.getLocalName())) {
-                        collectAssignedInSubstitution(ch, abstractSet, out);
-                    }
-                }
-            }
-        }
-    }
-
-    private static void collectAssignedInSelect(
-            Element select, Set<String> abstractSet, Set<String> out) {
-        Element whenClauses = BxmlDomUtils.firstChildElement(select, "When_Clauses");
-        if (whenClauses != null) {
-            NodeList children = whenClauses.getChildNodes();
-            for (int i = 0; i < children.getLength(); i++) {
-                Node n = children.item(i);
-                if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element when = (Element) n;
-                if (!"When".equals(when.getLocalName())) continue;
-                Element thenEl = BxmlDomUtils.firstChildElement(when, "Then");
-                if (thenEl != null) {
-                    collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(thenEl), abstractSet, out);
-                }
-            }
-        }
-        Element elseEl = BxmlDomUtils.firstChildElement(select, "Else");
-        if (elseEl != null) {
-            collectAssignedInSubstitution(BxmlDomUtils.firstSubChild(elseEl), abstractSet, out);
-        }
     }
 
     /** Nomes em {@code Abstract_Variables} (ordem do BXML). */
@@ -1584,82 +1358,6 @@ public final class GhostOperationsCiGenerator {
         return -1;
     }
 
-    /**
-     * Converte texto de {@code ghost_operations.ci} para especificações ghost no {@code merged_code.c}:
-     * restaura nomes ACSL de conjuntos ({@code dummy_M__S} → {@code S}) antes de remover o prefixo
-     * {@code dummy_} das variáveis/funções.
-     */
-    public static String stripDummyPrefixForMergedGhostSpecs(String ghostText) {
-        return stripDummyPrefixForMergedGhostSpecs(ghostText, null);
-    }
-
-    /**
-     * Como acima, mas {@code dummy_M__S} vira o nome de conjunto DECLARADO em {@code mergedCode}
-     * ({@code logic ... X;}), testando {@code M_S}, {@code M__S} e {@code S} nessa ordem (P04: o
-     * conjunto enumerado é declarado {@code Enumerados_MES}; o {@code S} cru dava
-     * {@code empty(MES)}, unbound). Sem {@code mergedCode} ou sem candidato declarado, {@code S}.
-     */
-    public static String stripDummyPrefixForMergedGhostSpecs(String ghostText, String mergedCode) {
-        if (ghostText == null || ghostText.isEmpty()) {
-            return ghostText;
-        }
-        String out = ghostText;
-        Matcher setDecl =
-                Pattern.compile("logic\\s+DSet<[^>]+>\\s+(dummy_[A-Za-z0-9_]+)\\s*;").matcher(ghostText);
-        List<String> dummySetNames = new ArrayList<>();
-        while (setDecl.find()) {
-            dummySetNames.add(setDecl.group(1));
-        }
-        dummySetNames.sort((a, b) -> Integer.compare(b.length(), a.length()));
-        for (String dummySet : dummySetNames) {
-            if (!dummySet.startsWith("dummy_")) {
-                continue;
-            }
-            String rest = dummySet.substring("dummy_".length());
-            int sep = rest.lastIndexOf("__");
-            if (sep < 0 || sep + 2 >= rest.length()) {
-                continue;
-            }
-            String stripped = rest.substring(sep + 2);
-            // set comprehension globals keep the machine__ prefix in ACSL (e.g. iter_services__set_comprehension_1)
-            String target = stripped.contains("set_comprehension") ? rest : stripped;
-            if (mergedCode != null && !stripped.contains("set_comprehension")) {
-                String machinePart = rest.substring(0, sep);
-                for (String candidate : List.of(machinePart + "_" + stripped, rest, stripped)) {
-                    if (Pattern.compile("\\blogic\\b[^;=]*\\b" + Pattern.quote(candidate) + "\\s*;")
-                            .matcher(mergedCode).find()) {
-                        target = candidate;
-                        break;
-                    }
-                }
-            }
-            out = out.replace(dummySet, target);
-        }
-        out = out.replace("dummy_", "");
-        // DSet<A>/DTuple<A,B>/DRelation<A,B> → Set<A>/Tuple<A,B>/Relation<A,B> no contexto do
-        // merged_code.c: o bloco "axiomatic dummy_ghost" que declara os D-prefixados já foi
-        // removido (ver B2ACSLPipeline#removeGhostPatternAxiomaticBlocks); os equivalentes reais
-        // (Set/Tuple/Relation) continuam declarados via types.acsl.
-        out = out.replaceAll("\\bDSet<", "Set<");
-        out = out.replaceAll("\\bDTuple<", "Tuple<");
-        out = out.replaceAll("\\bDRelation<", "Relation<");
-        return out;
-    }
-
-    /**
-     * Normaliza comparações booleanas em especificações ghost fundidas (0/1, alinhado a {@code _Bool}).
-     */
-    public static String normalizeIntegerBoolComparisonsInMergedGhostSpecs(String ghostText) {
-        if (ghostText == null || ghostText.isEmpty()) {
-            return ghostText;
-        }
-        return ghostText
-                .replaceAll("==\\s*\\\\false\\b", "== 0")
-                .replaceAll("==\\s*\\\\true\\b", "== 1")
-                .replaceAll("!=\\s*\\\\false\\b", "!= 0")
-                .replaceAll("!=\\s*\\\\true\\b", "!= 1");
-    }
-
     static Element firstPredChildElement(Element parent) {
         NodeList nl = parent.getChildNodes();
         for (int i = 0; i < nl.getLength(); i++) {
@@ -1681,19 +1379,6 @@ public final class GhostOperationsCiGenerator {
      * was ever generated for the operation (fell back to {@code assigns \nothing;}). Returns the
      * base function/variable name, or {@code null} if {@code e} isn't this shape.
      */
-    private static String functionOverrideTargetName(Element e) {
-        if (e == null || !"Binary_Exp".equals(e.getLocalName()) || !"(".equals(e.getAttribute("op"))) {
-            return null;
-        }
-        List<Element> children = BxmlDomUtils.directExpChildren(e);
-        if (children.isEmpty()) return null;
-        Element first = children.get(0);
-        if ("Id".equals(first.getLocalName())) {
-            return first.getAttribute("value");
-        }
-        return functionOverrideTargetName(first);
-    }
-
     /** Visibilidade de pacote: reaproveitado por {@link BxmlOperationsTranslator} (mesmo fim). */
     record Param(String type, String name) {}
 

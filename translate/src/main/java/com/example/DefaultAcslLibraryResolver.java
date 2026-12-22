@@ -59,11 +59,6 @@ public final class DefaultAcslLibraryResolver implements AcslLibraryResolver {
     }
 
     @Override
-    public List<String> orderedLibFunctionAxiomaticNames() throws IOException {
-        return AcslLibIncludes.orderedLibFunctionAxiomaticNames();
-    }
-
-    @Override
     public void resetLibraryBundleUnderOutput(Path outputDirectory) throws IOException {
         AcslLibIncludes.resetLibraryBundleUnderOutput(outputDirectory);
     }

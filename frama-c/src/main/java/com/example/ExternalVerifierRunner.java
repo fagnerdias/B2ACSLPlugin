@@ -25,7 +25,6 @@ interface ExternalVerifierRunner {
             BxmlImportsGraph importsGraph,
             List<Path> cFiles,
             Path cDir,
-            List<String> specificationUsedTypes,
             WpOptions wpOptions,
             String projectName)
             throws IOException, InterruptedException;

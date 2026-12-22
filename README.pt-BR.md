@@ -35,7 +35,7 @@ flowchart TB
     subgraph TRANSLATE["translate"]
         direction TB
         BXML["bxml.* + AcslGenerator"]
-        LIB["AcslLibIncludes /<br/>AcslLibSymbolDependencyMap"]
+        LIB["AcslLibIncludes /<br/>LibManifest"]
         BXML --> LIB
     end
 
@@ -99,11 +99,15 @@ Revise as alterações em `translate/src/main/resources/lib` antes de fixar um n
 
 O submódulo preenche `translate/src/main/resources/lib` com o repositório completo da ACSL2BMethodLib. O plugin carrega as funções ACSL diretamente de `translate/src/main/resources/lib/B2ACSLLib` no classpath (módulo Maven `translate`).
 
-O mapa de dependências entre símbolos da biblioteca fica em `translate/src/main/resources/b2acsl/symbol_dependency_map.json` e pode ser regenerado com:
+O manifesto da biblioteca (cada declaração com tipos, arquivo e bloco axiomatic, e as declarações que ela usa, resolvidas por tipo) fica em `translate/src/main/resources/b2acsl/lib_manifest.json`. Depois de mudar a biblioteca, regenere com:
 
 ```bash
-python3 scripts/generate_acsl_symbol_dependency_map.py
+make lib-manifest
 ```
+
+O `LibManifestTest` falha quando o manifesto gravado não bate mais com a biblioteca.
+
+O mesmo alvo grava a cópia dos dados da biblioteca no B2ACSLRules: `transformations/LibManifest.atl` (arquivos, símbolos e assinaturas dummy para as regras ATL) e `tools/src/b2acsl/LibGrafo.java` (o grafo de arquivos que ordena os includes), em `RULES_DIR` (padrão `rules`). Assim, os dois tradutores escolhem e ordenam os includes da biblioteca pelos mesmos dados.
 
 ## Pré-requisitos
 
@@ -130,7 +134,7 @@ Se você pretende gerar o executável nativo:
 O projeto é um reactor Maven multi-módulo (`pom.xml` na raiz, `packaging=pom`), dividido em 4 módulos com dependência acíclica entre si (`core`/`translate` não dependem de nada no projeto; `frama-c` depende dos dois; `cli` depende dos três):
 
 - `core/`: diálogos Swing (`com.example.ui.*`), estimador de `-ulevel` (`com.example.analysis`), configuração tipada `B2AcslConfig`
-- `translate/`: tradução BXML → ACSL (`com.example.bxml.*`, `AcslGenerator`), resolução da biblioteca (`AcslLibIncludes`, `AcslLibSymbolDependencyMap`); inclui o submódulo Git `translate/src/main/resources/lib/` (`B2ACSLLib/`), `translate/src/main/resources/b2acsl/symbol_dependency_map.json` e os testes JUnit (`translate/src/test/`)
+- `translate/`: tradução BXML → ACSL (`com.example.bxml.*`, `AcslGenerator`), resolução da biblioteca (`AcslLibIncludes`, `acsl.LibManifest`); inclui o submódulo Git `translate/src/main/resources/lib/` (`B2ACSLLib/`), `translate/src/main/resources/b2acsl/lib_manifest.json` e os testes JUnit (`translate/src/test/`)
 - `frama-c/`: invocação do Frama-C (`FramaCRunner`) e pós-processamento de `merged_code.c`
 - `cli/`: ponto de entrada (`Main.java`) e orquestração (`B2ACSLPipeline`) — artifactId mantido como `xml-reader` (não `b2acsl-cli`) e build redirecionado para `target/` na raiz, para preservar os caminhos que `scripts/run_examples.sh`, o `Makefile` e o `plugin.etool` do Atelier B já esperavam antes do split
 - `comparator/`: compara este plugin com o B2ACSLRules (especificações e resultados do WP, relatórios JSON e HTML) — ver [Comparação com o B2ACSLRules](#comparação-com-o-b2acslrules)

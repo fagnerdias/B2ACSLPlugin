@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,29 +19,14 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 /**
- * Gera {@code connection.acsl}: funções {@code return_valid_<var>} e axiomas ao longo da cadeia de
- * refinamento (abstração → refinamento apenas; não gera elo refinamento → implementação).
+ * Gera {@code <Raiz>_connection.acsl}: funções {@code return_valid_<Raiz>__<v>} e axiomas ao longo da
+ * cadeia de refinamento (abstração → refinamento apenas; não gera elo refinamento → implementação).
+ * Uma variável nova de refinamento só é ligada quando tem colagem ({@link Link}); sem ela, fica
+ * {@code logic T v;} (nunca uma {@code return_valid} não declarada).
  */
 public final class BxmlConnectionAcsl {
 
     private BxmlConnectionAcsl() {}
-
-    /**
-     * Variável de estado do pai que o invariante do filho liga a {@code refinedVariableName}
-     * (ex. {@code ss} para {@code ss_r}), se existir.
-     */
-    public static Optional<String> linkingAbstractVariableName(
-            Element parent,
-            Element child,
-            String refinedVariableName,
-            Map<String, String> gluing) {
-        BxmlTranslateContext pctx = BxmlTranslateContext.forMachine(parent, gluing);
-        Map<String, String> parentTypes =
-                BxmlMachineVariables.inferVariableLogicTypes(parent, pctx);
-        Set<String> parentDeclared = new LinkedHashSet<>(parentTypes.keySet());
-        Set<String> invIds = collectIdValuesInInvariant(child);
-        return pickLinkingAbstractName(parentDeclared, invIds, refinedVariableName);
-    }
 
     /**
      * Uma função {@code return_valid_<v>} para a variável {@code v} introduzida pelo refinamento
@@ -58,6 +42,7 @@ public final class BxmlConnectionAcsl {
      *     com o componente de cada um
      */
     public record Link(
+            String root,
             Element owner,
             String variable,
             List<String> glueVariables,
@@ -70,35 +55,65 @@ public final class BxmlConnectionAcsl {
             return glueVariables.size() == 1 ? "s" : "s_" + g;
         }
 
-        /** {@code return_valid_<v>(<variáveis coladas>)}, o valor de {@code v} no bloco {@code _variables}. */
+        /** {@code return_valid_<Raiz>__<v>}: qualificado pela raiz, como o global C de {@code v}. */
+        public String functionName() {
+            return "return_valid_" + root + "__" + variable;
+        }
+
+        /** {@code return_valid_<Raiz>__<v>(<variáveis coladas>)}, o valor de {@code v} no bloco {@code _variables}. */
         public String callWithGlueVariables() {
-            return "return_valid_" + variable + "(" + String.join(", ", glueVariables) + ")";
+            return functionName() + "(" + String.join(", ", glueVariables) + ")";
         }
     }
 
     /**
      * Elos de colagem da cadeia {@code root → merged} (só refinamentos): para cada variável que o
-     * refinamento introduz (não declarada antes na cadeia; uma redeclaração com o mesmo nome é a
-     * mesma variável, como no B), as variáveis coladas e os conjunctos que as relacionam.
-     * Estrutural: não traduz nada (pode correr antes da tradução dos invariantes).
+     * refinamento introduz (a tabela de identidade de {@link VariableStorageResolver} diz que é ele
+     * que a declara; uma redeclaração com o mesmo nome é a mesma variável, como no B), as variáveis
+     * coladas e os conjunctos que as relacionam. Estrutural: não traduz nada (pode correr antes da
+     * tradução dos invariantes).
      */
     public static List<Link> plan(Element rootMachine, List<Element> mergedOrdered) {
+        List<Link> links = new ArrayList<>();
+        for (RefinementGlue rg : glue(rootMachine, mergedOrdered)) links.addAll(rg.links());
+        return links;
+    }
+
+    /**
+     * Variáveis abstratas de componentes anteriores citadas no invariante do refinamento {@code
+     * refinement} (as coladas a ele, na ordem da cadeia); vazia se não for um refinamento da cadeia.
+     */
+    public static List<String> glueVariables(Element rootMachine, List<Element> mergedOrdered, Element refinement) {
+        for (RefinementGlue rg : glue(rootMachine, mergedOrdered)) {
+            if (rg.refinement() == refinement) return rg.glue();
+        }
+        return List.of();
+    }
+
+    private record RefinementGlue(Element refinement, List<String> glue, List<Link> links) {}
+
+    private static List<RefinementGlue> glue(Element rootMachine, List<Element> mergedOrdered) {
+        List<RefinementGlue> out = new ArrayList<>();
+        if (rootMachine == null) return out;
         List<Element> chain = new ArrayList<>();
         chain.add(rootMachine);
         if (mergedOrdered != null) chain.addAll(mergedOrdered);
-        Set<String> chainVarNames = new LinkedHashSet<>();
-        for (Element m : chain) {
-            chainVarNames.addAll(listIdValuesInSection(m, "Abstract_Variables"));
-            chainVarNames.addAll(listIdValuesInSection(m, "Concrete_Variables"));
-        }
-        List<Link> links = new ArrayList<>();
-        Set<String> earlierNames = new LinkedHashSet<>();
+        Map<String, VariableStorageResolver.ChainVariable> table =
+                VariableStorageResolver.table(rootMachine, mergedOrdered);
+        Set<String> chainVarNames = table.keySet();
+        String root = rootMachine.getAttribute("name").trim();
+        // homônimas de uma máquina instanciada: o estado é do dono, sem return_valid (E5)
+        Set<String> homonymous = VariableStorageResolver.homonymousNames(rootMachine);
+        // variáveis abstratas já declaradas (com o componente da primeira declaração, para o tipo)
         LinkedHashMap<String, Element> earlierAbstract = new LinkedHashMap<>();
+        Set<String> declaredBefore = new LinkedHashSet<>();
         for (int i = 0; i < chain.size(); i++) {
             Element m = chain.get(i);
             List<String> av = listIdValuesInSection(m, "Abstract_Variables");
             if (i > 0 && "refinement".equalsIgnoreCase(m.getAttribute("type").trim())) {
-                List<String> newVars = av.stream().filter(v -> !earlierNames.contains(v)).toList();
+                List<String> newVars = av.stream()
+                        .filter(v -> table.containsKey(v) && table.get(v).declaringLayer() == m)
+                        .toList();
                 List<Element> conjuncts = invariantConjuncts(m);
                 Set<String> used = new LinkedHashSet<>();
                 for (Element c : conjuncts) used.addAll(varNames(c, chainVarNames));
@@ -110,7 +125,9 @@ public final class BxmlConnectionAcsl {
                         glueOwners.add(e.getValue());
                     }
                 }
+                List<Link> links = new ArrayList<>();
                 for (String v : newVars) {
+                    if (homonymous.contains(v)) continue;
                     List<Element> rel = new ArrayList<>();
                     for (Element c : conjuncts) {
                         Set<String> names = varNames(c, chainVarNames);
@@ -129,16 +146,17 @@ public final class BxmlConnectionAcsl {
                             }
                         }
                     }
-                    links.add(new Link(m, v, List.copyOf(glue), List.copyOf(glueOwners), rel, abs));
+                    links.add(new Link(root, m, v, List.copyOf(glue), List.copyOf(glueOwners), rel, abs));
                 }
+                out.add(new RefinementGlue(m, List.copyOf(glue), links));
             }
             for (String v : av) {
-                if (!earlierNames.contains(v)) earlierAbstract.put(v, m);
+                if (!declaredBefore.contains(v)) earlierAbstract.put(v, m);
             }
-            earlierNames.addAll(av);
-            earlierNames.addAll(listIdValuesInSection(m, "Concrete_Variables"));
+            declaredBefore.addAll(av);
+            declaredBefore.addAll(listIdValuesInSection(m, "Concrete_Variables"));
         }
-        return links;
+        return out;
     }
 
     /**
@@ -157,7 +175,7 @@ public final class BxmlConnectionAcsl {
             BxmlTranslateContext cctx = contextFor.apply(link.owner());
             String v = link.variable();
             String vType = typeOrInteger(cctx.variableLogicTypes().get(v));
-            String fn = "return_valid_" + v;
+            String fn = link.functionName();
             List<String> typedParams = new ArrayList<>();
             Map<String, String> glueToParam = new LinkedHashMap<>();
             for (int k = 0; k < link.glueVariables().size(); k++) {
@@ -185,7 +203,7 @@ public final class BxmlConnectionAcsl {
                 // sem invariante de colagem traduzível: a função fica só declarada (o bloco
                 // _variables do refinamento a usa) e sem axiomas
                 TranslationWarnings.add(TranslationWarnings.component(link.owner()) + ": " + v
-                        + " sem invariante de colagem; return_valid_" + v + " nao gerada");
+                        + " sem invariante de colagem; " + fn + " nao gerada");
                 sb.append("  logic ").append(vType).append(" ").append(fn).append("(").append(params).append(");\n\n");
                 continue;
             }
@@ -215,10 +233,10 @@ public final class BxmlConnectionAcsl {
         return sb.toString();
     }
 
-    /** Escreve {@code connection.acsl} em {@code outputDir} (várias raízes no mesmo diretório sobrescrevem). */
-    public static Path write(Path outputDir, String text) throws IOException {
+    /** Escreve {@code <Raiz>_connection.acsl} em {@code outputDir} (um por raiz, como o B2ACSLRules). */
+    public static Path write(Path outputDir, String baseName, String text) throws IOException {
         Files.createDirectories(outputDir);
-        Path out = outputDir.resolve("connection.acsl");
+        Path out = outputDir.resolve(baseName + "_connection.acsl");
         Files.writeString(out, text);
         return out;
     }
@@ -287,17 +305,6 @@ public final class BxmlConnectionAcsl {
             }
         }
         return out;
-    }
-
-    private static Optional<String> pickLinkingAbstractName(
-            Set<String> parentDeclared, Set<String> invIds, String refinedName) {
-        List<String> candidates = new ArrayList<>();
-        for (String p : parentDeclared) {
-            if (p.equals(refinedName)) continue;
-            if (invIds.contains(p)) candidates.add(p);
-        }
-        candidates.sort(Comparator.naturalOrder());
-        return candidates.isEmpty() ? Optional.empty() : Optional.of(candidates.get(0));
     }
 
     private static Set<String> collectIdValuesInInvariant(Element machineEl) {

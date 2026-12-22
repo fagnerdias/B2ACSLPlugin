@@ -96,8 +96,7 @@ import com.example.bxml.CartesianProductLoopSpecDetector.LoopInitSpec;
                 }
             }
             if (includeGhostBehaviorAssert) {
-                String machinePart = functionName.toLowerCase().replace("__initialisation", "");
-                sb.append("    at return: assert ghost__").append(machinePart).append("__initialisation;\n");
+                sb.append("    at return: assert ").append(GhostNames.predicate(functionName)).append(";\n");
             }
             return sb.toString();
         }

@@ -31,9 +31,14 @@ import java.util.Map;
  *       igualdade de listas.</li>
  * </ul>
  *
+ * <p>Uma lambda em posição de operando (nem {@code V = %..}, nem {@code V := %..}) que não é
+ * sequência é um <b>termo de relação</b>: {@code logic Relation<D,R> nome(livres);} com o axioma de
+ * pertinência {@code belongs(couple(x, y), nome(livres)) <==> (P(x) && y == E(x))} (eixo E7b). Os
+ * tipos das variáveis ligadas e do valor vêm do tipo B da lambda ({@link LambdaSignature}).
+ *
  * <p>O registo é mutável e partilhado via {@link BxmlTranslateContext#lambdaRegistry()}.
  */
-public final class LambdaFunctionRegistry {
+public final class LambdaFunctionRegistry implements HelperIdentity.Registry {
 
     /**
      * Definição de uma função lambda extraída.
@@ -50,6 +55,10 @@ public final class LambdaFunctionRegistry {
      * @param sequenceBuilder {@code true} ⇒ forma "sequence builder" (recursiva sobre {@code \list}).
      * @param bodyForLoPlusK sequence builder apenas: corpo com a variável ligada substituída por
      *     {@code (lo + k)}, usado no lema {@code _nth}.
+     * @param boundVarTypes tipo ACSL de cada variável ligada ({@link LambdaSignature#boundTypes()})
+     * @param relationType termo de relação apenas: o tipo da lambda ({@code Relation<D,R>});
+     *     {@code null} nas outras formas
+     * @param structuralRange termo de relação apenas: o valor compara-se por {@code equals}
      */
     public record LambdaEntry(
             String name,
@@ -60,7 +69,10 @@ public final class LambdaFunctionRegistry {
             String returnType,
             String guard,
             boolean sequenceBuilder,
-            String bodyForLoPlusK) {}
+            String bodyForLoPlusK,
+            List<String> boundVarTypes,
+            String relationType,
+            boolean structuralRange) {}
 
     private int counter = 0;
     private final List<LambdaEntry> entries = new ArrayList<>();
@@ -70,6 +82,12 @@ public final class LambdaFunctionRegistry {
      * a função em vez de gerar uma cópia morta com outro número.
      */
     private final Map<LambdaEntry, String> namesByDefinition = new HashMap<>();
+
+    /** Definição registada → nome ({@link HelperIdentity}, eixo E7d). */
+    @Override
+    public java.util.Map<?, String> definitions() {
+        return java.util.Collections.unmodifiableMap(namesByDefinition);
+    }
 
     /**
      * Regista uma nova função lambda de corpo booleano (modelo de mapa) e retorna o nome gerado
@@ -83,9 +101,10 @@ public final class LambdaFunctionRegistry {
      */
     public String register(
             List<String> freeVarNames, List<String> freeVarTypes, List<String> boundVarNames,
-            String bodyPredicate, String guard) {
-        return registerEntry(
-                freeVarNames, freeVarTypes, boundVarNames, bodyPredicate, null, guard, false, null);
+            List<String> boundVarTypes, String bodyPredicate, String guard) {
+        return registerEntry(new LambdaEntry(
+                "", freeVarNames, freeVarTypes, boundVarNames, bodyPredicate, null, guard, false, null,
+                boundVarTypes, null, false));
     }
 
     /**
@@ -98,9 +117,29 @@ public final class LambdaFunctionRegistry {
      */
     public String registerFunction(
             List<String> freeVarNames, List<String> freeVarTypes, List<String> boundVarNames,
-            String body, String returnType, String guard) {
-        return registerEntry(
-                freeVarNames, freeVarTypes, boundVarNames, body, returnType, guard, false, null);
+            List<String> boundVarTypes, String body, String returnType, String guard) {
+        return registerEntry(new LambdaEntry(
+                "", freeVarNames, freeVarTypes, boundVarNames, body, returnType, guard, false, null,
+                boundVarTypes, null, false));
+    }
+
+    /**
+     * Regista uma lambda como termo de relação ({@code logic relationType nome(livres);} + axioma de
+     * pertinência) e retorna o nome gerado.
+     *
+     * @param rangeType tipo do valor; {@code null} ⇒ corpo predicado ({@code (y == \true) <==> Q})
+     * @param structuralRange o valor compara-se por {@code equals} (conjunto, relação)
+     */
+    public String registerRelation(
+            List<String> freeVarNames, List<String> freeVarTypes, List<String> boundVarNames,
+            List<String> boundVarTypes, String relationType, String rangeType, boolean structuralRange,
+            String body, String guard) {
+        if (Unsupported.in(relationType) || Unsupported.in(rangeType)) {
+            return Unsupported.marker("tipo de lambda");
+        }
+        return registerEntry(new LambdaEntry(
+                "", freeVarNames, freeVarTypes, boundVarNames, body, rangeType, guard, false, null,
+                boundVarTypes, relationType, structuralRange));
     }
 
     /**
@@ -117,15 +156,14 @@ public final class LambdaFunctionRegistry {
     public String registerSequenceBuilder(
             List<String> freeVarNames, List<String> freeVarTypes, String elementType,
             String bodyForLo, String bodyForLoPlusK) {
-        return registerEntry(
-                freeVarNames, freeVarTypes, List.of(), bodyForLo, elementType, null, true, bodyForLoPlusK);
+        return registerEntry(new LambdaEntry(
+                "", freeVarNames, freeVarTypes, List.of(), bodyForLo, elementType, null, true, bodyForLoPlusK,
+                List.of(), null, false));
     }
 
-    private String registerEntry(
-            List<String> freeVarNames, List<String> freeVarTypes, List<String> boundVarNames,
-            String body, String returnType, String guard, boolean sequenceBuilder,
-            String bodyForLoPlusK) {
-        if (Unsupported.in(body) || Unsupported.in(guard) || Unsupported.in(bodyForLoPlusK)) {
+    private String registerEntry(LambdaEntry d) {
+        if (Unsupported.in(d.body()) || Unsupported.in(d.guard()) || Unsupported.in(d.bodyForLoPlusK())
+                || Unsupported.in(d.returnType()) || d.boundVarTypes().stream().anyMatch(Unsupported::in)) {
             // definição sem tradução: nada é registado; o marcador no lugar do nome derruba a
             // unidade que chama a lambda (AVISO na montagem dela)
             return Unsupported.marker("corpo de lambda");
@@ -133,14 +171,17 @@ public final class LambdaFunctionRegistry {
         LambdaEntry definition =
                 new LambdaEntry(
                         "",
-                        List.copyOf(freeVarNames),
-                        freeVarTypes == null ? List.of() : List.copyOf(freeVarTypes),
-                        List.copyOf(boundVarNames),
-                        body,
-                        returnType,
-                        guard,
-                        sequenceBuilder,
-                        bodyForLoPlusK);
+                        List.copyOf(d.freeVarNames()),
+                        d.freeVarTypes() == null ? List.of() : List.copyOf(d.freeVarTypes()),
+                        List.copyOf(d.boundVarNames()),
+                        d.body(),
+                        d.returnType(),
+                        d.guard(),
+                        d.sequenceBuilder(),
+                        d.bodyForLoPlusK(),
+                        List.copyOf(d.boundVarTypes()),
+                        d.relationType(),
+                        d.structuralRange());
         String existing = namesByDefinition.get(definition);
         if (existing != null) {
             return existing;
@@ -153,11 +194,14 @@ public final class LambdaFunctionRegistry {
                         definition.freeVarNames(),
                         definition.freeVarTypes(),
                         definition.boundVarNames(),
-                        body,
-                        returnType,
-                        guard,
-                        sequenceBuilder,
-                        bodyForLoPlusK));
+                        definition.body(),
+                        definition.returnType(),
+                        definition.guard(),
+                        definition.sequenceBuilder(),
+                        definition.bodyForLoPlusK(),
+                        definition.boundVarTypes(),
+                        definition.relationType(),
+                        definition.structuralRange()));
         namesByDefinition.put(definition, name);
         return name;
     }
@@ -196,11 +240,15 @@ public final class LambdaFunctionRegistry {
                 appendSequenceBuilder(sb, e);
                 continue;
             }
+            if (e.relationType() != null) {
+                appendRelation(sb, e);
+                continue;
+            }
             boolean isFunction = e.returnType() != null && !e.returnType().isBlank();
             String kind = isFunction ? "logic " + e.returnType() + " " : "predicate ";
             List<String> argNames = new ArrayList<>(e.freeVarNames());
             argNames.addAll(e.boundVarNames());
-            String paramList = String.join(", ", typedParams(e.freeVarNames(), e.freeVarTypes(), e.boundVarNames()));
+            String paramList = String.join(", ", typedParams(e.freeVarNames(), e.freeVarTypes(), e.boundVarNames(), e.boundVarTypes()));
             String call = e.name() + "(" + String.join(", ", argNames) + ")";
 
             boolean hasGuard = e.guard() != null && !e.guard().isBlank()
@@ -222,15 +270,47 @@ public final class LambdaFunctionRegistry {
     }
 
     private static List<String> typedParams(
-            List<String> freeVarNames, List<String> freeVarTypes, List<String> boundVarNames) {
+            List<String> freeVarNames, List<String> freeVarTypes, List<String> boundVarNames,
+            List<String> boundVarTypes) {
         List<String> out = new ArrayList<>();
         for (int i = 0; i < freeVarNames.size(); i++) {
             out.add(freeVarType(freeVarTypes, i) + " " + freeVarNames.get(i));
         }
-        for (String v : boundVarNames) {
-            out.add("integer " + v);
+        for (int i = 0; i < boundVarNames.size(); i++) {
+            out.add(boundVarTypes.get(i) + " " + boundVarNames.get(i));
         }
         return out;
+    }
+
+    /**
+     * Termo de relação: {@code logic Relation<D,R> nome(livres);} e o axioma de pertinência
+     * {@code \forall livres, ligadas, R y; belongs(couple(x, y), nome(livres)) <==> (P && y == E)}.
+     * Mais de uma variável ligada: o ponto é o par achatado à esquerda, como o maplet de B.
+     */
+    private static void appendRelation(StringBuilder sb, LambdaEntry e) {
+        List<String> typedFree = typedParams(e.freeVarNames(), e.freeVarTypes(), List.of(), List.of());
+        String call = e.freeVarNames().isEmpty() ? e.name() : e.name() + "(" + String.join(", ", e.freeVarNames()) + ")";
+        String decl = e.freeVarNames().isEmpty() ? e.name() : e.name() + "(" + String.join(", ", typedFree) + ")";
+        java.util.Set<String> taken = new java.util.LinkedHashSet<>(e.freeVarNames());
+        taken.addAll(e.boundVarNames());
+        String y = taken.contains("y") ? HelperBuilder.freshName("y", taken) : "y";
+        String point = null;
+        for (String v : e.boundVarNames()) {
+            point = point == null ? v : "couple(" + point + ", " + v + ")";
+        }
+        List<String> binders = new ArrayList<>(typedFree);
+        binders.addAll(typedParams(List.of(), List.of(), e.boundVarNames(), e.boundVarTypes()));
+        binders.add((e.returnType() == null ? "boolean" : e.returnType()) + " " + y);
+        String value = e.returnType() == null
+                ? "((" + y + " == \\true) <==> (" + e.body() + "))"
+                : e.structuralRange() ? "equals(" + y + ", " + e.body() + ")" : "(" + y + " == " + e.body() + ")";
+        boolean hasGuard = e.guard() != null && !e.guard().isBlank() && !"\\true".equals(e.guard().trim());
+        sb.append("  logic ").append(e.relationType()).append(" ").append(decl).append(";\n");
+        sb.append("  axiom ").append(e.name()).append("_def:\n");
+        sb.append("    \\forall ").append(String.join(", ", binders)).append(";\n");
+        sb.append("      belongs(couple(").append(point).append(", ").append(y).append("), ").append(call)
+                .append(") <==> ").append(hasGuard ? "((" + e.guard() + ") && " + value + ")" : value)
+                .append(";\n\n");
     }
 
     private static String freeVarType(List<String> freeVarTypes, int index) {
@@ -244,7 +324,7 @@ public final class LambdaFunctionRegistry {
      * {@code _length}/{@code _nth} — ver {@link #registerSequenceBuilder}.
      */
     private static void appendSequenceBuilder(StringBuilder sb, LambdaEntry e) {
-        List<String> typedFree = typedParams(e.freeVarNames(), e.freeVarTypes(), List.of());
+        List<String> typedFree = typedParams(e.freeVarNames(), e.freeVarTypes(), List.of(), List.of());
         String freeParamsPrefix = typedFree.isEmpty() ? "" : String.join(", ", typedFree) + ", ";
         String freeArgsPrefix = e.freeVarNames().isEmpty() ? "" : String.join(", ", e.freeVarNames()) + ", ";
         String elementType = (e.returnType() == null || e.returnType().isBlank()) ? "integer" : e.returnType();

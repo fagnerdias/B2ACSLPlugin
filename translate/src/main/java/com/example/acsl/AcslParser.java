@@ -344,6 +344,7 @@ public final class AcslParser {
             String keyword,
             String type,
             String name,
+            List<String> labels,
             List<String> generics,
             List<Decl> params,
             List<String> reads,
@@ -363,19 +364,9 @@ public final class AcslParser {
             throw new ParseException("not a predicate or logic declaration");
         }
         String name = expectIdent().text();
+        List<String> labels = new ArrayList<>();
         List<String> generics = new ArrayList<>();
-        if (peek().is("<")) {
-            p++;
-            while (!peek().is(">")) {
-                Token t = next();
-                if (t.type() == Type.IDENT) {
-                    generics.add(t.text());
-                } else if (!t.is(",")) {
-                    throw new ParseException("bad generic parameters");
-                }
-            }
-            p++;
-        }
+        labelsAndGenerics(labels, generics);
         List<Decl> params = new ArrayList<>();
         if (peek().is("(")) {
             p++;
@@ -412,7 +403,64 @@ public final class AcslParser {
         } else if (peek().type() != Type.EOF) {
             throw new ParseException("unexpected '" + peek().text() + "' in declaration");
         }
-        return new Header(keyword, type, name, generics, params, reads, bodyOffset);
+        return new Header(keyword, type, name, labels, generics, params, reads, bodyOffset);
+    }
+
+    /** {@code {L1, L2}} e {@code <A, B>}, em qualquer ordem, depois do nome de uma declaração. */
+    private void labelsAndGenerics(List<String> labels, List<String> generics) {
+        while (peek().is("{") || peek().is("<")) {
+            String close = peek().is("{") ? "}" : ">";
+            List<String> into = close.equals("}") ? labels : generics;
+            p++;
+            while (!peek().is(close)) {
+                Token t = next();
+                if (t.type() == Type.IDENT) {
+                    into.add(t.text());
+                } else if (!t.is(",")) {
+                    throw new ParseException("bad " + (close.equals("}") ? "labels" : "generic parameters"));
+                }
+            }
+            p++;
+        }
+    }
+
+    /** {@code type N<G> = T;} ou {@code type N<G>;} ({@code definition} nulo). */
+    public record TypeDeclaration(String name, List<String> generics, String definition) {}
+
+    public static TypeDeclaration typeDeclaration(String text) {
+        AcslParser parser = new AcslParser(text);
+        if (!parser.expectIdent().text().equals("type")) throw new ParseException("not a type declaration");
+        String name = parser.expectIdent().text();
+        List<String> labels = new ArrayList<>();
+        List<String> generics = new ArrayList<>();
+        parser.labelsAndGenerics(labels, generics);
+        String definition = null;
+        if (parser.peek().is("=")) {
+            int from = parser.next().end();
+            int to = text.length();
+            String rest = text.substring(from, to).trim();
+            definition = rest.endsWith(";") ? rest.substring(0, rest.length() - 1).trim() : rest;
+        }
+        return new TypeDeclaration(name, generics, definition);
+    }
+
+    /** {@code [admit] lemma|axiom|check N{L}<G>: corpo}; {@code bodyOffset} = depois do {@code :}. */
+    public record Proposition(String keyword, String name, List<String> labels, List<String> generics, int bodyOffset) {}
+
+    public static Proposition proposition(String text) {
+        AcslParser parser = new AcslParser(text);
+        String keyword = parser.expectIdent().text();
+        if (keyword.equals("admit")) keyword = "admit " + parser.expectIdent().text();
+        if (!Set.of("lemma", "axiom", "check", "admit lemma", "check lemma").contains(keyword)) {
+            throw new ParseException("not a lemma or axiom");
+        }
+        String name = parser.expectIdent().text();
+        List<String> labels = new ArrayList<>();
+        List<String> generics = new ArrayList<>();
+        parser.labelsAndGenerics(labels, generics);
+        Token colon = parser.next();
+        if (!colon.is(":")) throw new ParseException("expected ':' after " + name);
+        return new Proposition(keyword, name, labels, generics, colon.end());
     }
 
     /** Parameters after {@code (} up to the closing {@code )}, which is consumed. */

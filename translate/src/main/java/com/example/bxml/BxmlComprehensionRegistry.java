@@ -246,13 +246,13 @@ public final class BxmlComprehensionRegistry {
     public static String axiomFingerprint(Element qs, BxmlTypeRegistry types, Map<String, String> gluing) {
         Map<String, String> g = gluing == null ? Map.of() : gluing;
         if (BxmlExpressionToAcsl.isIntervalBinaryExp(qs)) {
-            String tr = qs.getAttribute("typref");
+            String tr = typeKey(qs, types);
             String bounds = intervalBoundsFingerprint(qs, types);
             return tr + "|interval|integer:x|(" + BxmlGluingNormalizer.applySubstitutions(bounds, g) + ")";
         }
         Element vars = BxmlDomUtils.firstChildElement(qs, "Variables");
         Element body = BxmlDomUtils.firstChildElement(qs, "Body");
-        String tr = qs.getAttribute("typref");
+        String tr = typeKey(qs, types);
         if (vars == null || body == null) {
             return tr + "|invalid";
         }
@@ -260,7 +260,7 @@ public final class BxmlComprehensionRegistry {
         BxmlTranslateContext ctx = new BxmlTranslateContext(types, stub, Map.of());
         String pred = BxmlPredicateToAcsl.translateBodyPredicate(body, ctx);
         pred = BxmlGluingNormalizer.applySubstitutions(pred, g);
-        String varSig = boundVariablesSignature(vars);
+        String varSig = boundVariablesSignature(vars, types);
         return tr + "|" + varSig + "|" + pred;
     }
 
@@ -292,7 +292,17 @@ public final class BxmlComprehensionRegistry {
         return BxmlExpressionToAcsl.translate(exp, stub);
     }
 
-    private static String boundVariablesSignature(Element vars) {
+    /**
+     * Chave de tipo de um nó para as impressões digitais de deduplicação: o tipo B cru (resolvido no
+     * ficheiro do nó) e o id. O id sozinho juntava duas compreensões de ficheiros diferentes cujo
+     * typref tinha o mesmo número e tipos diferentes.
+     */
+    private static String typeKey(Element e, BxmlTypeRegistry types) {
+        String tr = e.getAttribute("typref").trim();
+        return types == null || tr.isEmpty() ? tr : types.rawTypeOf(e) + "@" + tr;
+    }
+
+    private static String boundVariablesSignature(Element vars, BxmlTypeRegistry types) {
         StringBuilder sb = new StringBuilder();
         NodeList vnodes = vars.getChildNodes();
         for (int i = 0; i < vnodes.getLength(); i++) {
@@ -301,7 +311,7 @@ public final class BxmlComprehensionRegistry {
             Element e = (Element) n;
             if (!"Id".equals(e.getLocalName())) continue;
             if (sb.length() > 0) sb.append(",");
-            sb.append(e.getAttribute("typref").trim())
+            sb.append(typeKey(e, types))
                     .append(":")
                     .append(e.getAttribute("value").trim());
         }
@@ -382,7 +392,7 @@ public final class BxmlComprehensionRegistry {
         if (free[0].isEmpty()) return base;
         List<String> args = new ArrayList<>();
         for (String n : free[0]) {
-            String arg = ctx.annotationScope().helperArg(n);
+            String arg = ctx.helperArg(n);
             args.add(BxmlExpressionToAcsl.castCVariableIfConstructorChild(
                     firstIdNamed(comprehensionElement, n), arg, ctx));
         }
@@ -398,7 +408,7 @@ public final class BxmlComprehensionRegistry {
      * RulerOfTheSeas's InvestOnResources) ficava com uma declaração ghost desencontrada, sempre
      * emitida como constante de aridade zero independentemente da real: "too many arguments"
      * quando o texto ghost chama {@code dummy_set_comprehension_2(pp)} contra essa declaração.
-     * {@code dummyAxiomaticLogicType}-style conversão (Set→DSet) é responsabilidade do CHAMADOR —
+     * a conversão GhostTypes (Set→DSet) é responsabilidade do CHAMADOR —
      * esta função devolve os tipos do universo REAL tal e qual.
      */
     @SuppressWarnings("unchecked")
@@ -580,9 +590,9 @@ public final class BxmlComprehensionRegistry {
                     .withEnumRenames(translateCtx.enumValueRenames())
                     .withEnumeratedSetRenames(translateCtx.enumeratedSetRenames())
                     .withEnumeratedSetNames(translateCtx.enumeratedSetNames())
-                    // mesma divisão constante × estado do chamador: as variáveis de estado viram
-                    // parâmetro da compreensão (ver BxmlTranslateContext#helperGlobalLogicNames)
-                    .withStateVariableNames(translateCtx.stateVariableNames());
+                    // mesma divisão constante × estado × local do chamador: as variáveis de estado e
+                    // os ligadores locais viram parâmetro (ver BxmlTranslateContext#helperGlobalLogicNames)
+                    .withNameKinds(translateCtx.nameKinds());
         }
         return ctx;
     }
@@ -625,9 +635,7 @@ public final class BxmlComprehensionRegistry {
         if (idNodes.size() == 1) {
             Element id = idNodes.get(0);
             String v = id.getAttribute("value");
-            String tr = id.getAttribute("typref");
-            int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-            String acslT = types.acslLogicTypeForValueTypref(typref);
+            String acslT = BinderType.of(id, types);
             sb.append("        \\forall ").append(outerForall).append(acslT).append(" ").append(v).append(";\n");
             sb.append("        belongs(").append(v).append(", ").append(ref).append(") <==>\n");
             sb.append("            ").append(pred).append(";\n");
@@ -636,9 +644,7 @@ public final class BxmlComprehensionRegistry {
             for (int i = 0; i < idNodes.size(); i++) {
                 if (i > 0) forall.append(", ");
                 Element id = idNodes.get(i);
-                String tr = id.getAttribute("typref");
-                int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-                forall.append(types.acslLogicTypeForValueTypref(typref))
+                forall.append(BinderType.of(id, types))
                         .append(" ")
                         .append(id.getAttribute("value"));
             }
@@ -688,7 +694,8 @@ public final class BxmlComprehensionRegistry {
             Element e = (Element) n;
             if ("Id".equals(e.getLocalName())) boundNames.add(e.getAttribute("value"));
         }
-        List<String>[] ft = GeneralizedQuantifierTranslator.freeVarsAndTypes(boundNames, ctx, body);
+        HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(boundNames, java.util.Set.of(), ctx, body);
+        List<String>[] ft = new List[] {fv.names(), fv.types()};
         List<String> names = new ArrayList<>();
         List<String> resolvedTypes = new ArrayList<>();
         for (int i = 0; i < ft[0].size(); i++) {
@@ -714,11 +721,11 @@ public final class BxmlComprehensionRegistry {
                 continue;
             }
             names.add(name);
-            Integer typref = types != null ? findTyprefForIdName(body, name) : null;
-            String t = typref != null ? types.acslVariableLogicTypeFromTypref(typref) : null;
+            Element typedId = types != null ? findTypedIdByName(body, name) : null;
+            String t = typedId != null ? types.variableLogicTypeOf(typedId) : null;
             t = t != null && !t.isBlank() ? t : ft[1].get(i);
-            if (ctx.stateVariableNames().contains(name)) {
-                // Parâmetro de estado: o tipo autoritativo é o da declaração da variável (o typref
+            if (ctx.isHelperParameter(name)) {
+                // Parâmetro de estado (ou ligador local): o tipo autoritativo é o da declaração da variável (o typref
                 // cru não distingue \list de relação — ex. numbers_s : seq(NAT) → POW(INTEGER*INTEGER)),
                 // na forma genérica (binder do axioma), não o nome achatado.
                 String declared = ctx.variableLogicTypes().get(name);
@@ -730,23 +737,18 @@ public final class BxmlComprehensionRegistry {
         return new List[] {names, resolvedTypes};
     }
 
-    /** {@code typref} da primeira ocorrência de {@code Id value=name} em {@code root} (ou nulo). */
-    private static Integer findTyprefForIdName(Element root, String name) {
-        if ("Id".equals(root.getLocalName()) && name.equals(root.getAttribute("value"))) {
-            String tr = root.getAttribute("typref");
-            if (!tr.isBlank()) {
-                try {
-                    return Integer.parseInt(tr.trim());
-                } catch (NumberFormatException ignored) {
-                    // ignora e continua a busca nos filhos (não deve acontecer em BXML válido)
-                }
-            }
+    /** Primeira ocorrência de {@code Id value=name} com {@code typref} em {@code root} (ou nulo). */
+    private static Element findTypedIdByName(Element root, String name) {
+        if ("Id".equals(root.getLocalName())
+                && name.equals(root.getAttribute("value"))
+                && BxmlTypeRegistry.hasTypref(root)) {
+            return root;
         }
         NodeList nl = root.getChildNodes();
         for (int i = 0; i < nl.getLength(); i++) {
             Node n = nl.item(i);
             if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Integer found = findTyprefForIdName((Element) n, name);
+            Element found = findTypedIdByName((Element) n, name);
             if (found != null) return found;
         }
         return null;
@@ -787,7 +789,7 @@ public final class BxmlComprehensionRegistry {
      * saída (ver {@link BxmlAnnotationScope#helperArg}).
      */
     private static String callSuffix(List<String> names, BxmlTranslateContext callerCtx) {
-        return names.isEmpty() ? "" : "(" + callerCtx.annotationScope().helperArgs(names) + ")";
+        return names.isEmpty() ? "" : "(" + callerCtx.helperArgs(names) + ")";
     }
 
     /** {@code "tipo1 nome1, "} para prefixar o {@code \\forall} do axioma; vazio se sem livres. */
@@ -819,9 +821,7 @@ public final class BxmlComprehensionRegistry {
         left = BxmlGluingNormalizer.applySubstitutions(left, gluingSubstitutions);
         right = BxmlGluingNormalizer.applySubstitutions(right, gluingSubstitutions);
 
-        String tr = intervalEl.getAttribute("typref");
-        int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-        String elem = types.elementTypeNameForSetTypref(typref);
+        String elem = BxmlTypeRegistry.hasTypref(intervalEl) ? types.setElementTypeNameOf(intervalEl) : "UNKNOWN";
         String acslT = types.acslElementTypeName(elem);
 
         String ref = comprehensionSetName(machineName, index);
@@ -839,8 +839,7 @@ public final class BxmlComprehensionRegistry {
             List<String> varTypes = new ArrayList<>();
             for (Node n = vars.getFirstChild(); n != null; n = n.getNextSibling()) {
                 if (n instanceof Element id && "Id".equals(id.getLocalName())) {
-                    String vtr = id.getAttribute("typref");
-                    varTypes.add(types.acslLogicTypeForValueTypref(vtr.isBlank() ? -1 : Integer.parseInt(vtr.trim())));
+                    varTypes.add(BinderType.of(id, types));
                 }
             }
             if (varTypes.size() > 1) {
@@ -851,9 +850,7 @@ public final class BxmlComprehensionRegistry {
                 return "Set<" + tuple + " >";
             }
         }
-        String tr = el.getAttribute("typref");
-        int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-        String elem = types.elementTypeNameForSetTypref(typref);
+        String elem = BxmlTypeRegistry.hasTypref(el) ? types.setElementTypeNameOf(el) : "UNKNOWN";
         String inner = types.acslElementTypeName(elem);
         return "Set<" + inner + ">";
     }

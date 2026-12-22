@@ -30,20 +30,24 @@ import org.w3c.dom.Element;
 public final class OperationCallOutputSpecs {
 
     private static Path bxmlDirectory;
-    private static List<String> machineNames = List.of();
+    private static String callerRoot;
     private static int depth;
 
     private OperationCallOutputSpecs() {}
 
-    /** Ativa a resolução para as máquinas {@code names} (vistas e importadas, transitivas). */
-    public static void bind(Path directory, List<String> names) {
+    /**
+     * Ativa a resolução para as chamadas feitas na cadeia da raiz {@code root}: a operação chamada
+     * vem de {@link BxmlComponentGraph#resolveCall} (operação local, depois a máquina instanciada ou
+     * vista que a declara), não da primeira máquina da lista que tiver uma operação com o nome.
+     */
+    public static void bind(Path directory, String root) {
         bxmlDirectory = directory;
-        machineNames = names == null ? List.of() : List.copyOf(names);
+        callerRoot = root;
     }
 
     public static void unbind() {
         bxmlDirectory = null;
-        machineNames = List.of();
+        callerRoot = null;
     }
 
     /**
@@ -67,17 +71,16 @@ public final class OperationCallOutputSpecs {
 
     private static List<String> resolve(Element call, BxmlTranslateContext callerCtx) {
         String opName = callName(call);
-        if (opName == null) return List.of();
+        if (opName == null || callerRoot == null) return List.of();
         List<Element> actualIns = paramExps(call, "Input_Parameters");
         List<Element> actualOuts = paramExps(call, "Output_Parameters");
-        for (String m : machineNames) {
-            Element calleeMachine = BxmlSetsTranslator.findAbstractMachineElement(m, bxmlDirectory);
-            if (calleeMachine == null) continue;
-            Element op = findOperation(calleeMachine, opName);
-            if (op == null) continue;
-            return clausesFor(op, calleeMachine, actualIns, actualOuts, callerCtx);
-        }
-        return List.of();
+        BxmlComponentGraph graph = BxmlComponentGraph.forDirectory(bxmlDirectory);
+        BxmlComponentGraph.OperationRef ref = graph.resolveCall(callerRoot, opName).orElse(null);
+        if (ref == null || ref.local()) return List.of();
+        Element calleeMachine = graph.machine(ref.machine());
+        Element op = graph.operation(ref);
+        if (calleeMachine == null || op == null) return List.of();
+        return clausesFor(op, calleeMachine, actualIns, actualOuts, callerCtx);
     }
 
     private static List<String> clausesFor(
@@ -114,7 +117,7 @@ public final class OperationCallOutputSpecs {
             if (k < 0 || !rewritable(vals.get(i), visible)) return List.of();
             String lhs = actualOuts.get(k).getAttribute("value");
             String rhs = substitute(BxmlExpressionToAcsl.translate(vals.get(i), calleeCtx), actualByFormal);
-            out.add(BxmlExpressionToAcsl.isSetValued(vals.get(i), calleeCtx)
+            out.add(ExpressionSort.of(vals.get(i), calleeCtx).isSetLike()
                     ? "equals(" + lhs + ", " + rhs + ")"
                     : lhs + " == " + rhs);
         }
@@ -197,19 +200,5 @@ public final class OperationCallOutputSpecs {
             out.add("Id".equals(e.getLocalName()) ? e.getAttribute("value") : "");
         }
         return out;
-    }
-
-    private static Element findOperation(Element machine, String name) {
-        Element ops = BxmlDomUtils.firstChildElement(machine, "Operations");
-        if (ops == null) return null;
-        org.w3c.dom.NodeList nl = ops.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            if (nl.item(i) instanceof Element op
-                    && "Operation".equals(op.getLocalName())
-                    && name.equals(op.getAttribute("name"))) {
-                return op;
-            }
-        }
-        return null;
     }
 }

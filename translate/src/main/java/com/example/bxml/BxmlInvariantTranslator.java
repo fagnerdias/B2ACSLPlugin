@@ -110,8 +110,8 @@ public final class BxmlInvariantTranslator {
             String machineName, Path bxmlDirectory) {
         List<String> result = new ArrayList<>();
 
-        Path abstractPath = bxmlDirectory.resolve(machineName + ".bxml");
-        if (Files.exists(abstractPath)) {
+        Path abstractPath = BxmlComponentGraph.machineFile(bxmlDirectory, machineName);
+        if (abstractPath != null && Files.exists(abstractPath)) {
             try {
                 Element abstractEl = BxmlDocumentLoader.parseMachineElement(abstractPath);
                 BxmlTranslateContext ctx = BxmlTranslateContext.forMachine(abstractEl, Map.of());

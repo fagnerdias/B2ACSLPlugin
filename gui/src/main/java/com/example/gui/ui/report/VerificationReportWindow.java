@@ -1,13 +1,10 @@
 package com.example.gui.ui.report;
 
 import com.example.gui.model.FunctionResult;
-import com.example.gui.model.FunctionStatus;
 import com.example.gui.model.ProjectInfo;
 import com.example.gui.model.VerificationRun;
-import com.example.gui.ui.Palette;
 import com.example.gui.ui.Theme;
 import com.example.gui.ui.Ui;
-import com.example.gui.ui.components.Icons;
 import com.example.gui.ui.components.TitledGroup;
 import java.awt.BorderLayout;
 import java.awt.Font;
@@ -41,11 +38,7 @@ public final class VerificationReportWindow extends JFrame {
 
         JPanel perFunction = Ui.stack(12);
         for (FunctionResult r : run.results()) {
-            FunctionStatus status = r.status();
-            JLabel title = Ui.colored(r.function() + " (" + run.spec().displayPath() + ")  ·  " + status.label(),
-                    status.color(), true);
-            title.setIcon(Icons.status(status));
-            title.setIconTextGap(6);
+            JLabel title = ReportSupport.statusTitle(r.function() + " (" + run.spec().displayPath() + ")", r.status());
             perFunction.add(Ui.stack(5, title, ReportSupport.cards(r)));
         }
 

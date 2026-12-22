@@ -5,7 +5,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 
 import com.example.AcslLibraryResolver;
 import com.example.DefaultAcslLibraryResolver;
@@ -112,8 +111,8 @@ public final class MachineIncludeScanCollector {
                 }
             }
             if (bxmlDirectory != null) {
-                Path bxml = bxmlDirectory.resolve(name + ".bxml");
-                if (Files.isRegularFile(bxml)) {
+                Path bxml = BxmlComponentGraph.machineFile(bxmlDirectory, name);
+                if (bxml != null && Files.isRegularFile(bxml)) {
                     try {
                         sb.append(
                                 collectBxmlTextForIncludeScan(BxmlDocumentLoader.parseMachineElement(bxml)));
@@ -189,7 +188,7 @@ public final class MachineIncludeScanCollector {
             String body =
                     com.example.bxml.BxmlPredicateToAcsl.translateInvariantContent(inv, ctx);
             if (body != null && !body.isBlank()) {
-                sb.append(body).append('\n');
+                appendClause(sb, "ensures", body);
             }
         }
         NodeList opsNl = machineEl.getElementsByTagNameNS("*", "Operations");
@@ -201,22 +200,21 @@ public final class MachineIncludeScanCollector {
                 if (n.getNodeType() != Node.ELEMENT_NODE) continue;
                 Element op = (Element) n;
                 if (!"Operation".equals(op.getLocalName())) continue;
-                // Mesma reescrita de parâmetros array-backed (xx : A --> B -> array_to_function_int/
-                // _bool(xx, len)) do caminho completo (BxmlOperationsTranslator): sem isto, esta
-                // varredura simplificada (usada quando o .acsl real da máquina dependente ainda não
-                // foi gerado, por ordem de geração) não vê o símbolo array_to_function_int/_bool e o
-                // include correspondente nunca é emitido pela máquina "carrier".
-                Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> arrayParamLens =
-                        BxmlOperationsTranslator.inferArrayFunctionParamLengths(op, ctx);
+                // Mesmas entradas array C (xx : A --> B -> array_to_function_int/_bool(xx, len)) do
+                // caminho completo (BxmlOperationsTranslator): sem isto, esta varredura simplificada
+                // (usada quando o .acsl real da máquina dependente ainda não foi gerado, por ordem de
+                // geração) não vê o símbolo array_to_function_int/_bool e o include correspondente
+                // nunca é emitido pela máquina "carrier".
+                BxmlTranslateContext opCtx =
+                        ctx.withArrayParams(BxmlOperationsTranslator.inferArrayFunctionParamLengths(op, ctx));
                 Element pre = BxmlDomUtils.firstChildElement(op, "Precondition");
                 if (pre != null) {
                     List<String> clauses =
                             new ArrayList<>(
-                                    com.example.bxml.BxmlPredicateToAcsl.translatePredicateBlock(pre, ctx));
-                    BxmlOperationsTranslator.rewriteAcslListForArrayBackedParams(clauses, arrayParamLens);
+                                    com.example.bxml.BxmlPredicateToAcsl.translatePredicateBlock(pre, opCtx));
                     for (String clause : clauses) {
                         if (clause != null && !clause.isBlank()) {
-                            sb.append(clause).append('\n');
+                            appendClause(sb, "requires", clause);
                         }
                     }
                 }
@@ -224,19 +222,27 @@ public final class MachineIncludeScanCollector {
                 if (body != null) {
                     List<String> ensures = new ArrayList<>();
                     try {
-                        com.example.bxml.BxmlInitialisationTranslator.appendEnsuresFromBody(body, ensures, ctx);
+                        com.example.bxml.BxmlInitialisationTranslator.appendEnsuresFromBody(body, ensures, opCtx);
                     } catch (Exception ignored) {
                     }
-                    BxmlOperationsTranslator.rewriteAcslListForArrayBackedParams(ensures, arrayParamLens);
                     for (String clause : ensures) {
                         if (clause != null && !clause.isBlank()) {
-                            sb.append(clause).append('\n');
+                            appendClause(sb, "ensures", clause);
                         }
                     }
                 }
             }
         }
         return sb.toString();
+    }
+
+    /**
+     * Um termo traduzido vai para a varredura como cláusula ({@code requires E;}/{@code ensures E;}),
+     * para o {@code LibUsage} tipar as suas chamadas: expressões soltas em sequência formam um só
+     * statement que não analisa, e uma chamada sem tipo mantém todas as sobrecargas.
+     */
+    private static void appendClause(StringBuilder sb, String keyword, String term) {
+        sb.append(keyword).append(' ').append(term.strip()).append(";\n");
     }
 
     /** {@code false} para refinamento/implementação com {@code <Abstraction>} preenchido. */

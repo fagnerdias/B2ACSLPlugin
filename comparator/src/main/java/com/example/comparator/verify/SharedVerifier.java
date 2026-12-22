@@ -62,7 +62,6 @@ public final class SharedVerifier {
                             spec.ghostCi(),
                             spec.cFiles(),
                             spec.cDir(),
-                            spec.specificationUsedTypes(),
                             wpOptions(projectName),
                             projectName,
                             false);

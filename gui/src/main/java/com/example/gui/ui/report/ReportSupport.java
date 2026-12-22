@@ -1,12 +1,14 @@
 package com.example.gui.ui.report;
 
 import com.example.gui.model.FunctionResult;
+import com.example.gui.model.FunctionStatus;
 import com.example.gui.model.Issue;
 import com.example.gui.model.VerificationRun;
 import com.example.gui.ui.LogViewerDialog;
 import com.example.gui.ui.Palette;
 import com.example.gui.ui.Theme;
 import com.example.gui.ui.Ui;
+import com.example.gui.ui.components.Icons;
 import com.example.gui.ui.components.SummaryCard;
 import java.awt.Component;
 import java.awt.Font;
@@ -34,6 +36,14 @@ final class ReportSupport {
         l.setFont(Theme.font(Font.PLAIN, 12.5f));
         l.setForeground(Palette.TEXT);
         return l;
+    }
+
+    /** "✓ text · Proved" in the colour of the status: the title of a per-function block. */
+    static JLabel statusTitle(String text, FunctionStatus status) {
+        JLabel title = Ui.colored(text + "  ·  " + status.label(), status.color(), true);
+        title.setIcon(Icons.status(status));
+        title.setIconTextGap(6);
+        return title;
     }
 
     /** The five cards: Total Goals, Proved, Failures, Timeouts, Smoke Tests. */

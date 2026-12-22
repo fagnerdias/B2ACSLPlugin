@@ -180,6 +180,70 @@ public final class Expr {
         }
     }
 
+    private static final java.util.regex.Pattern NAME =
+            java.util.regex.Pattern.compile("(?<![\\\\\\w])[A-Za-z_]\\w*");
+
+    /**
+     * Names this tree refers to without binding them: identifiers and called names (except those
+     * that start with {@code \}), the names in binder and cast types, and the words of a {@link
+     * Kind#RAW} text. A name bound by {@code \forall}, {@code \exists}, {@code \lambda} or {@code
+     * \let} is left out inside its body.
+     */
+    public java.util.Set<String> freeNames() {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        freeNames(java.util.Set.of(), true, out);
+        return out;
+    }
+
+    /** {@link #freeNames} without the names in binder and cast types: the names used as terms. */
+    public java.util.Set<String> freeTermNames() {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        freeNames(java.util.Set.of(), false, out);
+        return out;
+    }
+
+    private void freeNames(java.util.Set<String> bound, boolean types, java.util.Set<String> out) {
+        switch (kind) {
+            case ID -> {
+                if (!op.startsWith("\\") && !bound.contains(op)) out.add(op);
+            }
+            case CALL -> {
+                if (!op.startsWith("\\") && !bound.contains(op)) out.add(op);
+                for (Expr a : args) a.freeNames(bound, types, out);
+            }
+            case BINDER -> {
+                java.util.Set<String> inner = new java.util.HashSet<>(bound);
+                for (Decl d : decls) {
+                    if (types) names(d.type(), java.util.Set.of(), out);
+                    inner.add(d.name());
+                }
+                for (Expr a : args) a.freeNames(inner, types, out);
+            }
+            case LET -> {
+                args.get(0).freeNames(bound, types, out);
+                java.util.Set<String> inner = new java.util.HashSet<>(bound);
+                inner.add(op);
+                args.get(1).freeNames(inner, types, out);
+            }
+            case CAST -> {
+                if (types) names(op, java.util.Set.of(), out);
+                for (Expr a : args) a.freeNames(bound, types, out);
+            }
+            case FIELD -> args.get(0).freeNames(bound, types, out);
+            case RAW -> names(op, bound, out);
+            default -> {
+                for (Expr a : args) a.freeNames(bound, types, out);
+            }
+        }
+    }
+
+    private static void names(String text, java.util.Set<String> bound, java.util.Set<String> out) {
+        java.util.regex.Matcher m = NAME.matcher(text);
+        while (m.find()) {
+            if (!bound.contains(m.group())) out.add(m.group());
+        }
+    }
+
     private static final class Printer {
         private final Deque<Map<String, String>> scopes = new ArrayDeque<>();
         private int counter;

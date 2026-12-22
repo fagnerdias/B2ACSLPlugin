@@ -57,7 +57,7 @@ public final class BxmlSetsTranslator {
      */
     public record EnumeratedSetInfo(String machineName, String setName, List<String> valueNames) {
 
-        /** {@code dummy_<machineName>__<setName>} (universo {@code dummy_ghost}). */
+        /** {@code dummy_<machineName>_<setName>} (universo {@code dummy_ghost}). */
         public String dummySetLogicName() {
             return dummyEnumeratedSetName(machineName, setName);
         }
@@ -68,8 +68,12 @@ public final class BxmlSetsTranslator {
         }
     }
 
+    /**
+     * {@code dummy_} + o nome lógico do conjunto ({@code dummy_M_S}): a regra única do ghost, cuja
+     * inversa é tirar o prefixo (GhostNameResolver). O {@code M__S} é o typedef do {@code enum} C.
+     */
     public static String dummyEnumeratedSetName(String machineName, String setName) {
-        return "dummy_" + machineName + "__" + setName;
+        return "dummy_" + enumeratedSetAcslName(machineName, setName);
     }
 
     public static String dummyEnumeratedValueName(String machineName, String valueName) {
@@ -87,24 +91,62 @@ public final class BxmlSetsTranslator {
         return machineName.trim() + "_" + setName;
     }
 
+    /** Um {@code <Set>} e a raiz abstrata dona dele. */
+    record OwnedSet(String owner, Element setEl) {}
+
     /**
-     * Lista conjuntos com {@code <Enumerated_Values>} na ordem do BXML.
+     * Os {@code <Set>} da cadeia de {@code machineEl} (raiz, refinamentos e implementação, ver {@link
+     * BxmlComponentGraph#rootAndChainOf}), todos com a raiz como dona: o C do Atelier B nomeia um
+     * conjunto declarado num refinamento ou na implementação com o prefixo da raiz ({@code
+     * Semaforo__FASE}, {@code Semaforo__INICIO}). Antes só os {@code SETS} do próprio elemento
+     * eram lidos: os de refinamento e implementação ficavam sem declaração.
+     */
+    static List<OwnedSet> ownedSets(Element machineEl) {
+        List<OwnedSet> out = new ArrayList<>();
+        if (machineEl == null) return out;
+        List<Element> chain = BxmlComponentGraph.rootAndChainOf(machineEl);
+        String owner = chain.isEmpty() ? "" : chain.get(0).getAttribute("name").trim();
+        if (owner.isEmpty()) return out;
+        for (Element component : chain) {
+            Element setsEl = BxmlDomUtils.firstChildElement(component, "Sets");
+            if (setsEl == null) continue;
+            for (Node n = setsEl.getFirstChild(); n != null; n = n.getNextSibling()) {
+                if (n instanceof Element setEl && "Set".equals(setEl.getLocalName())) {
+                    out.add(new OwnedSet(owner, setEl));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** O nome do conjunto (primeiro {@code <Id>} filho de {@code <Set>}), ou {@code null}. */
+    private static String setNameOf(Element setEl) {
+        for (Node sn = setEl.getFirstChild(); sn != null; sn = sn.getNextSibling()) {
+            if (sn instanceof Element idEl && "Id".equals(idEl.getLocalName())) {
+                String name = idEl.getAttribute("value");
+                if (name != null && !name.isBlank()) return name.trim();
+            }
+        }
+        return null;
+    }
+
+    /** A raiz dona dos conjuntos de {@code machineEl} (ou o próprio nome). */
+    static String setOwnerName(Element machineEl) {
+        List<OwnedSet> sets = ownedSets(machineEl);
+        if (!sets.isEmpty()) return sets.get(0).owner();
+        List<Element> chain = BxmlComponentGraph.rootAndChainOf(machineEl);
+        return chain.isEmpty() ? machineEl.getAttribute("name").trim() : chain.get(0).getAttribute("name").trim();
+    }
+
+    /**
+     * Lista conjuntos com {@code <Enumerated_Values>} da cadeia ({@link #ownedSets}), na ordem do
+     * BXML.
      */
     public static List<EnumeratedSetInfo> listEnumeratedSets(Element machineEl) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return List.of();
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) {
-            return List.of();
-        }
-        machineName = machineName.trim();
         List<EnumeratedSetInfo> out = new ArrayList<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
+        for (OwnedSet os : ownedSets(machineEl)) {
+            String machineName = os.owner();
+            Element setEl = os.setEl();
             Element enumEl = BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values");
             if (enumEl == null) continue;
             String setName = null;
@@ -141,28 +183,11 @@ public final class BxmlSetsTranslator {
     }
 
     public static Set<String> buildEnumeratedSetNames(Element machineEl) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return Set.of();
         Set<String> names = new LinkedHashSet<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            if (BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values") == null) continue;
-            NodeList setChildren = setEl.getChildNodes();
-            for (int j = 0; j < setChildren.getLength(); j++) {
-                Node sn = setChildren.item(j);
-                if (sn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element idEl = (Element) sn;
-                if (!"Id".equals(idEl.getLocalName())) continue;
-                String name = idEl.getAttribute("value");
-                if (name != null && !name.isBlank()) {
-                    names.add(name.trim());
-                    break;
-                }
-            }
+        for (OwnedSet os : ownedSets(machineEl)) {
+            if (BxmlDomUtils.firstChildElement(os.setEl(), "Enumerated_Values") == null) continue;
+            String name = setNameOf(os.setEl());
+            if (name != null) names.add(name);
         }
         return names;
     }
@@ -177,27 +202,10 @@ public final class BxmlSetsTranslator {
      * diretamente em ACSL ({@code Biblioteca_COPY}), nunca um valor que precise de ser passado.
      */
     public static Set<String> declaredSetNames(Element machineEl) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return Set.of();
         Set<String> names = new LinkedHashSet<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            NodeList setChildren = setEl.getChildNodes();
-            for (int j = 0; j < setChildren.getLength(); j++) {
-                Node sn = setChildren.item(j);
-                if (sn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element idEl = (Element) sn;
-                if (!"Id".equals(idEl.getLocalName())) continue;
-                String name = idEl.getAttribute("value");
-                if (name != null && !name.isBlank()) {
-                    names.add(name.trim());
-                    break;
-                }
-            }
+        for (OwnedSet os : ownedSets(machineEl)) {
+            String name = setNameOf(os.setEl());
+            if (name != null) names.add(name);
         }
         return names;
     }
@@ -208,14 +216,17 @@ public final class BxmlSetsTranslator {
      *
      * @return mapa (ordem de inserção preservada), vazio se não houver conjuntos enumerados
      */
-    /** Nomes em {@code <Sees>/<Referenced_Machine>/<Name>} (máquinas vistas). */
+    /** Máquinas vistas: {@code SEES} ∪ {@code USES} ({@link BxmlComponentGraph#viewed}). */
     public static List<String> listReferencedMachineNames(Element machineEl) {
-        return listReferencedMachineNamesFromClause(machineEl, "Sees");
+        return BxmlComponentGraph.viewed(machineEl);
     }
 
-    /** Nomes em {@code <Imports>/<Referenced_Machine>/<Name>} (máquinas importadas). */
+    /**
+     * Máquinas instanciadas: {@code IMPORTS} ∪ {@code EXTENDS} ∪ {@code INCLUDES} ({@link
+     * BxmlComponentGraph#instantiated}).
+     */
     public static List<String> listImportedMachineNames(Element machineEl) {
-        return listReferencedMachineNamesFromClause(machineEl, "Imports");
+        return BxmlComponentGraph.instantiated(machineEl);
     }
 
     /**
@@ -318,35 +329,6 @@ public final class BxmlSetsTranslator {
         return List.copyOf(reachable);
     }
 
-    private static List<String> listReferencedMachineNamesFromClause(
-            Element machineEl, String clauseName) {
-        Element clause = BxmlDomUtils.firstChildElement(machineEl, clauseName);
-        if (clause == null) {
-            return List.of();
-        }
-        List<String> names = new ArrayList<>();
-        NodeList ch = clause.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) {
-                continue;
-            }
-            Element e = (Element) n;
-            if (!"Referenced_Machine".equals(e.getLocalName())) {
-                continue;
-            }
-            Element nameEl = BxmlDomUtils.firstChildElement(e, "Name");
-            if (nameEl == null) {
-                continue;
-            }
-            String name = nameEl.getTextContent();
-            if (name != null && !name.isBlank()) {
-                names.add(name.trim());
-            }
-        }
-        return names;
-    }
-
     /**
      * Máquinas em {@code SEES} (abstrata) e {@code IMPORTS} (abstrata + cadeia fundida) cujos tipos
      * enumerados entram na tradução. Sem grafo (versão de 2 parâmetros), cai no comportamento de um
@@ -400,8 +382,8 @@ public final class BxmlSetsTranslator {
         }
         for (String dep : dependencyMachineNamesForTranslation(
                 machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-            Path p = bxmlDirectory.resolve(dep + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -434,23 +416,24 @@ public final class BxmlSetsTranslator {
     public static Map<String, String> buildEnumRenamesWithSees(
             Element machineEl, List<Element> mergedMachineElements, Path bxmlDirectory,
             BxmlSeesGraph seesGraph, BxmlImportsGraph importsGraph) {
-        LinkedHashMap<String, String> merged =
-                new LinkedHashMap<>(buildEnumRenames(machineEl));
-        if (bxmlDirectory == null || !Files.isDirectory(bxmlDirectory)) {
-            return merged;
-        }
-        for (String dep : dependencyMachineNamesForTranslation(
-                machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-            Path p = bxmlDirectory.resolve(dep + ".bxml");
-            if (!Files.isRegularFile(p)) {
-                continue;
+        // O valor declarado pela própria cadeia vence o de uma dependência transitiva com o mesmo
+        // nome (que ela não vê: no B uma máquina não enxerga duas declarações), como os conjuntos.
+        LinkedHashMap<String, String> merged = new LinkedHashMap<>();
+        if (bxmlDirectory != null && Files.isDirectory(bxmlDirectory)) {
+            for (String dep : dependencyMachineNamesForTranslation(
+                    machineEl, mergedMachineElements, seesGraph, importsGraph)) {
+                Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
+                if (p == null || !Files.isRegularFile(p)) {
+                    continue;
+                }
+                try {
+                    merged.putAll(buildEnumRenames(BxmlDocumentLoader.parseMachineElement(p)));
+                } catch (Exception ignored) {
+                    // ignora dependência inacessível
+                }
             }
-            try {
-                merged.putAll(buildEnumRenames(BxmlDocumentLoader.parseMachineElement(p)));
-            } catch (Exception ignored) {
-                // ignora dependência inacessível
-            }
         }
+        merged.putAll(buildEnumRenames(machineEl));
         return merged;
     }
 
@@ -459,14 +442,9 @@ public final class BxmlSetsTranslator {
      * {@code ctx__ALARM_STATUS}).
      */
     public static Map<String, String> buildEnumeratedSetRenames(Element machineEl) {
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) {
-            return Map.of();
-        }
-        machineName = machineName.trim();
         LinkedHashMap<String, String> renames = new LinkedHashMap<>();
         for (EnumeratedSetInfo info : listEnumeratedSets(machineEl)) {
-            renames.put(info.setName(), enumeratedSetAcslName(machineName, info.setName()));
+            renames.put(info.setName(), enumeratedSetAcslName(info.machineName(), info.setName()));
         }
         return renames;
     }
@@ -477,31 +455,11 @@ public final class BxmlSetsTranslator {
      * máquina em {@code axiomatic NomeMaquina_sets} e devem ser referenciados pelo nome completo.
      */
     public static Map<String, String> buildDeferredSetRenames(Element machineEl) {
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) return Map.of();
-        machineName = machineName.trim();
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return Map.of();
         LinkedHashMap<String, String> renames = new LinkedHashMap<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            if (BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values") != null) continue;
-            NodeList setChildren = setEl.getChildNodes();
-            for (int j = 0; j < setChildren.getLength(); j++) {
-                Node sn = setChildren.item(j);
-                if (sn.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element idEl = (Element) sn;
-                if (!"Id".equals(idEl.getLocalName())) continue;
-                String name = idEl.getAttribute("value");
-                if (name != null && !name.isBlank()) {
-                    renames.put(name.trim(), enumeratedSetAcslName(machineName, name.trim()));
-                    break;
-                }
-            }
+        for (OwnedSet os : ownedSets(machineEl)) {
+            if (BxmlDomUtils.firstChildElement(os.setEl(), "Enumerated_Values") != null) continue;
+            String name = setNameOf(os.setEl());
+            if (name != null) renames.put(name, enumeratedSetAcslName(os.owner(), name));
         }
         return renames;
     }
@@ -530,8 +488,8 @@ public final class BxmlSetsTranslator {
         if (bxmlDirectory != null && Files.isDirectory(bxmlDirectory)) {
             for (String dep : dependencyMachineNamesForTranslation(
                     machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-                Path p = bxmlDirectory.resolve(dep + ".bxml");
-                if (!Files.isRegularFile(p)) {
+                Path p = BxmlComponentGraph.machineFile(bxmlDirectory, dep);
+                if (p == null || !Files.isRegularFile(p)) {
                     continue;
                 }
                 try {
@@ -686,8 +644,8 @@ public final class BxmlSetsTranslator {
                 sb.append("include \"").append(name).append(".acsl\";\n");
                 continue;
             }
-            Path bxml = bxmlDirectory.resolve(name + ".bxml");
-            if (!Files.isRegularFile(bxml)) {
+            Path bxml = BxmlComponentGraph.machineFile(bxmlDirectory, name);
+            if (bxml == null || !Files.isRegularFile(bxml)) {
                 continue;
             }
             try {
@@ -733,8 +691,8 @@ public final class BxmlSetsTranslator {
                 machineEl, mergedMachineElements, seesGraph, importsGraph);
         List<String> result = new ArrayList<>();
         for (String seenName : seenNames) {
-            Path p = bxmlDirectory.resolve(seenName + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, seenName);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -787,8 +745,8 @@ public final class BxmlSetsTranslator {
                 machineEl, mergedMachineElements, bxmlDirectory, seesGraph, importsGraph));
         for (String depName : dependencyMachineNamesForTranslation(
                 machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-            Path p = bxmlDirectory.resolve(depName + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, depName);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -830,8 +788,8 @@ public final class BxmlSetsTranslator {
         List<String> seenNames = dependencyMachineNamesForTranslation(
                 machineEl, mergedMachineElements, seesGraph, importsGraph);
         for (String seenName : seenNames) {
-            Path p = bxmlDirectory.resolve(seenName + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, seenName);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -858,9 +816,7 @@ public final class BxmlSetsTranslator {
                         if (name == null || name.isBlank()) {
                             continue;
                         }
-                        String tr = e.getAttribute("typref");
-                        int typref = tr.isBlank() ? -1 : Integer.parseInt(tr.trim());
-                        result.put(name.trim(), seenTypes.acslVariableLogicTypeFromTypref(typref));
+                        result.put(name.trim(), seenTypes.variableLogicTypeOf(e));
                     }
                 }
             } catch (Exception ignored) {
@@ -897,8 +853,8 @@ public final class BxmlSetsTranslator {
                 machineEl, mergedMachineElements, seesGraph, importsGraph);
         List<String> result = new ArrayList<>();
         for (String seenName : seenNames) {
-            Path p = bxmlDirectory.resolve(seenName + ".bxml");
-            if (!Files.isRegularFile(p)) {
+            Path p = BxmlComponentGraph.machineFile(bxmlDirectory, seenName);
+            if (p == null || !Files.isRegularFile(p)) {
                 continue;
             }
             try {
@@ -922,55 +878,16 @@ public final class BxmlSetsTranslator {
      * nunca existiram, só {@code "ContextI.bxml"}).
      */
     static Element findImplementationMachineElement(String abstractMachineName, Path bxmlDirectory) {
-        if (abstractMachineName == null || abstractMachineName.isBlank()
-                || bxmlDirectory == null || !Files.isDirectory(bxmlDirectory)) {
+        if (abstractMachineName == null || abstractMachineName.isBlank() || bxmlDirectory == null) {
             return null;
         }
-        List<Path> candidates;
-        try (Stream<Path> files = Files.list(bxmlDirectory)) {
-            candidates = files
-                    .filter(p -> p.getFileName().toString().endsWith(".bxml"))
-                    .sorted()
-                    .toList();
-        } catch (IOException e) {
+        BxmlComponentGraph graph = BxmlComponentGraph.forDirectory(bxmlDirectory);
+        try {
+            return graph.machine(graph.implementationOf(abstractMachineName));
+        } catch (IllegalStateException e) {
+            TranslationWarnings.add("AVISO: " + e.getMessage());
             return null;
         }
-        // Nome -> <Abstraction> de cada refinamento/implementação, para a segunda passada.
-        Map<String, String> abstractionOf = new HashMap<>();
-        List<Element> implementations = new ArrayList<>();
-        for (Path p : candidates) {
-            try {
-                Element el = BxmlDocumentLoader.parseMachineElement(p);
-                Element abs = BxmlDomUtils.firstChildElement(el, "Abstraction");
-                String absName = abs != null ? abs.getTextContent().trim() : null;
-                if (absName != null && !absName.isEmpty()) {
-                    abstractionOf.put(el.getAttribute("name"), absName);
-                }
-                if (!"implementation".equalsIgnoreCase(el.getAttribute("type"))) {
-                    continue;
-                }
-                if (abstractMachineName.equals(absName)) {
-                    return el;
-                }
-                implementations.add(el);
-            } catch (Exception ignored) {
-                // ficheiro malformado ou não-BXML; ignora e tenta o próximo
-            }
-        }
-        // Implementação que refina a máquina por refinamentos intermediários (HeapSort ->
-        // HeapSort_r -> HeapSort_i; Isqrt -> Isqrt_ord -> Isqrt_r -> Isqrt_i): sobe a cadeia de
-        // <Abstraction> até a máquina pedida.
-        for (Element impl : implementations) {
-            Set<String> seen = new HashSet<>();
-            String cur = abstractionOf.get(impl.getAttribute("name"));
-            while (cur != null && seen.add(cur)) {
-                if (abstractMachineName.equals(cur)) {
-                    return impl;
-                }
-                cur = abstractionOf.get(cur);
-            }
-        }
-        return null;
     }
 
     /**
@@ -982,35 +899,10 @@ public final class BxmlSetsTranslator {
      * refinamentos para achar os globais C e os invariantes dela.
      */
     static List<Element> findRefinementChainElements(String abstractMachineName, Path bxmlDirectory) {
-        Element implEl = findImplementationMachineElement(abstractMachineName, bxmlDirectory);
-        if (implEl == null) {
+        if (findImplementationMachineElement(abstractMachineName, bxmlDirectory) == null) {
             return List.of();
         }
-        ArrayDeque<Element> chain = new ArrayDeque<>();
-        chain.addFirst(implEl);
-        Set<String> seen = new HashSet<>();
-        Element cur = implEl;
-        while (true) {
-            Element abs = BxmlDomUtils.firstChildElement(cur, "Abstraction");
-            String parent = abs == null ? null : abs.getTextContent().trim();
-            if (parent == null || parent.isEmpty() || parent.equals(abstractMachineName) || !seen.add(parent)) {
-                break;
-            }
-            Path p = bxmlDirectory.resolve(parent + ".bxml");
-            if (!Files.exists(p)) {
-                break;
-            }
-            try {
-                cur = BxmlDocumentLoader.parseMachineElement(p);
-            } catch (Exception e) {
-                break;
-            }
-            if (!"refinement".equalsIgnoreCase(cur.getAttribute("type"))) {
-                break;
-            }
-            chain.addFirst(cur);
-        }
-        return List.copyOf(chain);
+        return BxmlComponentGraph.forDirectory(bxmlDirectory).chainElements(abstractMachineName);
     }
 
     /**
@@ -1021,115 +913,36 @@ public final class BxmlSetsTranslator {
      * invariante de colagem usa {@code contents} sem o retipar).
      */
     static Element findAbstractMachineElement(String machineName, Path bxmlDirectory) {
-        if (machineName == null || machineName.isBlank()
-                || bxmlDirectory == null || !Files.isDirectory(bxmlDirectory)) {
+        if (machineName == null || machineName.isBlank() || bxmlDirectory == null) {
             return null;
         }
-        List<Path> candidates;
-        try (Stream<Path> files = Files.list(bxmlDirectory)) {
-            candidates = files
-                    .filter(p -> p.getFileName().toString().endsWith(".bxml"))
-                    .sorted()
-                    .toList();
-        } catch (IOException e) {
-            return null;
-        }
-        for (Path p : candidates) {
-            try {
-                Element el = BxmlDocumentLoader.parseMachineElement(p);
-                if (!"abstraction".equalsIgnoreCase(el.getAttribute("type"))) {
-                    continue;
-                }
-                if (machineName.equals(el.getAttribute("name"))) {
-                    return el;
-                }
-            } catch (Exception ignored) {
-                // ficheiro malformado ou não-BXML; ignora e tenta o próximo
-            }
-        }
-        return null;
+        BxmlComponentGraph graph = BxmlComponentGraph.forDirectory(bxmlDirectory);
+        return "abstraction".equalsIgnoreCase(graph.typeOf(machineName)) ? graph.machine(machineName) : null;
     }
 
     public static Map<String, String> buildEnumRenames(Element machineEl) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return Map.of();
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) return Map.of();
-
         LinkedHashMap<String, String> renames = new LinkedHashMap<>();
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            Element enumEl = BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values");
-            if (enumEl == null) continue;
-            NodeList enumChildren = enumEl.getChildNodes();
-            for (int j = 0; j < enumChildren.getLength(); j++) {
-                Node en = enumChildren.item(j);
-                if (en.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element ev = (Element) en;
-                if (!"Id".equals(ev.getLocalName())) continue;
-                String val = ev.getAttribute("value");
-                if (val != null && !val.isBlank()) {
-                    String bName = val.trim();
-                    renames.put(bName, machineName + "__" + bName);
-                }
+        for (EnumeratedSetInfo info : listEnumeratedSets(machineEl)) {
+            for (String v : info.valueNames()) {
+                renames.put(v, info.machineName() + "__" + v);
             }
         }
         return renames;
     }
 
-    public static String formatSetsBlock(Element machineEl) {
-        return formatSetsBlock(machineEl, List.of());
-    }
-
     /**
-     * Overload com dependências: para conjuntos enumerados herdados via SEES/IMPORTS, usa o prefixo
-     * C da máquina que define o conjunto (acessível globalmente no Frama-C) em vez do prefixo da
-     * máquina atual (presente em apenas um arquivo C).
+     * {@code axiomatic <Raiz>_sets}: os conjuntos da cadeia (eixo ES), com os valores enumerados
+     * {@code <Raiz>__v} do conjunto que os declara.
      */
-    public static String formatSetsBlock(
-            Element machineEl, List<Element> mergedMachineElements, Path bxmlDirectory) {
-        return formatSetsBlock(machineEl, mergedMachineElements, bxmlDirectory, null, null);
-    }
-
-    /** Como acima, mas fecha SEES/IMPORTS transitivamente quando os grafos são fornecidos. */
-    public static String formatSetsBlock(
-            Element machineEl, List<Element> mergedMachineElements, Path bxmlDirectory,
-            BxmlSeesGraph seesGraph, BxmlImportsGraph importsGraph) {
-        List<Element> depMachineEls = new ArrayList<>();
-        if (bxmlDirectory != null && Files.isDirectory(bxmlDirectory)) {
-            for (String dep : dependencyMachineNamesForTranslation(
-                    machineEl, mergedMachineElements, seesGraph, importsGraph)) {
-                Path p = bxmlDirectory.resolve(dep + ".bxml");
-                if (!Files.isRegularFile(p)) continue;
-                try {
-                    depMachineEls.add(BxmlDocumentLoader.parseMachineElement(p));
-                } catch (Exception ignored) {}
-            }
-        }
-        return formatSetsBlock(machineEl, depMachineEls);
-    }
-
-    public static String formatSetsBlock(Element machineEl, List<Element> depMachineEls) {
-        Element setsEl = BxmlDomUtils.firstChildElement(machineEl, "Sets");
-        if (setsEl == null) return "";
-
-        String machineName = machineEl.getAttribute("name");
-        if (machineName == null || machineName.isBlank()) return "";
+    public static String formatSetsBlock(Element machineEl) {
+        List<OwnedSet> sets = ownedSets(machineEl);
+        if (sets.isEmpty()) return "";
+        String machineName = sets.get(0).owner();
 
         List<String> logics = new ArrayList<>();
         List<String> axioms = new ArrayList<>();
-
-        NodeList ch = setsEl.getChildNodes();
-        for (int i = 0; i < ch.getLength(); i++) {
-            Node n = ch.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element setEl = (Element) n;
-            if (!"Set".equals(setEl.getLocalName())) continue;
-            appendOneSetTranslation(setEl, machineName, depMachineEls, logics, axioms);
+        for (OwnedSet os : sets) {
+            appendOneSetTranslation(os.setEl(), machineName, logics, axioms);
         }
         if (logics.isEmpty()) return "";
 
@@ -1145,8 +958,7 @@ public final class BxmlSetsTranslator {
     }
 
     private static void appendOneSetTranslation(
-            Element setEl, String machineName, List<Element> depMachineEls,
-            List<String> logics, List<String> axioms) {
+            Element setEl, String machineName, List<String> logics, List<String> axioms) {
         // Nome do conjunto (primeiro <Id> filho direto de <Set>)
         String setName = null;
         NodeList setChildren = setEl.getChildNodes();
@@ -1169,22 +981,20 @@ public final class BxmlSetsTranslator {
             }
         }
 
-        // Valores enumerados — usa prefixo C do dono real do conjunto (dep que o define)
         if (setName == null) return;
-        appendEnumeratedSetValues(setEl, setName, machineName, depMachineEls, logics, axioms);
+        appendEnumeratedSetValues(setEl, setName, machineName, logics, axioms);
     }
 
     private static void appendEnumeratedSetValues(
-            Element setEl, String setName, String machineName, List<Element> depMachineEls,
-            List<String> logics, List<String> axioms) {
+            Element setEl, String setName, String machineName, List<String> logics, List<String> axioms) {
         String acslSetName = enumeratedSetAcslName(machineName, setName);
         Element enumEl = BxmlDomUtils.firstChildElement(setEl, "Enumerated_Values");
         if (enumEl == null) return;
 
-        // Prefixo C: dependência que também define o mesmo conjunto (acessível globalmente
-        // no Frama-C por estar em múltiplos .c), ou a própria máquina se não houver.
-        String valueMachineName = findSetOwnerMachineName(setName, depMachineEls);
-        if (valueMachineName == null) valueMachineName = machineName;
+        // Os valores são do conjunto declarado, cujo dono é a raiz (M__v, o enumerador do C): uma
+        // dependência que declara um conjunto de mesmo nome (fuel_level: ALARM_STATUS em ctx e em
+        // entry_point) declara outro conjunto, que a máquina não vê.
+        String valueMachineName = machineName;
 
         List<String> prefixedVals = new ArrayList<>();
         NodeList enumChildren = enumEl.getChildNodes();
@@ -1221,15 +1031,5 @@ public final class BxmlSetsTranslator {
         axioms.add(ax.toString());
     }
 
-    private static String findSetOwnerMachineName(String setName, List<Element> depMachineEls) {
-        for (Element depEl : depMachineEls) {
-            for (EnumeratedSetInfo info : listEnumeratedSets(depEl)) {
-                if (setName.equals(info.setName())) {
-                    return info.machineName();
-                }
-            }
-        }
-        return null;
-    }
 
 }

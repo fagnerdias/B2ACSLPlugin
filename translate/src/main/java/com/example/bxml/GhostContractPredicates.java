@@ -21,9 +21,9 @@ public final class GhostContractPredicates {
 
     private GhostContractPredicates() {}
 
-    /** Slug C/ACSL da operação (ex. {@code Add} → {@code add}, {@code INITIALISATION} → {@code initialisation}). */
-    public static String ghostOperationSlug(String bxmlOperationName) {
-        return GhostParamTypeResolver.sanitizeGhostFunctionName(bxmlOperationName);
+    /** Slug da operação {@code op} da raiz {@code root}: {@link GhostNames#slug}. */
+    public static String ghostOperationSlug(String root, String bxmlOperationName) {
+        return GhostNames.slug(root, bxmlOperationName);
     }
 
     public static boolean initialisationAssignsAbstract(
@@ -41,7 +41,7 @@ public final class GhostContractPredicates {
         if (machineEl == null || candidateNames == null || candidateNames.isEmpty()) {
             return out;
         }
-        GhostOperationsCiGenerator.collectAssignedAbstractVarsInInit(machineEl, candidateNames, out);
+        out.addAll(WriteSetAnalyzer.writtenByInitialisation(machineEl, candidateNames));
         return out;
     }
 
@@ -100,7 +100,7 @@ public final class GhostContractPredicates {
         }
         Element body = BxmlDomUtils.firstChildElement(operation, "Body");
         if (body == null) return out;
-        GhostOperationsCiGenerator.collectAssignedAbstractVarsInBody(body, abstractVariableNames, out);
+        out.addAll(WriteSetAnalyzer.written(body, abstractVariableNames));
         return out;
     }
 
@@ -124,7 +124,7 @@ public final class GhostContractPredicates {
     /**
      * Como acima, mas excluindo {@code collapsedVariableNames} — variáveis abstratas de mesmo nome
      * que uma {@code Concrete_Variables} da implementação (ver {@code
-     * BxmlMachineVariables#collapsedIntoImplementationVariableNames}): sem camada ghost paralela
+     * VariableStorageResolver#declaredOutsideRoot}): sem camada ghost paralela
      * para elas (regra B: nome igual = mesma variável, só concreta), {@code dummy_ghost_<v>} nunca é
      * lido por ninguém, e uma operação cuja ÚNICA variável abstrata atribuída está nesse conjunto não
      * precisa de {@code predicate ghost__<op>} nenhum — sem este filtro, as duas declarações ficavam
@@ -145,25 +145,21 @@ public final class GhostContractPredicates {
         vars.removeAll(collapsed);
         if (vars.isEmpty()) return "";
 
-        Map<String, String> types =
-                variableLogicTypes == null ? Map.of() : variableLogicTypes;
         Set<String> abstractSet = new LinkedHashSet<>(vars);
         StringBuilder sb = new StringBuilder();
         sb.append("axiomatic ").append(machineNamePrefix).append("_ghost_patterns {\n\n");
         // Registo abstrato: um dummy_ghost_<v>__<campo> por campo (ver RecordVariableFields).
-        Map<String, String> fieldTypes = RecordVariableFields.fieldLogicTypes(abstractMachineEl, vars);
         for (String v : RecordVariableFields.expand(abstractMachineEl, vars)) {
-            String t = fieldTypes.containsKey(v) ? fieldTypes.get(v) : types.get(v);
             sb.append("    logic ")
-                    .append(GhostParamTypeResolver.ghostLogicTypeFromInferred(t))
+                    .append(GhostParamTypeResolver.ghostAnchorLogicType())
                     .append(" dummy_ghost_")
-                    .append(v)
+                    .append(ProjectSymbolTable.logicalNameOrSelf(machineNamePrefix, v))
                     .append(";\n\n");
         }
         if (initialisationAssignsAbstract(abstractMachineEl, abstractSet)) {
-            sb.append("    predicate ghost__")
-              .append(machineNamePrefix.toLowerCase())
-              .append("__initialisation;\n\n");
+            sb.append("    predicate ")
+              .append(GhostNames.predicate(GhostNames.initialisationSlug(machineNamePrefix)))
+              .append(";\n\n");
         }
         Element operationsEl = BxmlDomUtils.firstChildElement(abstractMachineEl, "Operations");
         if (operationsEl != null) {
@@ -176,8 +172,8 @@ public final class GhostContractPredicates {
                 String opName = op.getAttribute("name");
                 if (opName == null || opName.isBlank()) continue;
                 if (!operationAssignsAbstract(op, abstractSet)) continue;
-                String slug = ghostOperationSlug(opName);
-                sb.append("    predicate ghost__").append(slug);
+                String slug = ghostOperationSlug(machineNamePrefix, opName);
+                sb.append("    predicate ").append(GhostNames.predicate(slug));
                 List<GhostOperationsCiGenerator.Param> params = GhostParamTypeResolver.listInputParameters(op, true);
                 if (operationBodyHasAnySub(op) || operationAssignsAbstract(op, abstractSet)) {
                     params = GhostParamTypeResolver.appendOutputParametersAsPointers(params, op);

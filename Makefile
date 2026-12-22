@@ -1,4 +1,4 @@
-.PHONY: build-jar build-native build-installer clean run build-rules compare gui
+.PHONY: build-jar build-native build-installer clean run build-rules lib-manifest compare gui
 
 APP_NAME ?= B2ACSLExec
 MAIN_CLASS ?= com.example.Main
@@ -18,12 +18,18 @@ ACSL_OUT := $(TARGET_DIR)/b2acsl-acsl
 VERSION := $(shell $(MVN) -q -DforceStdout -pl cli help:evaluate -Dexpression=project.version)
 ARTIFACT_ID := $(shell $(MVN) -q -DforceStdout -pl cli help:evaluate -Dexpression=project.artifactId)
 UBER_JAR := $(TARGET_DIR)/$(ARTIFACT_ID)-$(VERSION)-all.jar
+# FramaCRunner (-acsl-import, pos-processamento e -wp) como biblioteca; o B2ACSLRules usa uma copia
+FRAMAC_JAR := frama-c/target/b2acsl-frama-c-$(VERSION)-all.jar
 
 OS := $(shell uname -s)
 
 build-jar:
 	$(MVN) -q -DskipTests -Db2acsl.mock=$(MOCK) package
-	@echo "Uber-JAR gerado em: $(UBER_JAR) (mock=$(MOCK))"
+	@echo "Uber-JARs gerados (mock=$(MOCK)):"
+	@echo "  Plugin (CLI):           $(UBER_JAR)"
+	@echo "  GUI (wizard WP):        $(GUI_JAR)"
+	@echo "  Comparador:             $(COMPARATOR_JAR)"
+	@echo "  Frama-C (biblioteca):   $(FRAMAC_JAR)"
 
 build-native:
 	# Requer GraalVM + native-image instalados e JAVA_HOME apontando para GraalVM
@@ -85,7 +91,18 @@ run: build-jar
 # needs the Eclipse ATL/EMF jars (ECLIPSE_PLUGINS, default ~/.p2/pool/plugins). -B because a fresh
 # clone gives the committed jar the same mtime as its sources; the committed .asm files are kept.
 build-rules:
-	$(MAKE) -C rules -B -o transformations/BXML2ACSL.asm -o transformations/ACSL2Text.asm jar
+	$(MAKE) -C rules -B -o transformations/BXML2ACSL.asm -o transformations/ACSL2Text.asm -o transformations/LibManifest.asm jar
+
+# Manifesto da B2ACSLLib (com.example.acsl.LibManifest): cada declaração com tipos, arquivo, bloco
+# axiomatic e as declarações que usa, resolvidas por tipo. Regravar depois de mudar a biblioteca;
+# o LibManifestTest falha quando o manifesto gravado não bate com ela. Também grava, no B2ACSLRules
+# (RULES_DIR), transformations/LibManifest.atl e tools/src/b2acsl/LibGrafo.java (LibManifestRules).
+LIB_DIR := translate/src/main/resources/lib/B2ACSLLib
+RULES_DIR ?= rules
+lib-manifest:
+	$(MVN) -q -DskipTests -pl cli -am package
+	java -cp "$(UBER_JAR)" com.example.acsl.LibManifest "$(LIB_DIR)" translate/src/main/resources/b2acsl/lib_manifest.json
+	java -cp "$(UBER_JAR)" com.example.bxml.LibManifestRules "$(LIB_DIR)" "$(RULES_DIR)"
 
 # B2ACSLPlugin x B2ACSLRules comparison (comparator/README.md), e.g.:
 #   make compare COMPARE_ARGS="--example AddRunner"

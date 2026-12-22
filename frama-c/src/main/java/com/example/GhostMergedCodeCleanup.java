@@ -31,12 +31,12 @@ final class GhostMergedCodeCleanup {
 
     /**
      * Troca marcadores \exists/\forall não-escalares (ver AnySubMarkerSpec) pelo ensures da
-     * função ghost gêmea correspondente, lido diretamente de ghost_operations.ci — ANTES de
-     * stripDummyPrefixFromMergedCode (abaixo), para que a MESMA limpeza global (dummy_ ->
-     * real, incl. DRelation<A,B> -> Relation<A,B>) trate esta cópia recém-inserida no mesmo
-     * passo, sem duplicar aqui a tradução.
+     * função ghost gêmea correspondente, lido diretamente de ghost_operations.ci e já com os nomes
+     * reais ({@link GhostSpecText#toReal}, a mesma conversão dos blocos ghost das operações): o
+     * conjunto {@code dummy_M__S} vira o conjunto lógico declarado, não o typedef C {@code M__S}.
      */
-    static void spliceAnySubMarkerSpecsFromGhostCi(Path mergedC, Path ghostCi) throws IOException {
+    static void spliceAnySubMarkerSpecsFromGhostCi(Path mergedC, Path ghostCi, GhostNameResolver names)
+            throws IOException {
         if (!Files.isRegularFile(ghostCi)) {
             return;
         }
@@ -65,7 +65,8 @@ final class GhostMergedCodeCleanup {
                     Pattern.compile("ensures\\s+" + Pattern.quote(markerName) + "\\s*;");
             Matcher m = ensuresMarker.matcher(merged);
             if (m.find()) {
-                merged = m.replaceFirst(Matcher.quoteReplacement("ensures " + e.getValue() + ";"));
+                merged = m.replaceFirst(
+                        Matcher.quoteReplacement("ensures " + GhostSpecText.toReal(e.getValue(), names) + ";"));
                 changed = true;
             }
         }
@@ -124,18 +125,14 @@ final class GhostMergedCodeCleanup {
         return content.substring(0, blockStart) + content.substring(blockEnd);
     }
 
-    /** Remove o prefixo {@code dummy_} de identificadores no C/ACSL fundido. */
-    static void stripDummyPrefixFromMergedCode(Path mergedC) throws IOException {
+    /**
+     * Nomes ghost {@code dummy_X} restantes no C/ACSL fundido pelos reais ({@link GhostSpecText#toReal}),
+     * e os tipos D-prefixados pelos reais (o bloco {@code axiomatic dummy_ghost} já foi removido —
+     * ver removeGhostPatternAxiomaticBlocks).
+     */
+    static void stripDummyPrefixFromMergedCode(Path mergedC, GhostNameResolver names) throws IOException {
         String content = Files.readString(mergedC, StandardCharsets.UTF_8);
-        content = content.replaceAll("\\bdummy_", "");
-        // DSet<A>/DTuple<A,B>/DRelation<A,B> foram introduzidos no ghost_operations.ci; no
-        // merged_code.c os tipos reais Set<A>/Tuple<A,B>/Relation<A,B> já estão disponíveis via
-        // ACSL imports (o bloco axiomatic dummy_ghost que declarava os D-prefixados já foi
-        // removido — ver removeGhostPatternAxiomaticBlocks).
-        content = content.replaceAll("\\bDSet<", "Set<");
-        content = content.replaceAll("\\bDTuple<", "Tuple<");
-        content = content.replaceAll("\\bDRelation<", "Relation<");
-        Files.writeString(mergedC, content, StandardCharsets.UTF_8);
+        Files.writeString(mergedC, GhostSpecText.toReal(content, names), StandardCharsets.UTF_8);
     }
 
     /**
@@ -295,7 +292,9 @@ final class GhostMergedCodeCleanup {
      */
     static void replaceAssertGhostWithGhostKeyword(Path mergedC) throws IOException {
         String content = Files.readString(mergedC, StandardCharsets.UTF_8);
-        content = content.replaceAll("assert\\s+ghost__", "ghost ");
+        content = content.replaceAll(
+                "assert\\s+" + com.example.bxml.GhostNames.PREDICATE_PREFIX,
+                "ghost " + com.example.bxml.GhostNames.FUNCTION_PREFIX);
         Files.writeString(mergedC, content, StandardCharsets.UTF_8);
     }
 
@@ -311,22 +310,22 @@ final class GhostMergedCodeCleanup {
 
     private static final Pattern GHOST_OP_BLOCK_IN_CI =
             Pattern.compile("(?s)/\\*@\\s*ghost\\b.*?\\bvoid\\s+([A-Za-z_]\\w*)\\s*\\([^;{}]*\\)\\s*;\\s*\\*/");
-    private static final Pattern INITIALISATION_FUNCTION_DEFINITION =
-            Pattern.compile("\\bvoid\\s+[A-Za-z_]\\w*__INITIALISATION\\s*\\([^;{}]*\\)\\s*\\{");
+    /** Definição (com corpo) da função C {@code name}. */
+    private static Pattern functionDefinition(String name) {
+        return Pattern.compile("\\bvoid\\s+" + Pattern.quote(name) + "\\s*\\([^;{}]*\\)\\s*\\{");
+    }
 
     /**
      * Novo passo pré-WP: move especificações ghost de operações para imediatamente acima da função C
      * correspondente (ex.: bloco {@code initialisation} acima de {@code Deck__INITIALISATION}).
      */
-    static void placeGhostOperationSpecsAboveFunctions(Path mergedC, Path ghostCi) throws IOException {
+    static void placeGhostOperationSpecsAboveFunctions(Path mergedC, Path ghostCi, GhostNameResolver names)
+            throws IOException {
         if (!Files.isRegularFile(ghostCi)) {
             return;
         }
         String merged = Files.readString(mergedC, StandardCharsets.UTF_8);
-        String ghostText =
-                GhostOperationsCiGenerator.normalizeIntegerBoolComparisonsInMergedGhostSpecs(
-                        GhostOperationsCiGenerator.stripDummyPrefixForMergedGhostSpecs(
-                                Files.readString(ghostCi, StandardCharsets.UTF_8), merged));
+        String ghostText = GhostSpecText.toReal(Files.readString(ghostCi, StandardCharsets.UTF_8), names);
 
         Matcher bm = GHOST_OP_BLOCK_IN_CI.matcher(ghostText);
         List<String> opNames = new ArrayList<>();
@@ -353,14 +352,28 @@ final class GhostMergedCodeCleanup {
         existingGhostBlocks.appendTail(cleaned);
         merged = cleaned.toString();
 
+        // Cada função ghost ghost_<Raiz>__<op> vai para cima da função C <Raiz>__<op> (o mesmo
+        // nome, sem o prefixo): sem adivinhar pela operação em minúsculas. As gêmeas dos
+        // marcadores (any_sub_spec__…) já foram embutidas no contrato e não são colocadas.
         for (int i = 0; i < opNames.size(); i++) {
-            String opName = opNames.get(i);
+            String slug = com.example.bxml.GhostNames.slugOfFunction(opNames.get(i));
+            if (slug == null) {
+                continue;
+            }
             String ghostBlock = blocks.get(i);
-            if (opName.toLowerCase().endsWith("__initialisation")) {
-                merged = placeInitialisationGhostAndContract(merged, ghostBlock);
+            if (com.example.bxml.GhostNames.isInitialisationSlug(slug)) {
+                String placed = placeInitialisationGhostAndContract(merged, ghostBlock, slug);
+                if (placed == null) {
+                    com.example.bxml.TranslationWarnings.add(
+                            "AVISO: função ghost " + opNames.get(i) + " sem a função C " + slug + " no merged_code.c");
+                } else {
+                    merged = placed;
+                }
             } else {
-                int insertAt = findFunctionStartForGhostSpec(merged, opName);
+                int insertAt = findFunctionStartForGhostSpec(merged, slug);
                 if (insertAt < 0) {
+                    com.example.bxml.TranslationWarnings.add(
+                            "AVISO: função ghost " + opNames.get(i) + " sem a função C " + slug + " no merged_code.c");
                     continue;
                 }
                 merged = merged.substring(0, insertAt) + ghostBlock + merged.substring(insertAt);
@@ -391,11 +404,13 @@ final class GhostMergedCodeCleanup {
      * remove o contrato flutuante e o reinsere, junto com o bloco ghost, imediatamente acima da
      * definição da função, produzindo a ordem: bloco-ghost → contrato → definição.
      */
-    private static String placeInitialisationGhostAndContract(String content, String ghostBlock) {
+    private static String placeInitialisationGhostAndContract(
+            String content, String ghostBlock, String cFunction) {
         // Find the function definition (with body).
-        Matcher defMatcher = INITIALISATION_FUNCTION_DEFINITION.matcher(content);
+        Pattern definition = functionDefinition(cFunction);
+        Matcher defMatcher = definition.matcher(content);
         if (!defMatcher.find()) {
-            return content;
+            return null;
         }
         int defStart = defMatcher.start();
 
@@ -450,7 +465,7 @@ final class GhostMergedCodeCleanup {
         String withoutContract = content.substring(0, removeStart) + content.substring(removeEnd);
 
         // Re-locate definition (offsets shifted after removal).
-        Matcher defMatcher2 = INITIALISATION_FUNCTION_DEFINITION.matcher(withoutContract);
+        Matcher defMatcher2 = definition.matcher(withoutContract);
         if (!defMatcher2.find()) {
             return content; // Safety fallback — restore original.
         }
@@ -462,21 +477,11 @@ final class GhostMergedCodeCleanup {
         return withoutContract.substring(0, insertAt) + toInsert + withoutContract.substring(insertAt);
     }
 
-    private static int findFunctionStartForGhostSpec(String content, String opName) {
-        if (content == null || content.isBlank() || opName == null || opName.isBlank()) {
+    private static int findFunctionStartForGhostSpec(String content, String cFunction) {
+        if (content == null || content.isBlank() || cFunction == null || cFunction.isBlank()) {
             return -1;
         }
-        List<Pattern> candidates = new ArrayList<>();
-        if (opName.toLowerCase().endsWith("__initialisation")) {
-            candidates.add(
-                    Pattern.compile(
-                            "\\bvoid\\s+[A-Za-z_]\\w*__INITIALISATION\\s*\\([^;{}]*\\)\\s*\\{"));
-        }
-        candidates.add(
-                Pattern.compile(
-                        "\\bvoid\\s+[A-Za-z_]\\w*__(?i:"
-                                + Pattern.quote(opName)
-                                + ")\\s*\\([^;{}]*\\)\\s*\\{"));
+        List<Pattern> candidates = List.of(functionDefinition(cFunction));
         for (Pattern p : candidates) {
             Matcher m = p.matcher(content);
             if (!m.find()) {

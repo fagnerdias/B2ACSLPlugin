@@ -1,8 +1,15 @@
 package com.example.bxml;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 
 /**
  * Tipos {@code Relation<domínio, TuplaAninhada>} de codomínio-tupla (B {@code v : Dom +-> (A*B*...)},
@@ -28,6 +35,12 @@ public final class TupleCodomainTypeRegistry {
 
     private final Map<String, String> needed = new LinkedHashMap<>();
 
+    /** Um {@link BxmlTypeRegistry} por documento BXML, no âmbito desta chamada (ver {@link BxmlTypeRegistry#ofNode}). */
+    private final Map<Document, BxmlTypeRegistry> registriesByDocument = new IdentityHashMap<>();
+
+    /** Elementos {@code <Struct>} indexados pelos sentinelas {@code "struct:<n>"} (ver {@link BxmlTypeRegistry#structSentinelOf}). */
+    private final List<Element> structSentinels = new ArrayList<>();
+
     private static TupleCodomainTypeRegistry current;
 
     public TupleCodomainTypeRegistry() {}
@@ -50,12 +63,61 @@ public final class TupleCodomainTypeRegistry {
         return current != null ? current : new TupleCodomainTypeRegistry();
     }
 
+    BxmlTypeRegistry registryForDocument(Document doc, Function<Document, BxmlTypeRegistry> build) {
+        BxmlTypeRegistry r = registriesByDocument.get(doc);
+        if (r == null) {
+            r = build.apply(doc);
+            registriesByDocument.put(doc, r);
+        }
+        return r;
+    }
+
+    String structSentinel(Element structEl) {
+        int i = structSentinels.indexOf(structEl);
+        if (i < 0) {
+            structSentinels.add(structEl);
+            i = structSentinels.size() - 1;
+        }
+        return "struct:" + i;
+    }
+
+    Element structOfSentinel(String sentinel) {
+        if (sentinel == null || !sentinel.startsWith("struct:")) return null;
+        try {
+            int i = Integer.parseInt(sentinel.substring("struct:".length()).trim());
+            return i >= 0 && i < structSentinels.size() ? structSentinels.get(i) : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /**
      * @param name nome achatado (ver {@link BxmlTypeRegistry#flattenGenericTypeExprToIdentifier})
      * @param setTupleDefinition ex.: {@code "Set<Tuple<integer, Tuple<boolean,integer>> >"}
      */
     void register(String name, String setTupleDefinition) {
         needed.putIfAbsent(name, setTupleDefinition);
+    }
+
+    /**
+     * Domínio e codomínio ACSL de cada alias de relação já gerado (ver {@link #pairOf}). Vale para o
+     * processo todo, não por chamada: o nome achatado é a notação prefixa da árvore do tipo, com
+     * aridades fixas ({@code Relation}/{@code Tuple} 2, {@code Set} 1), então dois pares diferentes
+     * nunca têm o mesmo nome; e o ghost é gerado fora da chamada que registou o alias.
+     */
+    private static final Map<String, List<String>> PAIRS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Guarda o domínio e o codomínio do alias {@code name} (os tipos de que ele foi gerado). */
+    static void registerPair(String name, String domainType, String codomainType) {
+        PAIRS.putIfAbsent(name, List.of(domainType, codomainType));
+    }
+
+    /**
+     * Domínio e codomínio ACSL do alias {@code name}, para o ghost montar {@code DRelation<..>} pelos
+     * tipos e não decodificando o nome achatado; {@code null} se nenhum alias com esse nome foi gerado.
+     */
+    static List<String> pairOf(String name) {
+        return name == null ? null : PAIRS.get(name.trim());
     }
 
     /** Definição {@code Set<Tuple<...> >} do nome achatado {@code name}, ou {@code null} se não registado. */

@@ -14,49 +14,14 @@ import org.w3c.dom.NodeList;
 
 /**
  * Reescrita de namespace para o universo {@code dummy_ghost}: prefixa valores de enum,
- * conjuntos enumerados/globais, funções da lib ACSL, tipos de função, e uncurry de constantes
- * abstratas aplicadas — a última etapa antes de {@code ghost_operations.ci} ficar pronto para o
+ * conjuntos enumerados/globais, funções da lib ACSL e tipos de função — a última etapa antes de
+ * {@code ghost_operations.ci} ficar pronto para o
  * Frama-C isolado o analisar. Extraído de {@code GhostOperationsCiGenerator} (WMC=746, o maior do
  * projeto) por extract-class puro: nenhuma linha de lógica mudou, só o arquivo em que vive.
  */
 final class GhostNamespacePrefixer {
 
     private GhostNamespacePrefixer() {}
-
-    /**
-     * Em contratos ghost ({@code ghost_operations.ci}), tipos de função na biblioteca ACSL aparecem
-     * com prefixo {@code dummy_} (ex.: {@code Function_int_int} → {@code dummy_Function_int_int}),
-     * alinhados ao alias declarado em {@link DummyGhostAxiomaticBuilder} dentro de {@code dummy_ghost}.
-     *
-     * <p>Apenas reescreve o token quando não está já prefixado por {@code dummy_}.
-     */
-    static String prefixFunctionTypesForGhost(String text) {
-        if (text == null || text.isEmpty()) {
-            return text;
-        }
-        String s = text.replaceAll("(?<!dummy_)\\bFunction_(\\w+)\\b", "dummy_Function_$1");
-        // Set<A> → DSet<A>, Tuple<A,B> → DTuple<A,B> no mundo ghost
-        s = s.replaceAll("(?<!D)\\bSet<", "DSet<");
-        s = s.replaceAll("(?<!D)\\bTuple<", "DTuple<");
-        // Instanciação genérica Relation<A,B>/Function<A,B> → DRelation<A,B> (mesmo alvo do lado
-        // achatado — ver DummyGhostAxiomaticBuilder#dummyAxiomaticLogicType): o front-end ghost
-        // isolado não vê type Relation<A,B>/Function<A,B> de types.acsl.
-        s = s.replaceAll("(?<!D)\\bRelation<", "DRelation<");
-        s = s.replaceAll("(?<!D)\\bFunction<", "DRelation<");
-        return s;
-    }
-
-    /**
-     * Prefixa {@code set_comprehension_<k>} com {@code dummy_} (alinhado às declarações
-     * {@code logic DSet<integer> dummy_set_comprehension_k} em {@link DummyGhostAxiomaticBuilder}).
-     */
-    static String prefixSetComprehensionsForGhost(String text) {
-        if (text == null || text.isEmpty()) {
-            return text;
-        }
-        return text.replaceAll(
-                "(?<!dummy_)\\b((?:\\w+__)?set_comprehension_\\d+)\\b", "dummy_$1");
-    }
 
     /**
      * Prefixa cada variável abstrata com {@code dummy_} sem usar {@code \\old(...)}: aplicável a
@@ -80,11 +45,11 @@ final class GhostNamespacePrefixer {
 
     /**
      * Reescreve uma cláusula {@code ensures} derivada de {@code ANY_Sub} para o universo
-     * {@code dummy_ghost}: prefixa tipos de função, funções da lib, conjuntos em compreensão,
-     * constantes concretas e variáveis abstratas com {@code dummy_}; substitui o conjunto
-     * {@code NAT} por {@code dummy_NAT}; e converte parâmetros de saída do tipo função
+     * {@code dummy_ghost}: prefixa tipos de função, conjuntos em compreensão, constantes concretas
+     * e variáveis abstratas com {@code dummy_} e as chamadas à lib com {@code dlib_}; substitui o
+     * conjunto {@code NAT} por {@code dlib_NAT}; e converte parâmetros de saída do tipo função
      * (modelados como {@code int *} em C) para {@code dummy_Function_*} via
-     * {@code dummy_array_to_function(...)} ao serem comparados, com {@code equals}, à variável da
+     * {@code dlib_array_to_function(...)} ao serem comparados, com {@code equals}, à variável da
      * cláusula {@code WHERE} (ex.: {@code equals(ee, xx)} → {@code equals(dummy_array_to_function(ee, len), xx)}).
      *
      * <p>Não envolve em {@code \\old(...)} porque a operação não muta variáveis abstratas (caso
@@ -94,130 +59,18 @@ final class GhostNamespacePrefixer {
             String text,
             Set<String> abstractVars,
             Set<String> concreteConstantNames,
+            List<BxmlSetsTranslator.EnumeratedSetInfo> enumeratedSets,
             Element operation,
             Element anySub,
-            BxmlTranslateContext ctx,
-            Map<String, List<String>> abstractConstParams) {
-        String s = prefixFunctionTypesForGhost(text);
-        s = uncurryAbstractConstantApplications(s, abstractConstParams);
-        s = fixForallQuantifierTypeAfterUncurry(s, abstractConstParams);
+            BxmlTranslateContext ctx) {
+        // constante lambda C(a, b) já sai como chamada direta (LambdaConstant no contexto) e o
+        // ligador BOOL como boolean (BinderType): nada a reescrever no texto
+        String s = GhostTypes.inText(text);
         s = prefixAcslLibFunctionsForGhost(s);
-        s = prefixEnumValuesForGhost(s, ctx.enumValueRenames());
-        s = prefixGlobalLogicSetsForGhost(s);
-        s = prefixSetComprehensionsForGhost(s);
-        s = GhostOperationsCiGenerator.ghostDummyConcreteRefs(s, concreteConstantNames);
-        s = prefixAbstractVarsForGhost(s, abstractVars);
+        s = GhostNamespace.of(ctx, enumeratedSets, concreteConstantNames, abstractVars).apply(s);
         s = wrapOutputArraysInEquals(s, operation, anySub, ctx, concreteConstantNames);
-        s = wrapEqualsForRelationEqualities(s);
         s = dereferenceScalarOutputParams(s, operation);
         return prefixAcslLibFunctionsForGhost(s);
-    }
-
-    /**
-     * Funções na ACSL_Lib (e respetivas {@code dummy_*}) cujo valor é uma relação/função; usadas
-     * por {@link #wrapEqualsForRelationEqualities} para detetar comparações onde {@code ==} deve
-     * ser substituído por {@code equals(...)} (no universo {@code dummy_ghost}).
-     */
-    private static final Set<String> RELATION_TYPED_FUNCTIONS_GHOST = Set.of(
-            "domain_restriction",
-            "dummy_domain_restriction",
-            "dummy_list_to_function",
-            "dummy_array_to_function_int",
-            "dummy_array_to_function_bool",
-            "list_to_function",
-            "array_to_function_int",
-            "array_to_function_bool");
-
-    /**
-     * Reescreve {@code <relCall> == <relCall>} para {@code equals(<relCall>, <relCall>)} (set/relation
-     * em ACSL não suporta {@code ==} estrutural — ver {@code ACSL_Lib/set_functions/equals.acsl}).
-     */
-    private static String wrapEqualsForRelationEqualities(String text) {
-        if (text == null || text.isEmpty()) {
-            return text;
-        }
-        String s = text;
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            int i = 0;
-            while (i < s.length()) {
-                int callStart = findFunctionCallStart(s, i, RELATION_TYPED_FUNCTIONS_GHOST);
-                if (callStart < 0) break;
-                int openParen = s.indexOf('(', callStart);
-                if (openParen < 0) {
-                    i = callStart + 1;
-                    continue;
-                }
-                int closeLeft = GhostOperationsCiGenerator.findMatchingClose(s, openParen);
-                if (closeLeft < 0) {
-                    i = callStart + 1;
-                    continue;
-                }
-                int k = closeLeft + 1;
-                while (k < s.length() && Character.isWhitespace(s.charAt(k))) k++;
-                if (k + 1 >= s.length() || s.charAt(k) != '=' || s.charAt(k + 1) != '=') {
-                    i = closeLeft + 1;
-                    continue;
-                }
-                int m = k + 2;
-                while (m < s.length() && Character.isWhitespace(s.charAt(m))) m++;
-                int rightStart = findFunctionCallStart(s, m, RELATION_TYPED_FUNCTIONS_GHOST);
-                if (rightStart != m) {
-                    i = closeLeft + 1;
-                    continue;
-                }
-                int rightOpen = s.indexOf('(', rightStart);
-                if (rightOpen < 0) {
-                    i = closeLeft + 1;
-                    continue;
-                }
-                int closeRight = GhostOperationsCiGenerator.findMatchingClose(s, rightOpen);
-                if (closeRight < 0) {
-                    i = closeLeft + 1;
-                    continue;
-                }
-                String left = s.substring(callStart, closeLeft + 1);
-                String right = s.substring(rightStart, closeRight + 1);
-                s =
-                        s.substring(0, callStart)
-                                + "equals(" + left + ", " + right + ")"
-                                + s.substring(closeRight + 1);
-                changed = true;
-                break;
-            }
-        }
-        return s;
-    }
-
-    /** Posição do início do identificador de uma chamada de função em {@code names} a partir de {@code from}. */
-    private static int findFunctionCallStart(String s, int from, Set<String> names) {
-        int n = s.length();
-        for (int i = from; i < n; i++) {
-            char c = s.charAt(i);
-            if (!(c == '_' || Character.isLetter(c))) continue;
-            if (i > 0) {
-                char prev = s.charAt(i - 1);
-                if (prev == '_' || Character.isLetterOrDigit(prev)) continue;
-            }
-            int j = i;
-            while (j < n) {
-                char cj = s.charAt(j);
-                if (cj == '_' || Character.isLetterOrDigit(cj)) {
-                    j++;
-                } else {
-                    break;
-                }
-            }
-            if (j >= n || s.charAt(j) != '(') {
-                continue;
-            }
-            String name = s.substring(i, j);
-            if (names.contains(name)) {
-                return i;
-            }
-        }
-        return -1;
     }
 
     /**
@@ -237,7 +90,7 @@ final class GhostNamespacePrefixer {
             Pattern.compile("(?<!ghost_)\\b(?:sigma_func|lambda_func|union_func|inter_func)\\d{2}\\b");
 
     /**
-     * Funções da {@code ACSL_Lib} usadas nos contratos ghost: prefixo {@code dummy_} alinhado com
+     * Funções da {@code ACSL_Lib} usadas nos contratos ghost: prefixo {@code dlib_} alinhado com
      * {@link DummyGhostAxiomaticBuilder}; mais o prefixo {@code ghost_} em chamadas às funções
      * geradoras de quantificador generalizado (ver {@link #GENERALIZED_QUANTIFIER_CALL_NAME}).
      */
@@ -310,24 +163,20 @@ final class GhostNamespacePrefixer {
      * passa pelo pipeline por-linha (é uma declaração à parte, não uma cláusula de contrato).
      */
     static String prefixLocalAxiomaticBlockForGhost(
-            String rawBlock, BxmlTranslateContext ctx, Set<String> concreteConstantNames,
-            Set<String> abstractVars) {
+            String rawBlock, BxmlTranslateContext ctx,
+            List<BxmlSetsTranslator.EnumeratedSetInfo> enumeratedSets,
+            Set<String> concreteConstantNames, Set<String> abstractVars) {
         String s = stripCommentLines(rawBlock);
         s = prefixAcslLibFunctionsForGhost(s);
-        s = prefixEnumValuesForGhost(s, ctx.enumValueRenames());
-        s = prefixGlobalLogicSetsForGhost(s);
-        s = prefixSetComprehensionsForGhost(s);
-        s = GhostOperationsCiGenerator.ghostDummyConcreteRefs(s, concreteConstantNames);
-        s = prefixAbstractVarsForGhost(s, abstractVars);
+        s = GhostNamespace.of(ctx, enumeratedSets, concreteConstantNames, abstractVars).apply(s);
         // Set<A>/Relation<A,B>/Function<A,B>/Tuple<A,B> não existem neste front-end isolado — só os
-        // tipos-sombra DSet<A>/DRelation<A,B>/DTuple<A,B> (ver
-        // DummyGhostAxiomaticBuilder#dummyAxiomaticLogicType, mesmo alvo). Antes só se convertia
+        // tipos-sombra DSet<A>/DRelation<A,B>/DTuple<A,B> (GhostTypes, a conversão única). Antes só se convertia
         // Set<, deixando Relation</Function< (ex.: o tipo de uma variável livre de
         // GeneralizedQuantifierTranslator#resolveFreeVarType resolvido via typref, nunca "integer")
         // crus neste bloco — "unexpected token 'Relation'" no -acsl-import, já dentro do universo
         // isolado. \list<T> é builtin nativo da ACSL (não da lib), por isso não precisa de sombra
         // equivalente.
-        return prefixFunctionTypesForGhost(s);
+        return GhostTypes.inText(s);
     }
 
     /**
@@ -350,103 +199,9 @@ final class GhostNamespacePrefixer {
         return out.toString();
     }
 
-    /**
-     * Valores enumerados → {@code dummy_<Maquina>__<Valor>} (ex. {@code dummy_Airlock__ACQ}), alinhado a
-     * {@link DummyGhostAxiomaticBuilder} e a {@link BxmlSetsTranslator#buildEnumRenamesWithSees}.
-     */
-    static String prefixEnumValuesForGhost(
-            String text, Map<String, String> enumValueRenames) {
-        if (text == null || text.isEmpty() || enumValueRenames == null || enumValueRenames.isEmpty()) {
-            return text;
-        }
-        List<Map.Entry<String, String>> entries = new ArrayList<>(enumValueRenames.entrySet());
-        entries.sort((a, b) -> Integer.compare(b.getValue().length(), a.getValue().length()));
-        String out = text;
-        for (Map.Entry<String, String> e : entries) {
-            String bName = e.getKey();
-            if (bName == null || bName.isBlank()) {
-                continue;
-            }
-            String acslName = e.getValue();
-            String dummyVal =
-                    acslName != null && !acslName.isBlank() ? "dummy_" + acslName : "dummy_" + bName;
-            // no ghost o valor é a constante lógica dummy_<M>__<V> (integer): o (integer) que o
-            // contrato real põe na constante C de enumeração sai junto, como no rules
-            if (acslName != null && !acslName.isBlank()) {
-                out =
-                        out.replaceAll(
-                                "(?:\\(integer\\))?(?<!dummy_)\\b" + Pattern.quote(acslName) + "\\b",
-                                Matcher.quoteReplacement(dummyVal));
-            }
-            out =
-                    out.replaceAll(
-                            "(?:\\(integer\\))?(?<!dummy_)\\b" + Pattern.quote(bName) + "\\b",
-                            Matcher.quoteReplacement(dummyVal));
-        }
-        return out;
-    }
-
-    /**
-     * Reescreve {@code function_apply(NAME, couple(...))} → {@code NAME(arg1, arg2, ...)} para
-     * constantes abstratas declaradas como funções lógicas (não como relações B).
-     */
-    private static String uncurryAbstractConstantApplications(
-            String text, Map<String, List<String>> abstractConstParams) {
-        if (text == null || abstractConstParams == null || abstractConstParams.isEmpty()) {
-            return text;
-        }
-        String result = text;
-        for (String prefix : new String[]{"function_apply(", "dummy_function_apply("}) {
-            StringBuilder sb = new StringBuilder();
-            int idx = 0;
-            while (idx < result.length()) {
-                int callStart = result.indexOf(prefix, idx);
-                if (callStart < 0) {
-                    sb.append(result.substring(idx));
-                    break;
-                }
-                if (callStart > 0) {
-                    char before = result.charAt(callStart - 1);
-                    if (Character.isLetterOrDigit(before) || before == '_') {
-                        sb.append(result.charAt(idx));
-                        idx = callStart + 1;
-                        continue;
-                    }
-                }
-                int openParen = callStart + prefix.length() - 1;
-                int closeParen = GhostOperationsCiGenerator.findMatchingClose(result, openParen);
-                if (closeParen < 0) {
-                    sb.append(result.substring(idx, openParen + 1));
-                    idx = openParen + 1;
-                    continue;
-                }
-                String argsStr = result.substring(openParen + 1, closeParen);
-                int commaIdx = findTopLevelCommaInText(argsStr, 0);
-                if (commaIdx < 0) {
-                    sb.append(result.substring(idx, closeParen + 1));
-                    idx = closeParen + 1;
-                    continue;
-                }
-                String constName = argsStr.substring(0, commaIdx).trim();
-                if (!abstractConstParams.containsKey(constName)) {
-                    sb.append(result.substring(idx, closeParen + 1));
-                    idx = closeParen + 1;
-                    continue;
-                }
-                String coupleExpr = argsStr.substring(commaIdx + 1).trim();
-                List<String> flatArgs = extractCoupleArgs(coupleExpr);
-                sb.append(result.substring(idx, callStart));
-                sb.append(constName).append("(").append(String.join(", ", flatArgs)).append(")");
-                idx = closeParen + 1;
-            }
-            result = sb.toString();
-        }
-        return result;
-    }
-
     private static List<String> extractCoupleArgs(String expr) {
         String trimmed = expr.trim();
-        boolean isCouple = trimmed.startsWith("dummy_couple(") || trimmed.startsWith("couple(");
+        boolean isCouple = trimmed.startsWith("dlib_couple(") || trimmed.startsWith("couple(");
         if (!isCouple) {
             return new ArrayList<>(List.of(trimmed));
         }
@@ -474,88 +229,6 @@ final class GhostNamespacePrefixer {
             else if (c == ',' && depth == 0) return i;
         }
         return -1;
-    }
-
-    /**
-     * Quando um quantificador {@code \\forall integer VAR} é seguido de {@code VAR == NAME(...)}
-     * onde NAME é uma constante abstrata que retorna boolean, muda para {@code \\forall boolean VAR}.
-     */
-    private static String fixForallQuantifierTypeAfterUncurry(
-            String text, Map<String, List<String>> abstractConstParams) {
-        if (text == null || abstractConstParams.isEmpty()) return text;
-        java.util.regex.Pattern forallPat =
-                java.util.regex.Pattern.compile("\\\\forall\\s+integer\\s+(\\w+)\\b");
-        java.util.regex.Matcher m = forallPat.matcher(text);
-        while (m.find()) {
-            String varName = m.group(1);
-            for (String name : abstractConstParams.keySet()) {
-                if (text.contains(varName + " == " + name + "(")
-                        || text.contains(varName + "==" + name + "(")) {
-                    text = text.replaceFirst(
-                            "\\\\forall\\s+integer\\s+" + java.util.regex.Pattern.quote(varName) + "\\b",
-                            "\\\\forall boolean " + varName);
-                    m = forallPat.matcher(text);
-                    break;
-                }
-            }
-        }
-        return text;
-    }
-
-    /**
-     * Conjuntos enumerados B → {@code dummy_<Maquina>__<Conjunto>} nos {@code ensures} ghost (ex.
-     * {@code belongs(v, PRESSURE)} → {@code belongs(v, dummy_Airlock_pressure_bs__PRESSURE)}).
-     */
-    static String prefixEnumeratedSetsForGhost(
-            String text, List<BxmlSetsTranslator.EnumeratedSetInfo> enumeratedSets) {
-        if (text == null || text.isEmpty() || enumeratedSets == null || enumeratedSets.isEmpty()) {
-            return text;
-        }
-        List<BxmlSetsTranslator.EnumeratedSetInfo> sorted = new ArrayList<>(enumeratedSets);
-        sorted.sort(
-                (a, b) ->
-                        Integer.compare(
-                                b.setName().length(), a.setName().length()));
-        String out = text;
-        for (BxmlSetsTranslator.EnumeratedSetInfo set : sorted) {
-            String dummySet = set.dummySetLogicName();
-            String setName = set.setName();
-            if (setName == null || setName.isBlank()) {
-                continue;
-            }
-            out =
-                    out.replaceAll(
-                            "(?<!dummy_)\\b" + Pattern.quote(setName) + "\\b",
-                            Matcher.quoteReplacement(dummySet));
-            String acslSetRef = BxmlSetsTranslator.enumeratedSetAcslName(set.machineName(), setName);
-            out =
-                    out.replaceAll(
-                            "(?<!dummy_)\\b" + Pattern.quote(acslSetRef) + "\\b",
-                            Matcher.quoteReplacement(dummySet));
-        }
-        return out;
-    }
-
-    /**
-     * Conjuntos globais da ACSL_Lib ({@code NAT}, {@code NAT1}, {@code INT}, {@code BOOL}) →
-     * variáveis lógicas {@code dummy_NAT} / {@code dummy_NAT1} / {@code dummy_INT} /
-     * {@code dummy_BOOL} declaradas em {@link DummyGhostAxiomaticBuilder}.
-     */
-    static String prefixGlobalLogicSetsForGhost(String text) {
-        if (text == null || text.isEmpty()) {
-            return text;
-        }
-        String out =
-                text.replaceAll(
-                        "(?<!dummy_)\\bNAT1\\b", Matcher.quoteReplacement("dummy_NAT1"));
-        out =
-                out.replaceAll(
-                        "(?<!dummy_)\\bNAT\\b", Matcher.quoteReplacement("dummy_NAT"));
-        out =
-                out.replaceAll(
-                        "(?<!dummy_)\\bINT\\b", Matcher.quoteReplacement("dummy_INT"));
-        return out.replaceAll(
-                "(?<!dummy_)\\bBOOL\\b", Matcher.quoteReplacement("dummy_BOOL"));
     }
 
     /**
@@ -597,7 +270,7 @@ final class GhostNamespacePrefixer {
      * parâmetro de saída de tipo função (relação em B) e {@code anySubVar} é uma variável quantificada
      * de função na cláusula {@code WHERE}, reescreve as comparações
      * {@code equals(output_pointer, anySubVar)} (e simétrica) para envolver o ponteiro com
-     * {@code dummy_array_to_function(<param>, <len>)}, onde {@code <len>} provém do intervalo do
+     * {@code dlib_array_to_function(<param>, <len>)}, onde {@code <len>} provém do intervalo do
      * domínio em {@code WHERE}.
      */
     private static String wrapOutputArraysInEquals(
@@ -633,7 +306,7 @@ final class GhostNamespacePrefixer {
             if (len == null || len.isBlank()) continue;
             for (String out : outputs) {
                 if (!outputParamIsFunctionTyped(operation, out)) continue;
-                // Sem prefixo dummy_ aqui: a 2ª chamada a prefixAcslLibFunctionsForGhost no fim
+                // Sem prefixo dlib_ aqui: a 2ª chamada a prefixAcslLibFunctionsForGhost no fim
                 // de rewriteAnySubEnsureForGhost já prefixa QUALQUER símbolo conhecido da lib
                 // (incl. array_to_function_int/_bool) genericamente — adicioná-lo aqui também
                 // seria redundante.
@@ -678,11 +351,10 @@ final class GhostNamespacePrefixer {
             String tr = e.getAttribute("typref");
             if (tr == null || tr.isBlank()) return false;
             try {
-                int id = Integer.parseInt(tr.trim());
                 Element machine = GhostParamTypeResolver.findAncestorMachine(operation);
                 if (machine == null) return false;
                 BxmlTypeRegistry types = BxmlTypeRegistry.fromMachine(machine);
-                String acsl = types.acslVariableLogicTypeFromTypref(id);
+                String acsl = types.variableLogicTypeOf(e);
                 return acsl != null
                         && (acsl.startsWith("Relation_")
                                 || acsl.startsWith("Function_")

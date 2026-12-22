@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 
 import com.example.bxml.BxmlGluingNormalizer;
 import com.example.bxml.BxmlMachineVariables;
+import com.example.bxml.BxmlComponentGraph;
 import com.example.bxml.BxmlImportsGraph;
 import com.example.bxml.BxmlSeesGraph;
 import com.example.bxml.GhostOperationsCiGenerator;
@@ -77,13 +78,13 @@ public final class B2ACSLPipeline {
             +     "\\forall integer b, e;\n"
             +         "0 <= e && belongs(integer_pow(b, e), INT) ==>\n"
             +         "\\forall integer k; 0 <= k <= e ==>\n"
-            +         "-2147483648 <= integer_pow(b, k) <= 2147483647;\n"
+            +         "-2147483647 <= integer_pow(b, k) <= 2147483647;\n"
             +     "}\n"
             + "function b_pow:\n"
                     + "contract:\n"
                     + "    requires 0 <= op2;\n"
                     + "    requires \\forall integer k; 0 <= k <= op2 ==>\n"
-                    + "        -2147483648 <= integer_pow(op1, k) <= 2147483647;\n"
+                    + "        -2147483647 <= integer_pow(op1, k) <= 2147483647;\n"
                     + "    assigns \\nothing;\n"
                     + "    ensures \\result == integer_pow(op1, op2);\n"
                     + "    at loop 1:\n"
@@ -140,50 +141,45 @@ public final class B2ACSLPipeline {
             BxmlSeesGraph seesGraph,
             BxmlImportsGraph importsGraph,
             List<Path> cFiles,
-            List<String> specificationUsedTypes,
             String projectName,
             List<String> warnings) {
 
         static GenerationResult failed(int exitCode, Path bdp) {
             return new GenerationResult(
-                    exitCode, bdp, null, null, List.of(), List.of(), null, null, List.of(), List.of(),
+                    exitCode, bdp, null, null, List.of(), List.of(), null, null, List.of(),
                     inferProjectNameFromBdp(bdp), com.example.bxml.TranslationWarnings.all());
         }
     }
 
     /**
-     * Estrutura de um projeto B lida dos {@code .bxml} (grafos SEES/IMPORTS e máquinas abstratas
-     * raiz), sem gerar nada — para quem precisa ordenar/verificar {@code .acsl} produzidos por outra
+     * Estrutura de um projeto B lida dos {@code .bxml} (grafos SEES/IMPORTS e máquinas de topo do
+     * {@code -acsl-import}), sem gerar nada — para quem precisa ordenar/verificar {@code .acsl} produzidos por outra
      * ferramenta a partir da mesma entrada BXML.
      */
     public record ProjectStructure(
             BxmlSeesGraph seesGraph,
             BxmlImportsGraph importsGraph,
-            List<String> topLevelMachineNames,
-            List<Element> abstractMachineRoots) {}
+            List<String> topLevelMachineNames) {}
 
-    /** Lê a estrutura (SEES/IMPORTS, máquinas abstratas raiz) dos {@code .bxml} de {@code bdp}. */
+    /** Lê a estrutura (SEES/IMPORTS, máquinas de topo) dos {@code .bxml} de {@code bdp}. */
     public static ProjectStructure loadProjectStructure(Path bdpPath) throws Exception {
         Path bdp = bdpPath.toAbsolutePath().normalize();
         List<Path> bxmlFiles = findBxmlFiles(bdp);
-        BxmlSeesGraph seesGraph = BxmlSeesGraph.fromBxmlDirectory(bdp);
-        BxmlImportsGraph importsGraph =
-                BxmlImportsGraph.fromBxmlDirectory(bdp, buildAbstractionParentMap(bxmlFiles));
-        List<Element> abstractMachineRoots = new ArrayList<>();
+        BxmlComponentGraph componentGraph = BxmlComponentGraph.fromBxmlDirectory(bdp);
+        BxmlSeesGraph seesGraph = componentGraph.seesGraph();
+        BxmlImportsGraph importsGraph = componentGraph.importsGraph();
         Set<String> abstractMachineNames = new LinkedHashSet<>();
         for (Path f : bxmlFiles) {
             Element root = AcslGenerator.parseMachineElement(f);
             if (AcslGenerator.getAbstractionReferenceName(root).isPresent()) {
                 continue;
             }
-            abstractMachineRoots.add(root);
             abstractMachineNames.add(root.getAttribute("name"));
         }
         List<String> topLevel =
                 topLevelImportMachineNames(
                         abstractMachineNames, dependencyOnlyMachineNames(seesGraph, importsGraph));
-        return new ProjectStructure(
-                seesGraph, importsGraph, topLevel, List.copyOf(abstractMachineRoots));
+        return new ProjectStructure(seesGraph, importsGraph, topLevel);
     }
 
     /**
@@ -221,7 +217,6 @@ public final class B2ACSLPipeline {
                             generation.importsGraph(),
                             generation.cFiles(),
                             generation.cDir(),
-                            generation.specificationUsedTypes(),
                             wpOptions,
                             selectedProjectName);
         }
@@ -250,6 +245,18 @@ public final class B2ACSLPipeline {
     }
 
     public static GenerationResult generate(Path bdpPath) throws Exception {
+        // identidade dos helpers ghost × reais (eixo E7d): por projeto, como a tabela de símbolos
+        com.example.bxml.HelperIdentity.install();
+        try {
+            return generateWithSymbolTable(bdpPath);
+        } finally {
+            // a tabela de símbolos é do projeto desta execução: não vaza para a próxima (comparator, testes)
+            com.example.bxml.ProjectSymbolTable.clear();
+            com.example.bxml.HelperIdentity.clear();
+        }
+    }
+
+    private static GenerationResult generateWithSymbolTable(Path bdpPath) throws Exception {
         com.example.bxml.TranslationWarnings.reset();
         Path bdp = bdpPath.toAbsolutePath().normalize();
         if (!Files.isDirectory(bdp)) {
@@ -281,118 +288,38 @@ public final class B2ACSLPipeline {
 
         Map<String, String> invariantGluingSubstitutions = BxmlGluingNormalizer.collectFromAllBxmlFiles(bxmlFiles);
 
-        BxmlSeesGraph seesGraph = BxmlSeesGraph.fromBxmlDirectory(bdp);
-
-        // Mapa máquina -> nome em <Abstraction> (refinamento / implementação)
-        Map<String, String> abstractionParentByMachine = buildAbstractionParentMap(bxmlFiles);
-        BxmlImportsGraph importsGraph =
-                BxmlImportsGraph.fromBxmlDirectory(bdp, abstractionParentByMachine);
+        // Composição (IMPORTS/EXTENDS/INCLUDES/SEES/USES e <Abstraction>) lida uma só vez
+        BxmlComponentGraph componentGraph = BxmlComponentGraph.fromBxmlDirectory(bdp);
+        BxmlSeesGraph seesGraph = componentGraph.seesGraph();
+        BxmlImportsGraph importsGraph = componentGraph.importsGraph();
         logSeesRelations(seesGraph);
         logImportsRelations(importsGraph);
-        // Ficheiros BXML de refinamento/implementação a fundir na máquina abstrata raiz
+        // Pasta do C gerado (<bdp>/../lang/c) e, por raiz abstrata, a cadeia a fundir nela: os
+        // refinamentos de cima para baixo e por último a folha escolhida pelo grafo (a única, ou a
+        // única com <folha>.c em cDir — mesma regra do B2ACSLRules). Um projeto com duas
+        // implementações da mesma máquina (Seats_i, Seats_i_2) funde só a que tem C; sem C para
+        // decidir, a geração para com erro visível em vez de fundir as duas.
+        Path cDir = BxmlComponentGraph.defaultCDir(bdp);
         Map<String, List<Path>> mergePathsByRootAbstract = new HashMap<>();
-        for (Path f : bxmlFiles) {
+        for (String root : componentGraph.roots()) {
             try {
-                Element root = AcslGenerator.parseMachineElement(f);
-                if (AcslGenerator.getAbstractionReferenceName(root).isEmpty()) continue;
-                String source = root.getAttribute("name");
-                if (source == null || source.isBlank()) continue;
-                String rootAbstract = resolveRootAbstractName(source, abstractionParentByMachine);
-                mergePathsByRootAbstract.computeIfAbsent(rootAbstract, k -> new ArrayList<>()).add(f);
-            } catch (Exception e) {
-                System.err.println("[B2ACSL] Falha ao indexar merge de " + f + ": " + e.getMessage());
+                List<Path> chain = componentGraph.chainPaths(root, cDir);
+                if (!chain.isEmpty()) mergePathsByRootAbstract.put(root, chain);
+            } catch (IllegalStateException e) {
+                System.err.println("[B2ACSL] " + e.getMessage());
+                return GenerationResult.failed(3, bdp);
             }
         }
-        for (List<Path> paths : mergePathsByRootAbstract.values()) {
-            paths.sort(
-                    Comparator.comparingInt(
-                            path -> {
-                                try {
-                                    String n =
-                                            AcslGenerator.parseMachineElement(path)
-                                                    .getAttribute("name");
-                                    return refinementDepthToRoot(n, abstractionParentByMachine);
-                                } catch (Exception e) {
-                                    return 0;
-                                }
-                            }));
-        }
-
-        // Pre-step: Computar cDir e gerar ghost_operations.ci antes dos .acsl para que os
-        // símbolos ghost (ex. set_difference via dummy_set_difference) sejam detectados no
-        // scan de includes da lib.
-        String bdpStr = bdpPathToString(bdp);
-        int bdpIdx = bdpStr.lastIndexOf("bdp");
-        Path langPath = bdpIdx >= 0
-                ? Path.of(bdpStr.substring(0, bdpIdx) + "lang" + bdpStr.substring(bdpIdx + 3))
-                : bdp.getParent().resolve("lang");
-        Path cDir = langPath.resolve("c");
-        // Staging dos ficheiros da lib sob cDir (elimina cópias redundantes em target/) — cDir
-        // flui como o parâmetro Path outputDir já passado a AcslGenerator.generateAcsl (abaixo),
-        // que por sua vez o repassa a AcslLibIncludes.copyReferencedLibraryFiles(...) como
-        // targetAcslDir; já não é preciso um System.setProperty (era o único escritor de
-        // "b2acsl.targetAcslDir" em todo o projeto — ver AcslLibIncludes#resolveTargetAcslStagingRoot).
-        // Um projeto pode ter MAIS DE UMA IMPLEMENTATION alternativa da mesma máquina abstrata
-        // (ex.: Seats_i e Seats_i_2, ambas "REFINES Seats" — duas estratégias de refinamento
-        // diferentes guardadas lado a lado). mergePathsByRootAbstract (acima) inclui TODAS sem
-        // filtrar, o que faz o .acsl gerado declarar variáveis/invariantes das DUAS (ex.
-        // Seats_i_variables E Seats_i_2_variables) mesmo quando só uma delas tem código C
-        // efetivamente gerado em cDir — a outra referencia globais C inexistentes ("unbound logic
-        // variable Seats__available_i"). Filtra para a(s) implementação(ões) cujo .c já existe em
-        // cDir, quando isso reduz a lista sem a esvaziar (nunca filtra o caso normal de uma só
-        // implementação, nem o modo mock sem nenhum .c ainda gerado).
-        filterMergePathsToAvailableImplementations(mergePathsByRootAbstract, cDir);
-        // Pré-passo: regista qual máquina primeiro reivindica cada nome de variável abstrata,
-        // entre as máquinas que precisam de abstração ghost — detecta colisões de nome entre
-        // máquinas B SEM relação SEES/IMPORTS entre si que coincidentemente usam o mesmo nome de
-        // variável (ex.: "enregistrementCroisillon" em rmc_deplacement/rmc_deplacement_1/
-        // rmc_entrees no projeto railmap). Sem isto, ghost_operations.ci e os .acsl de cada
-        // máquina acabam com MAIS DE UMA declaração global do MESMO símbolo lógico — o Frama-C
-        // rejeita com "already declared with the same profile" quando os tipos divergem, e
-        // quando calham a bater tipo (aceite silenciosamente) as duas máquinas ficam a partilhar
-        // sem querer um único símbolo ghost. Ordem de iteração = ordem de "machines" abaixo, logo
-        // determinística: a 1ª máquina a reivindicar um nome mantém-no tal-e-qual (sem
-        // qualificação, comportamento inalterado); só a 2ª+ ocorrência do MESMO nome é
-        // qualificada (ver qualifyCollidingGhostNamesInAppendedSection/qualifyCollidingRealAcslNames
-        // abaixo) — projetos sem nenhuma colisão (a esmagadora maioria) ficam byte-a-byte iguais.
-        Map<String, String> machineByOwnedVarName = new HashMap<>();
-        for (MachineFile mf : machines) {
-            Element mr = mf.machine().getMachineElement();
-            if (AcslGenerator.getAbstractionReferenceName(mr).isPresent()) {
-                continue;
-            }
-            String machineName = mf.machine().getMachineName();
-            List<Element> mergedEls = new ArrayList<>();
-            for (Path mp : mergePathsByRootAbstract.getOrDefault(machineName, List.of())) {
-                mergedEls.add(AcslGenerator.parseMachineElement(mp));
-            }
-            if (!BxmlMachineVariables.needsGhostAbstraction(mr, mergedEls)
-                    && !GhostOperationsCiGenerator.machineHasAnySubOperations(mr)) {
-                continue;
-            }
-            for (String v : ownAbstractVariableNames(mr, mergedEls)) {
-                machineByOwnedVarName.putIfAbsent(v, machineName);
-            }
-        }
-        // Idem para os nomes lógicos REAIS de cada .acsl (não só os ghost acima): as variáveis
-        // próprias da raiz (também as colapsadas na implementação, "logic T v = M__v") e as
-        // variáveis novas dos refinamentos fundidos. lunh: Luhn declara sum_now (Luhn_sum) e
-        // Luhn_1, importada, também (colapsada em Luhn_1_i) — sem qualificar a de Luhn_1 (como o
-        // B2ACSLRules faz, Luhn_1__sum_now) o -acsl-import rejeita "already declared".
-        Map<String, String> machineByRealVarName = new HashMap<>();
-        for (MachineFile mf : machines) {
-            Element mr = mf.machine().getMachineElement();
-            if (AcslGenerator.getAbstractionReferenceName(mr).isPresent()) {
-                continue;
-            }
-            String machineName = mf.machine().getMachineName();
-            List<Element> mergedEls = new ArrayList<>();
-            for (Path mp : mergePathsByRootAbstract.getOrDefault(machineName, List.of())) {
-                mergedEls.add(AcslGenerator.parseMachineElement(mp));
-            }
-            for (String v : realLogicVariableNames(mr, mergedEls)) {
-                machineByRealVarName.putIfAbsent(v, machineName);
-            }
+        // Identidade de constantes e variáveis do projeto (eixo E5): homonímia com máquinas
+        // instanciadas e qualificação <Dono>_v de símbolos distintos de mesmo nome, decididas uma vez
+        // antes de gerar qualquer máquina (substitui a reivindicação "primeira máquina fica com o
+        // nome" e a renomeação por regex do .acsl e da seção ghost já gerados).
+        try {
+            com.example.bxml.ProjectSymbolTable.install(
+                    com.example.bxml.ProjectSymbolTable.build(componentGraph, cDir));
+        } catch (IllegalStateException e) {
+            System.err.println("[B2ACSL] " + e.getMessage());
+            return GenerationResult.failed(3, bdp);
         }
 
         // Limpa antes do loop: GhostOperationsCiGenerator.write() ACRESCENTA (não sobrescreve) a
@@ -416,12 +343,6 @@ public final class B2ACSLPipeline {
                 continue;
             }
             anyNeedsGhost = true;
-            Set<String> collidingVars =
-                    collidingAbstractVarNames(mr, mergedEls, machineName, machineByOwnedVarName);
-            String ghostCiBefore =
-                    Files.isRegularFile(ghostCiTargetPath)
-                            ? Files.readString(ghostCiTargetPath, StandardCharsets.UTF_8)
-                            : "";
             // write() ACRESCENTA ao ghost_operations.ci (não sobrescreve): num projeto com VÁRIAS
             // máquinas a precisar de abstração ghost (ex.: Customer_estr tem Customer E Set), cada
             // chamada usava Files.writeString sem APPEND, e só a ÚLTIMA máquina processada
@@ -432,10 +353,6 @@ public final class B2ACSLPipeline {
             // só logo a seguir ao loop, para não duplicar "type DSet<A>;" etc.
             GhostOperationsCiGenerator.write(
                     cDir, mr, invariantGluingSubstitutions, bdp, mergedEls, seesGraph, importsGraph);
-            if (!collidingVars.isEmpty()) {
-                qualifyCollidingGhostNamesInAppendedSection(
-                        ghostCiTargetPath, ghostCiBefore, machineName, collidingVars);
-            }
         }
         if (!anyNeedsGhost) {
             Files.deleteIfExists(GhostOperationsCiGenerator.targetPath(cDir));
@@ -446,11 +363,14 @@ public final class B2ACSLPipeline {
                     GhostOperationsCiGenerator.targetPath(cDir));
         }
         Path ghostCiPath = GhostOperationsCiGenerator.targetPath(cDir);
-        String ghostCiStripped =
+        String ghostCiText =
                 Files.isRegularFile(ghostCiPath)
-                        ? GhostOperationsCiGenerator.stripDummyPrefixForMergedGhostSpecs(
-                                Files.readString(ghostCiPath, java.nio.charset.StandardCharsets.UTF_8))
+                        ? Files.readString(ghostCiPath, java.nio.charset.StandardCharsets.UTF_8)
                         : null;
+        String ghostCiStripped =
+                ghostCiText == null
+                        ? null
+                        : GhostSpecText.toReal(ghostCiText, GhostNameResolver.standard());
 
         // Step 1.1: Gerar arquivos .acsl na pasta lang/c (junto aos ficheiros C)
         Path acslDir = cDir;
@@ -536,27 +456,11 @@ public final class B2ACSLPipeline {
                                 libIncludeCarrierMachineName,
                                 libIncludeScanRootMachineName,
                                 libScanExtraText);
-                if (acsl.isPresent()) {
-                    List<Element> mergedEls = new ArrayList<>();
-                    for (Path mp : mergePaths) {
-                        mergedEls.add(AcslGenerator.parseMachineElement(mp));
-                    }
-                    Set<String> collidingVars =
-                            new LinkedHashSet<>(collidingAbstractVarNames(
-                                    machineRoot, mergedEls, machineName, machineByOwnedVarName));
-                    for (String v : realLogicVariableNames(machineRoot, mergedEls)) {
-                        String owner = machineByRealVarName.get(v);
-                        if (owner != null && !owner.equals(machineName)) collidingVars.add(v);
-                    }
-                    if (!collidingVars.isEmpty()) {
-                        qualifyCollidingRealAcslNames(acsl.get(), machineName, collidingVars);
-                    }
-                }
                 acsl.ifPresent(p -> acslByMachineName.put(machineName, p));
             }
             // helpers SIGMA/lambda/UNION do ghost na forma do rules: chamada dummy_<nome real> e só a
             // assinatura no dummy_ghost (precisa dos .acsl já gerados para achar o nome real)
-            com.example.bxml.GhostHelperAlignment.align(GhostOperationsCiGenerator.targetPath(cDir), acslDir);
+            com.example.bxml.GhostHelperAlignment.align(GhostOperationsCiGenerator.targetPath(cDir));
             // parênteses na convenção do rules (ACSL2Text.atl): reimprime cada corpo de cláusula,
             // definição, axioma e lema dos .acsl gerados e do ghost
             for (String w : com.example.acsl.AcslFileFormatter.formatGenerated(
@@ -595,18 +499,6 @@ public final class B2ACSLPipeline {
 
             // Step 2: ghost_operations.ci já gerado no pre-step; cDir já calculado acima.
 
-            // Step 2.1: Lista de tipos utilizados na especificação (.acsl + ghost_operations.ci + BXML)
-            List<Element> abstractMachineRoots = new ArrayList<>();
-            for (MachineFile mf : machines) {
-                Element machineRoot = mf.machine().getMachineElement();
-                if (AcslGenerator.getAbstractionReferenceName(machineRoot).isPresent()) {
-                    continue;
-                }
-                abstractMachineRoots.add(machineRoot);
-            }
-            List<String> specificationUsedTypes =
-                    writeSpecificationTypesList(acslDir, cDir, acslFiles, abstractMachineRoots);
-
             List<Path> cFiles = findCFiles(cDir);
 
             if (cFiles.isEmpty() && !MOCK_MODE) {
@@ -624,58 +516,10 @@ public final class B2ACSLPipeline {
                     seesGraph,
                     importsGraph,
                     cFiles,
-                    specificationUsedTypes,
                     inferProjectNameFromBdp(bdp),
                     printTranslationWarnings());
         } finally {
         }
-    }
-
-    /** {@code nomeDaMaquina -> nomeEm<Abstraction>} para seguir a cadeia até à abstrata raiz. */
-    private static Map<String, String> buildAbstractionParentMap(List<Path> bxmlFiles) throws Exception {
-        Map<String, String> map = new HashMap<>();
-        for (Path f : bxmlFiles) {
-            try {
-                Element root = AcslGenerator.parseMachineElement(f);
-                String name = root.getAttribute("name");
-                if (name == null || name.isBlank()) continue;
-                AcslGenerator.getAbstractionReferenceName(root)
-                        .ifPresent(parent -> map.put(name.trim(), parent.trim()));
-            } catch (Exception ignored) {
-                // ficheiro ignorado; já reportado ao ler Machine
-            }
-        }
-        return map;
-    }
-
-    /**
-     * Segue {@code <Abstraction>} até à máquina que não referencia outra (raiz da cadeia de refinamento).
-     */
-    private static String resolveRootAbstractName(String machineName, Map<String, String> parentOf) {
-        String current = machineName;
-        for (int i = 0; i < 256; i++) {
-            String p = parentOf.get(current);
-            if (p == null || p.isBlank()) return current;
-            current = p;
-        }
-        return current;
-    }
-
-    /** Número de saltos até à raiz (refinamento = 1, implementação sobre refinamento = 2, …). */
-    private static int refinementDepthToRoot(String machineName, Map<String, String> parentOf) {
-        int d = 0;
-        String current = machineName;
-        for (int i = 0; i < 256; i++) {
-            String p = parentOf.get(current);
-            if (p == null || p.isBlank()) return d;
-            d++;
-            current = p;
-        }
-        return d;
-    }
-
-    private static String bdpPathToString(Path p) {
-        return p.toString().replace('\\', '/');
     }
 
     private static List<Path> findBxmlFiles(Path root) throws IOException {
@@ -688,92 +532,8 @@ public final class B2ACSLPipeline {
         }
     }
 
-    /**
-     * Passo 2.1: identifica tipos ACSL e tipos B ({@code TypeInfos}) usados na especificação e grava
-     * {@link SpecificationTypesCollector#OUTPUT_FILE_NAME} em {@code cDir}.
-     */
-    private static List<String> writeSpecificationTypesList(
-            Path acslDir,
-            Path cDir,
-            List<Path> acslFiles,
-            List<Element> abstractMachineRoots)
-            throws IOException {
-        List<String> specTexts = new ArrayList<>();
-        for (Path p : acslFiles) {
-            if (Files.isRegularFile(p)) {
-                specTexts.add(Files.readString(p, StandardCharsets.UTF_8));
-            }
-        }
-        Path ghostCi = GhostOperationsCiGenerator.targetPath(cDir);
-        if (Files.isRegularFile(ghostCi)) {
-            specTexts.add(Files.readString(ghostCi, StandardCharsets.UTF_8));
-        }
-        List<String> types =
-                SpecificationTypesCollector.collectUsedTypes(specTexts, abstractMachineRoots);
-        Path typesFile = cDir.resolve(SpecificationTypesCollector.OUTPUT_FILE_NAME);
-        SpecificationTypesCollector.writeTypesList(typesFile, types);
-        return types;
-    }
-
     private static List<Path> findCFiles(Path root) throws IOException {
         return CSourceFiles.list(root, ".c");
-    }
-
-    /**
-     * Filtra {@code mergePathsByRootAbstract} (mutado in-place) para remover IMPLEMENTATIONs
-     * alternativas (mesma máquina abstrata, {@code type='implementation'} em ambas) sem {@code .c}
-     * gerado em {@code cDir} — ver comentário no ponto de chamada. Só age quando há 2+
-     * implementações concorrentes para a mesma raiz E pelo menos uma delas tem {@code .c}; nunca
-     * esvazia a lista por completo (se nenhuma bater, mantém tudo como estava).
-     */
-    private static void filterMergePathsToAvailableImplementations(
-            Map<String, List<Path>> mergePathsByRootAbstract, Path cDir) {
-        for (Map.Entry<String, List<Path>> entry : mergePathsByRootAbstract.entrySet()) {
-            List<Path> paths = entry.getValue();
-            List<Path> implementationPaths = new ArrayList<>();
-            for (Path p : paths) {
-                try {
-                    Element el = AcslGenerator.parseMachineElement(p);
-                    if ("implementation".equalsIgnoreCase(el.getAttribute("type"))) {
-                        implementationPaths.add(p);
-                    }
-                } catch (Exception ignored) {
-                    // ficheiro inválido; ignorado aqui, já reportado noutro ponto do pipeline
-                }
-            }
-            if (implementationPaths.size() < 2) {
-                continue;
-            }
-            List<Path> withGeneratedC = new ArrayList<>();
-            for (Path p : implementationPaths) {
-                try {
-                    String machineName = AcslGenerator.parseMachineElement(p).getAttribute("name");
-                    if (machineName != null && !machineName.isBlank() && hasGeneratedCFile(cDir, machineName.trim())) {
-                        withGeneratedC.add(p);
-                    }
-                } catch (Exception ignored) {
-                }
-            }
-            if (!withGeneratedC.isEmpty() && withGeneratedC.size() < implementationPaths.size()) {
-                List<Path> filtered = new ArrayList<>(paths);
-                filtered.removeIf(p -> implementationPaths.contains(p) && !withGeneratedC.contains(p));
-                entry.setValue(filtered);
-            }
-        }
-    }
-
-    private static boolean hasGeneratedCFile(Path cDir, String machineName) {
-        if (!Files.isDirectory(cDir)) {
-            return false;
-        }
-        String target = machineName + ".c";
-        try (var stream = Files.walk(cDir)) {
-            return stream
-                    .filter(Files::isRegularFile)
-                    .anyMatch(p -> p.getFileName().toString().equalsIgnoreCase(target));
-        } catch (IOException e) {
-            return false;
-        }
     }
 
     private static int runMockFramaC(List<Path> acslFiles, List<Path> cFiles, Path cDir) {
@@ -781,128 +541,6 @@ public final class B2ACSLPipeline {
         System.out.println("[B2ACSL] [MOCK] Arquivos C: " + cFiles.size());
         System.out.println("[B2ACSL] [MOCK] Simulando acsl-importer + WP -> OK");
         return 0;
-    }
-
-    /**
-     * Nomes das variáveis abstratas PRÓPRIAS de {@code machineEl} (excluindo as colapsadas na
-     * implementação — ver {@link BxmlMachineVariables#collapsedIntoImplementationVariableNames}),
-     * exatamente como {@link GhostOperationsCiGenerator#write} as calcula internamente — reutilizado
-     * aqui para o pré-passo de deteção de colisão de nomes entre máquinas (ver comentário acima do
-     * loop que constrói {@code machineByOwnedVarName}).
-     */
-    private static List<String> ownAbstractVariableNames(
-            Element machineEl, List<Element> mergedMachineElements) {
-        Set<String> collapsed =
-                BxmlMachineVariables.collapsedIntoImplementationVariableNames(
-                        machineEl, mergedMachineElements);
-        return GhostOperationsCiGenerator.listAbstractVariableNames(machineEl).stream()
-                .filter(v -> !collapsed.contains(v))
-                .toList();
-    }
-
-    /**
-     * Nomes lógicos de variável que o {@code .acsl} da raiz {@code machineEl} declara: as variáveis
-     * próprias (abstratas, inclusive as colapsadas na implementação) e as variáveis novas dos
-     * refinamentos fundidos (as que ganham {@code return_valid_v}).
-     */
-    private static Set<String> realLogicVariableNames(Element machineEl, List<Element> mergedMachineElements) {
-        Set<String> out = new LinkedHashSet<>(GhostOperationsCiGenerator.listAbstractVariableNames(machineEl));
-        for (com.example.bxml.BxmlConnectionAcsl.Link link
-                : com.example.bxml.BxmlConnectionAcsl.plan(machineEl, mergedMachineElements)) {
-            out.add(link.variable());
-        }
-        return out;
-    }
-
-    /**
-     * Variáveis abstratas PRÓPRIAS de {@code machineEl} cujo nome já foi reivindicado por OUTRA
-     * máquina em {@code machineByOwnedVarName} — candidatas a qualificação (ver {@link
-     * #qualifyCollidingGhostNamesInAppendedSection}/{@link #qualifyCollidingRealAcslNames}).
-     */
-    private static Set<String> collidingAbstractVarNames(
-            Element machineEl,
-            List<Element> mergedMachineElements,
-            String machineName,
-            Map<String, String> machineByOwnedVarName) {
-        Set<String> colliding = new LinkedHashSet<>();
-        for (String v : ownAbstractVariableNames(machineEl, mergedMachineElements)) {
-            String owner = machineByOwnedVarName.get(v);
-            if (owner != null && !owner.equals(machineName)) {
-                colliding.add(v);
-            }
-        }
-        return colliding;
-    }
-
-    /**
-     * Qualifica, com o prefixo {@code <machineName>__}, as referências ghost ({@code dummy_<v>}/
-     * {@code ghost_<v>}) de {@code collidingVars} — mas SÓ dentro do trecho que a chamada a {@link
-     * GhostOperationsCiGenerator#write} que acabou de correr ACRESCENTOU a {@code ghostCiPath}
-     * (identificado por {@code ghostCiTextBeforeWrite}, o conteúdo do ficheiro capturado
-     * imediatamente antes dessa chamada — {@code write()} só faz append, nunca reescreve o que já lá
-     * estava). Evita renomear a ocorrência já existente (bare, da 1ª máquina a reivindicar o nome)
-     * doutra secção do ficheiro.
-     */
-    private static void qualifyCollidingGhostNamesInAppendedSection(
-            Path ghostCiPath, String ghostCiTextBeforeWrite, String machineName, Set<String> collidingVars)
-            throws IOException {
-        if (!Files.isRegularFile(ghostCiPath)) {
-            return;
-        }
-        String full = Files.readString(ghostCiPath, StandardCharsets.UTF_8);
-        if (full.length() <= ghostCiTextBeforeWrite.length()) {
-            return;
-        }
-        String head = full.substring(0, ghostCiTextBeforeWrite.length());
-        String tail = full.substring(ghostCiTextBeforeWrite.length());
-        String qualifiedTail = tail;
-        for (String v : collidingVars) {
-            String suffix = machineName + "__" + v;
-            qualifiedTail =
-                    Pattern.compile("\\bdummy_" + Pattern.quote(v) + "\\b")
-                            .matcher(qualifiedTail)
-                            .replaceAll(Matcher.quoteReplacement("dummy_" + suffix));
-            qualifiedTail =
-                    Pattern.compile("\\bghost_" + Pattern.quote(v) + "\\b")
-                            .matcher(qualifiedTail)
-                            .replaceAll(Matcher.quoteReplacement("ghost_" + suffix));
-        }
-        if (!qualifiedTail.equals(tail)) {
-            Files.writeString(ghostCiPath, head + qualifiedTail, StandardCharsets.UTF_8);
-        }
-    }
-
-    /**
-     * Qualifica, com o prefixo {@code <machineName>__}, as declarações/referências do símbolo lógico
-     * real ({@code <v>}) e do respetivo helper {@code dummy_ghost_<v>} (usado na cláusula
-     * {@code reads}) de {@code collidingVars}, dentro do {@code .acsl} já gerado para esta máquina —
-     * mesmo problema que {@link #qualifyCollidingGhostNamesInAppendedSection}, mas do lado REAL
-     * (não-isolado): cada máquina declara {@code logic <T> <v> reads dummy_ghost_<v>;} no seu
-     * PRÓPRIO {@code .acsl}, e todos os {@code .acsl} do projeto são carregados juntos numa ÚNICA
-     * invocação {@code -acsl-import} (sem isolamento de namespace por ficheiro) — confirmado que sem
-     * esta qualificação o Frama-C rejeita com o mesmo "already declared with the same profile" que
-     * o lado ghost, só que mais tarde. {@code dummy_ghost_<v>} é substituído PRIMEIRO: a boundary
-     * regex do passo seguinte (bare {@code <v>}) não volta a casar dentro do resultado já
-     * qualificado (o "_" antes de {@code <v>} em "...__<v>" nunca é fronteira de palavra).
-     */
-    private static void qualifyCollidingRealAcslNames(
-            Path acslFile, String machineName, Set<String> collidingVars) throws IOException {
-        String content = Files.readString(acslFile, StandardCharsets.UTF_8);
-        String updated = content;
-        for (String v : collidingVars) {
-            String suffix = machineName + "__" + v;
-            updated =
-                    Pattern.compile("\\bdummy_ghost_" + Pattern.quote(v) + "\\b")
-                            .matcher(updated)
-                            .replaceAll(Matcher.quoteReplacement("dummy_ghost_" + suffix));
-            updated =
-                    Pattern.compile("\\b" + Pattern.quote(v) + "\\b")
-                            .matcher(updated)
-                            .replaceAll(Matcher.quoteReplacement(suffix));
-        }
-        if (!updated.equals(content)) {
-            Files.writeString(acslFile, updated, StandardCharsets.UTF_8);
-        }
     }
 
     /**

@@ -73,7 +73,7 @@ public final class GenerationChildMain {
             stage = "Frama-C -acsl-import (" + label + ")";
             System.out.println("Merging the annotations with the C code (frama-c -acsl-import)...");
             MergeOutcome merge = FramaCRunner.buildMergedCode(
-                    spec.acslImportFiles(), spec.ghostCi(), spec.cFiles(), spec.cDir(), spec.specificationUsedTypes());
+                    spec.acslImportFiles(), spec.ghostCi(), spec.cFiles(), spec.cDir());
             if (merge.status() != FramaCRunner.VerificationStatus.COMPLETED) {
                 String output = merge.importOutput();
                 String message = switch (merge.status()) {

@@ -7,7 +7,6 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 import org.w3c.dom.Element;
@@ -77,18 +76,16 @@ public final class ConcreteAssignTargetResolver {
                 || assignedAbstractNames.isEmpty()) {
             return List.of();
         }
-        Map<String, String> g = gluing == null ? Map.of() : gluing;
         Set<String> linked = new LinkedHashSet<>(assignedAbstractNames);
         Element prev = rootMachine;
         LinkedHashSet<String> targets = new LinkedHashSet<>();
         for (Element mel : mergedOrdered) {
             if (BxmlMachineVariables.isRefinementMachine(mel)) {
-                for (String refined : BxmlConnectionAcsl.introducedStateVariableIds(mel)) {
-                    Optional<String> abs =
-                            BxmlConnectionAcsl.linkingAbstractVariableName(prev, mel, refined, g);
-                    if (abs.isPresent() && linked.contains(abs.get())) {
-                        linked.add(refined);
-                    }
+                // as variáveis do refinamento mudam quando muda alguma variável colada a elas
+                // (antes: só a primeira, em ordem alfabética, das citadas no invariante)
+                List<String> glue = BxmlConnectionAcsl.glueVariables(rootMachine, mergedOrdered, mel);
+                if (!Collections.disjoint(glue, linked)) {
+                    linked.addAll(BxmlConnectionAcsl.introducedStateVariableIds(mel));
                 }
                 prev = mel;
             } else if (BxmlMachineVariables.isImplementationMachine(mel)) {
@@ -170,20 +167,10 @@ public final class ConcreteAssignTargetResolver {
             Element abstractMachineEl,
             List<Element> mergedMachineElements,
             BxmlTranslateContext ctx) {
-        return listLinkedConcreteAssignTargetsForInitialisation(
-                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx, Map.of());
-    }
-
-    public static List<String> listLinkedConcreteAssignTargetsForInitialisation(
-            String abstractMachineName,
-            Element abstractMachineEl,
-            List<Element> mergedMachineElements,
-            BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides) {
         // Duas formas de a máquina abstrata ligar as suas variáveis diretamente ao C, sem camada
         // ghost: uma implementação separada que replica exatamente as variáveis abstratas
         // (anyImplementationUsesAbstractVariablesOnly), OU a máquina abstrata não ter NENHUMA
-        // implementação e ligar o seu próprio array C sozinha (abstractMachineIsSelfContainedArrayBacked,
+        // implementação e ligar o seu próprio array C sozinha (VariableStorageResolver#rootIsItsOwnImplementation,
         // ex.: cv_rel, sem _i.bxml separado). Faltava o segundo caso aqui: sem ele,
         // cv_rel__INITIALISATION (que escreve cv_rel__fmap[0..2]) ficava sem nenhum assigns
         // target, caindo no fallback "assigns \nothing" de InitialisationAcsl — contrato UNSOUND
@@ -193,26 +180,17 @@ public final class ConcreteAssignTargetResolver {
                 || abstractMachineEl == null
                 || !(BxmlMachineVariables.anyImplementationUsesAbstractVariablesOnly(
                                 abstractMachineEl, mergedMachineElements)
-                        || BxmlMachineVariables.abstractMachineIsSelfContainedArrayBacked(
+                        || VariableStorageResolver.rootIsItsOwnImplementation(
                                 abstractMachineEl, mergedMachineElements))) {
             return List.of();
         }
-        Set<String> declared = BxmlMachineVariables.declaredVariableNames(abstractMachineEl);
+        Set<String> declared = VariableStorageResolver.ownVariableNames(abstractMachineEl);
         Set<String> assigned =
                 GhostContractPredicates.variablesAssignedInInitialisation(
                         abstractMachineEl, declared);
         if (assigned.isEmpty()) {
             return List.of();
         }
-        // Skip vars whose C name comes from an imported machine (covered by importedAssigns)
-        if (varRhsOverrides != null && !varRhsOverrides.isEmpty()) {
-            Set<String> filtered = new LinkedHashSet<>();
-            for (String v : assigned) {
-                if (v != null && !varRhsOverrides.containsKey(v.trim())) filtered.add(v);
-            }
-            assigned = filtered;
-        }
-        if (assigned.isEmpty()) return List.of();
         if (ctx == null) {
             return linkedConcreteAssignTargetsForVariableNames(abstractMachineName, assigned);
         }
@@ -247,7 +225,7 @@ public final class ConcreteAssignTargetResolver {
             Set<String> assignedVariableNames,
             BxmlTranslateContext ctx) {
         // Ver o mesmo OR em listLinkedConcreteAssignTargetsForInitialisation: sem
-        // abstractMachineIsSelfContainedArrayBacked aqui, uma operação (ex. cv_rel__upd, que
+        // rootIsItsOwnImplementation aqui, uma operação (ex. cv_rel__upd, que
         // escreve cv_rel__fmap[ii]) de uma máquina abstrata sem implementação separada ficava sem
         // assigns target, caindo em "assigns \nothing" — contrato UNSOUND.
         if (abstractMachineName == null
@@ -257,66 +235,17 @@ public final class ConcreteAssignTargetResolver {
                 || assignedVariableNames.isEmpty()
                 || !(BxmlMachineVariables.anyImplementationUsesAbstractVariablesOnly(
                                 abstractMachineEl, mergedMachineElements)
-                        || BxmlMachineVariables.abstractMachineIsSelfContainedArrayBacked(
+                        || VariableStorageResolver.rootIsItsOwnImplementation(
                                 abstractMachineEl, mergedMachineElements))) {
             return List.of();
         }
-        Set<String> declared = BxmlMachineVariables.declaredVariableNames(abstractMachineEl);
+        Set<String> declared = VariableStorageResolver.ownVariableNames(abstractMachineEl);
         Set<String> filtered = new LinkedHashSet<>();
         for (String v : assignedVariableNames) {
             if (v != null && declared.contains(v.trim())) {
                 filtered.add(v.trim());
             }
         }
-        if (ctx == null) {
-            return linkedConcreteAssignTargetsForVariableNames(abstractMachineName, filtered);
-        }
-        String prefix = abstractMachineName.trim() + "__";
-        List<String> out = new ArrayList<>();
-        for (String v : filtered) {
-            String base = prefix + v;
-            String ranged = implementationAssignTargetWithRange(base, v, abstractMachineEl, ctx);
-            out.add(ranged == null ? base : ranged);
-        }
-        return out;
-    }
-
-    /**
-     * Como {@link #listLinkedConcreteAssignTargetsForOperation(String, Element, List, Set, BxmlTranslateContext)},
-     * mas omite variáveis cujo estado C real provém de máquina importada (já cobertas por
-     * {@code importedOpAssigns}), conforme indicado pelo mapa {@code varRhsOverrides}.
-     */
-    public static List<String> listLinkedConcreteAssignTargetsForOperation(
-            String abstractMachineName,
-            Element abstractMachineEl,
-            List<Element> mergedMachineElements,
-            Set<String> assignedVariableNames,
-            BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides) {
-        if (varRhsOverrides == null || varRhsOverrides.isEmpty()) {
-            return listLinkedConcreteAssignTargetsForOperation(
-                    abstractMachineName, abstractMachineEl, mergedMachineElements,
-                    assignedVariableNames, ctx);
-        }
-        if (abstractMachineName == null
-                || abstractMachineName.isBlank()
-                || abstractMachineEl == null
-                || assignedVariableNames == null
-                || assignedVariableNames.isEmpty()
-                || !(BxmlMachineVariables.anyImplementationUsesAbstractVariablesOnly(
-                                abstractMachineEl, mergedMachineElements)
-                        || BxmlMachineVariables.abstractMachineIsSelfContainedArrayBacked(
-                                abstractMachineEl, mergedMachineElements))) {
-            return List.of();
-        }
-        Set<String> declared = BxmlMachineVariables.declaredVariableNames(abstractMachineEl);
-        Set<String> filtered = new LinkedHashSet<>();
-        for (String v : assignedVariableNames) {
-            if (v != null && declared.contains(v.trim()) && !varRhsOverrides.containsKey(v.trim())) {
-                filtered.add(v.trim());
-            }
-        }
-        if (filtered.isEmpty()) return List.of();
         if (ctx == null) {
             return linkedConcreteAssignTargetsForVariableNames(abstractMachineName, filtered);
         }
@@ -359,7 +288,7 @@ public final class ConcreteAssignTargetResolver {
             List<Element> mergedMachineElements,
             BxmlTranslateContext ctx) {
         return listInitialisationAssignTargets(
-                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx, Map.of());
+                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx, null);
     }
 
     public static List<String> listInitialisationAssignTargets(
@@ -367,18 +296,6 @@ public final class ConcreteAssignTargetResolver {
             Element abstractMachineEl,
             List<Element> mergedMachineElements,
             BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides) {
-        return listInitialisationAssignTargets(
-                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx, varRhsOverrides,
-                null);
-    }
-
-    public static List<String> listInitialisationAssignTargets(
-            String abstractMachineName,
-            Element abstractMachineEl,
-            List<Element> mergedMachineElements,
-            BxmlTranslateContext ctx,
-            Map<String, String> varRhsOverrides,
             Path bxmlDirectory) {
         List<String> fromImpl =
                 listImplementationAssignTargets(
@@ -387,13 +304,11 @@ public final class ConcreteAssignTargetResolver {
                 !fromImpl.isEmpty()
                         ? fromImpl
                         : listLinkedConcreteAssignTargetsForInitialisation(
-                                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx,
-                                varRhsOverrides == null ? Map.of() : varRhsOverrides);
+                                abstractMachineName, abstractMachineEl, mergedMachineElements, ctx);
         // CONCRETE_VARIABLES da própria abstração atribuídas na inicialização: são sempre globais
         // C (Raiz__v), mesmo quando a implementação declara variáveis próprias (JogoDados: semente)
         // ou há camada ghost (cv_subst: sq) — antes ficavam fora do assigns.
         Set<String> own = new LinkedHashSet<>(GhostOperationsCiGenerator.listConcreteVariableNames(abstractMachineEl));
-        if (varRhsOverrides != null) own.removeAll(varRhsOverrides.keySet());
         Set<String> assignedOwn = GhostContractPredicates.variablesAssignedInInitialisation(abstractMachineEl, own);
         return mergeAssignTargets(
                 base,
@@ -609,10 +524,9 @@ public final class ConcreteAssignTargetResolver {
 
     /**
      * Faixa ACSL ({@code "low .. high"}) de UM domínio de array — intervalo literal ({@code
-     * Binary_Exp op='..'}), ou conjunto nomeado ({@code Id}) resolvido via {@code <Values>} da
-     * implementação (ou, se ausente, das máquinas VISTAS — {@code GOODS} valorado em {@code
-     * Goods_i} mas visto por {@code Price_i}, mesmo problema/solução de {@link
-     * BxmlMachineVariables#lookupSetCardinalityFromValues}). Reaproveitado tanto para o domínio
+     * Binary_Exp op='..'}), ou conjunto nomeado ({@code Id}) resolvido por {@link
+     * SetValuationResolver} (VALUES/PROPERTIES da cadeia do dono, vista ou instanciada; sem
+     * valoração, {@code null} e AVISO). Reaproveitado tanto para o domínio
      * INTEIRO de um {@code -->} escalar quanto para CADA fator, separadamente, de um domínio
      * composto {@code A*B --> C} (matriz característica 2D, ver {@link
      * #implementationAssignTargetWithRange}).
@@ -622,72 +536,9 @@ public final class ConcreteAssignTargetResolver {
         if (domain == null || ctx == null) {
             return null;
         }
-        if (BxmlExpressionToAcsl.isIntervalBinaryExp(domain)) {
-            Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(domain);
-            if (lr[0] == null || lr[1] == null) {
-                return null;
-            }
-            String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-            String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
-            if (low.isBlank() || high.isBlank()) {
-                return null;
-            }
-            return low + " .. " + high;
-        }
-        if (!"Id".equals(domain.getLocalName()) || implMachineEl == null) {
-            return null;
-        }
-        String setName = domain.getAttribute("value");
-        if (setName == null || setName.isBlank()) return null;
-
-        String local = rangeFromOwnValues(setName, implMachineEl, ctx);
-        if (local != null) {
-            return local;
-        }
-        if (bxmlDirectory != null) {
-            for (String seenName : BxmlSetsTranslator.listReferencedMachineNames(implMachineEl)) {
-                Element seenEl = BxmlSetsTranslator.findImplementationMachineElement(seenName, bxmlDirectory);
-                if (seenEl == null) continue;
-                String found = rangeFromOwnValues(setName, seenEl, ctx);
-                if (found != null) return found;
-            }
-        }
-        // Conjunto ENUMERADO (P04 fechado : MES --> BOOL, P16 falha_v : FALHA --> BOOL): o enum C
-        // vai de 0 a n-1. Antes "[..]", e \separated(bb, X + (..)).
-        Integer n = BxmlMachineVariables.enumeratedSetSize(setName, implMachineEl, bxmlDirectory);
-        return n == null ? null : "0 .. " + (n - 1);
-    }
-
-    private static String rangeFromOwnValues(String setName, Element machineEl, BxmlTranslateContext ctx) {
-        Element valuesEl = BxmlDomUtils.firstChildElement(machineEl, "Values");
-        if (valuesEl == null) return null;
-
-        // Procura <Valuation ident='setName'>
-        NodeList nl = valuesEl.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
-            org.w3c.dom.Node n = nl.item(i);
-            if (n.getNodeType() != org.w3c.dom.Node.ELEMENT_NODE) continue;
-            Element valEl = (Element) n;
-            if (!"Valuation".equals(valEl.getLocalName())) continue;
-            if (!setName.equals(valEl.getAttribute("ident"))) continue;
-
-            // Pega o primeiro filho não-Attr (a expressão de valor)
-            NodeList children = valEl.getChildNodes();
-            for (int j = 0; j < children.getLength(); j++) {
-                org.w3c.dom.Node cn = children.item(j);
-                if (cn.getNodeType() != org.w3c.dom.Node.ELEMENT_NODE) continue;
-                Element valExpr = (Element) cn;
-                if ("Attr".equals(valExpr.getLocalName())) continue;
-                if (!BxmlExpressionToAcsl.isIntervalBinaryExp(valExpr)) return null;
-                Element[] lr = BxmlExpressionToAcsl.twoDirectExpChildren(valExpr);
-                if (lr[0] == null || lr[1] == null) return null;
-                String low = BxmlExpressionToAcsl.translate(lr[0], ctx).trim();
-                String high = BxmlExpressionToAcsl.translate(lr[1], ctx).trim();
-                if (low.isBlank() || high.isBlank()) return null;
-                return low + " .. " + high;
-            }
-        }
-        return null;
+        return SetValuationResolver.of(domain, implMachineEl, ctx, bxmlDirectory)
+                .map(SetValuationResolver.Interval::range)
+                .orElse(null);
     }
 
     /**
@@ -819,9 +670,7 @@ public final class ConcreteAssignTargetResolver {
         if (implEl == null || opName == null || opName.isBlank()) return null;
         Element op = operationNamed(implEl, "Operations", opName.trim());
         if (op == null) return null;
-        Set<String> out = new LinkedHashSet<>();
-        collectWritten(implEl, op, new LinkedHashSet<>(candidates), out, new java.util.HashSet<>());
-        return out;
+        return WriteSetAnalyzer.writtenByOperation(op, candidates);
     }
 
     private static Element operationNamed(Element machineEl, String section, String opName) {
@@ -832,61 +681,6 @@ public final class ConcreteAssignTargetResolver {
                     && opName.equals(e.getAttribute("name").trim())) {
                 return e;
             }
-        }
-        return null;
-    }
-
-    private static void collectWritten(
-            Element implEl, Element el, Set<String> candidates, Set<String> out, Set<String> visitedLocalOps) {
-        String ln = el.getLocalName();
-        if ("Assignement_Sub".equals(ln) || "Becomes_In".equals(ln) || "Becomes_Such_That".equals(ln)) {
-            Element vars = BxmlDomUtils.firstChildElement(el, "Variables");
-            if (vars != null) {
-                for (org.w3c.dom.Node n = vars.getFirstChild(); n != null; n = n.getNextSibling()) {
-                    if (n instanceof Element v) {
-                        String name = leftmostIdValue(v);
-                        if (name != null && candidates.contains(name)) out.add(name);
-                    }
-                }
-            }
-        } else if ("Operation_Call".equals(ln)) {
-            // v <-- op(..): as saídas da chamada também escrevem estado (airlock actualize_pressure)
-            Element outs = BxmlDomUtils.firstChildElement(el, "Output_Parameters");
-            if (outs != null) {
-                for (org.w3c.dom.Node n = outs.getFirstChild(); n != null; n = n.getNextSibling()) {
-                    if (n instanceof Element v && !"Attr".equals(v.getLocalName())) {
-                        String name = leftmostIdValue(v);
-                        if (name != null && candidates.contains(name)) out.add(name);
-                    }
-                }
-            }
-            Element nameEl = BxmlDomUtils.firstChildElement(el, "Name");
-            Element idEl = nameEl == null ? null : BxmlDomUtils.firstChildElement(nameEl, "Id");
-            String callee = idEl == null ? null : idEl.getAttribute("value").trim();
-            if (callee != null && visitedLocalOps.add(callee)) {
-                Element local = operationNamed(implEl, "Local_Operations", callee);
-                if (local == null) local = localOperationImplementation(implEl, callee);
-                if (local != null) collectWritten(implEl, local, candidates, out, visitedLocalOps);
-            }
-        }
-        for (org.w3c.dom.Node n = el.getFirstChild(); n != null; n = n.getNextSibling()) {
-            if (n instanceof Element ch && !"Attr".equals(ch.getLocalName())) {
-                collectWritten(implEl, ch, candidates, out, visitedLocalOps);
-            }
-        }
-    }
-
-    /** Corpo de uma operação local na seção Operations da implementação (B0: definida lá). */
-    private static Element localOperationImplementation(Element implEl, String name) {
-        Element locals = BxmlDomUtils.firstChildElement(implEl, "Local_Operations");
-        if (locals == null) return null;
-        return operationNamed(implEl, "Operations", name);
-    }
-
-    private static String leftmostIdValue(Element e) {
-        if ("Id".equals(e.getLocalName())) return e.getAttribute("value").trim();
-        for (org.w3c.dom.Node n = e.getFirstChild(); n != null; n = n.getNextSibling()) {
-            if (n instanceof Element ch && !"Attr".equals(ch.getLocalName())) return leftmostIdValue(ch);
         }
         return null;
     }

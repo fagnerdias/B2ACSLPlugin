@@ -4,7 +4,6 @@ import com.example.B2ACSLPipeline;
 import com.example.CSourceFiles;
 import com.example.B2ACSLPipeline.ProjectStructure;
 import com.example.FramaCRunner;
-import com.example.SpecificationTypesCollector;
 import com.example.comparator.Side;
 import com.example.comparator.Workspace;
 import com.example.comparator.spec.SpecDiff;
@@ -28,9 +27,8 @@ import java.util.regex.Pattern;
  * classpath.
  *
  * <p>After the translation it prepares what the plugin pipeline would: the B2ACSLLib under {@code
- * import/} (the generated includes are {@code include "import/..."}), {@code
- * specification_types.txt} and the {@code -acsl-import} order derived from the same SEES/IMPORTS
- * graphs.
+ * import/} (the generated includes are {@code include "import/..."}) and the {@code -acsl-import}
+ * order derived from the same SEES/IMPORTS graphs.
  */
 public final class RulesSpecGenerator implements SpecGenerator {
 
@@ -114,12 +112,6 @@ public final class RulesSpecGenerator implements SpecGenerator {
         ProjectStructure structure = B2ACSLPipeline.loadProjectStructure(workspace.bdp(Side.RULES));
         Path ghostCi = cDir.resolve(SpecDiff.GHOST_CI);
         List<Path> specFiles = SpecDiff.specFiles(cDir);
-        List<String> texts = new ArrayList<>();
-        for (Path f : specFiles) {
-            texts.add(Files.readString(f, StandardCharsets.UTF_8));
-        }
-        List<String> types = SpecificationTypesCollector.collectUsedTypes(texts, structure.abstractMachineRoots());
-        SpecificationTypesCollector.writeTypesList(cDir.resolve(SpecificationTypesCollector.OUTPUT_FILE_NAME), types);
 
         List<Path> cFiles = CSourceFiles.list(cDir, ".c");
         Set<String> topLevelNames = new LinkedHashSet<>(structure.topLevelMachineNames());
@@ -145,7 +137,6 @@ public final class RulesSpecGenerator implements SpecGenerator {
                 importOrder,
                 ghostCi,
                 cFiles,
-                types,
                 specFiles.stream().map(p -> p.getFileName().toString()).toList(),
                 warnings,
                 null);

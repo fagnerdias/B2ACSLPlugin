@@ -109,4 +109,41 @@ class BxmlTypeRegistryTest {
             TupleCodomainTypeRegistry.bindForCurrentCall(null);
         }
     }
+
+    /**
+     * Os ids de {@code typref} valem por ficheiro: um nó de outro documento (a implementação
+     * traduzida com o contexto da abstração, como nos laços do P25) tem de ser resolvido no
+     * {@code <TypeInfos>} do seu próprio ficheiro, não no do registo que o contexto carrega.
+     */
+    @Test
+    void typrefOfAnotherDocumentResolvesInThatDocument() throws Exception {
+        Element abstractMachine = parseMachine(
+                "<Machine xmlns='https://www.atelierb.eu/Formats/bxml' name='Histograma'>"
+                        + "<TypeInfos>"
+                        + "<Type id='9'><Unary_Exp op='POW'><Binary_Exp op='*'>"
+                        + "<Id value='INTEGER'/><Id value='INTEGER'/></Binary_Exp></Unary_Exp></Type>"
+                        + "</TypeInfos>"
+                        + "</Machine>");
+        Element implementation = parseMachine(
+                "<Machine xmlns='https://www.atelierb.eu/Formats/bxml' name='Histograma_i'>"
+                        + "<Id value='dd' typref='9'/>"
+                        + "<TypeInfos><Type id='9'><Id value='COR'/></Type></TypeInfos>"
+                        + "</Machine>");
+        Element dd = (Element) implementation.getElementsByTagNameNS("*", "Id").item(0);
+        BxmlTypeRegistry abstractTypes = BxmlTypeRegistry.fromMachine(abstractMachine);
+
+        assertEquals("COR", abstractTypes.rawTypeOf(dd));
+        assertEquals("integer", abstractTypes.variableLogicTypeOf(dd));
+        assertEquals(
+                "Relation<integer,integer>",
+                abstractTypes.ofNode(abstractMachine).variableLogicTypeOf(
+                        withTypref(abstractMachine, "9")));
+    }
+
+    private static Element withTypref(Element machine, String typref) {
+        Element id = machine.getOwnerDocument().createElementNS(machine.getNamespaceURI(), "Id");
+        id.setAttribute("typref", typref);
+        machine.appendChild(id);
+        return id;
+    }
 }

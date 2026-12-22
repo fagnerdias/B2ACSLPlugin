@@ -107,20 +107,39 @@ public record BxmlAnnotationScope(Kind kind, Set<String> outputParams, Set<Strin
      * para uma saída, ou o próprio nome.
      */
     public String helperArg(String paramName) {
+        return helperArg(paramName, java.util.function.UnaryOperator.identity());
+    }
+
+    /**
+     * Como {@link #helperArg(String)}, com o nome lógico do argumento dado por {@code logicalName}
+     * (a tabela de símbolos do projeto); dentro de um corpo de helper o argumento é o parâmetro de
+     * mesmo nome B, sem troca.
+     */
+    public String helperArg(String paramName, java.util.function.UnaryOperator<String> logicalName) {
         if (paramName.endsWith(PRE_STATE_PARAM_SUFFIX) && paramName.length() > PRE_STATE_PARAM_SUFFIX.length()) {
             String base = paramName.substring(0, paramName.length() - PRE_STATE_PARAM_SUFFIX.length());
-            return kind == Kind.HELPER_BODY ? paramName : preStateTerm(base);
+            return kind == Kind.HELPER_BODY ? paramName : preStateTerm(logicalName.apply(base));
         }
-        return render(paramName, paramName, false);
+        return render(paramName, kind == Kind.HELPER_BODY ? paramName : logicalName.apply(paramName), false);
     }
 
     /** Lista de argumentos ({@link #helperArg}) separada por vírgula. */
     public String helperArgs(java.util.List<String> paramNames) {
+        return helperArgs(paramNames, java.util.function.UnaryOperator.identity());
+    }
+
+    /** Lista de argumentos ({@link #helperArg(String, java.util.function.UnaryOperator)}). */
+    public String helperArgs(java.util.List<String> paramNames, java.util.function.UnaryOperator<String> logicalName) {
         java.util.List<String> out = new java.util.ArrayList<>(paramNames.size());
         for (String n : paramNames) {
-            out.add(helperArg(n));
+            out.add(helperArg(n, logicalName));
         }
         return String.join(", ", out);
+    }
+
+    /** Corpo de função lógica/axioma gerado (os nomes livres são parâmetros). */
+    public boolean inHelperBody() {
+        return kind == Kind.HELPER_BODY;
     }
 
     /** O valor de {@code acsl} no estado de entrada da função, na forma que este escopo aceita. */

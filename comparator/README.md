@@ -48,7 +48,7 @@ flowchart TB
         FCR["FramaCRunner<br/>verifyWithReport() / orderAcslFilesForImport()"]
     end
     subgraph TRANSLATE["translate"]
-        TR["AcslGenerator, SpecificationTypesCollector"]
+        TR["AcslGenerator, LibManifest"]
         LIB[("lib/ — submodule<br/>ACSL2BMethodLib")]
     end
     subgraph CORE["core"]
@@ -77,10 +77,9 @@ flowchart TB
    - runs `java -jar rules/dist/b2acsl.jar <bdp> <lang/c>` as a subprocess, which keeps the OSGi/EMF/ATL classes off the plugin's classpath;
    - collects the `AVISO:` warnings, which mark B constructs the ATL rules do not support yet;
    - copies the B2ACSLLib into `lang/c/import/`;
-   - writes `specification_types.txt`;
    - computes the same import order from the same BXML graphs.
 4. **Snapshot.** Each side copies its specification files to `<side>/spec/` before verification, because verification may rename symbols in place.
-5. **Verification.** `SharedVerifier` builds one set of `WpOptions` and calls `FramaCRunner.verifyWithReport(...)`. That runs `-acsl-import` → `merged_code.c` post-processing → `-wp`, and the structured result is written to `<side>/side-result.json`.
+5. **Verification.** `SharedVerifier` builds one set of `WpOptions` and calls `FramaCRunner.verifyWithReport(...)`. That runs `-acsl-import` → `merged_code.c` post-processing → `-wp`, and the structured result is written to `<side>/side-result.json`. The post-processing instantiates the generic library from the calls in the merged code itself (`LibInstantiator`), so both sides get their instances by the same rule.
 6. **Comparison.** `SpecDiff` compares the two snapshots and `report.json` is written. After each example, `summary.json` is rewritten, and `HtmlReport` renders the HTML pages from the JSON files.
 
 Each side runs in its own JVM, just as the plugin does in a normal run, so static state of the translator never leaks between sides or examples. The sides run one after the other, so the provers never compete for CPU.
@@ -214,6 +213,6 @@ The pages are self-contained (inline CSS and JavaScript, no network access), so 
 ## Threats to validity
 
 - **Shared post-processing.** The 16 `merged_code.c` post-processing stages of `FramaCRunner` were written for the plugin's output: ghost patterns, the `dummy_` prefix, and so on. B2ACSLRules mimics that output on purpose and already depended on these stages before this module existed. Still, a difference in WP results may come from a stage that does not recognize a form produced by the rules translator, rather than from the meaning of the specification. Inspect `<side>/lang/c/merged_code.c` in that case.
-- **Library include table.** The ATL rules choose which library files to include from a hand-written table (`libTable` in `BXML2ACSL.atl`). That table follows B2ACSLRules' own copy of the library, not the plugin's.
+- **Library include table.** Both sides read the same library data: the plugin's manifest (`lib_manifest.json`), from which `make lib-manifest` also writes B2ACSLRules' `LibManifest.atl` and `LibGrafo.java`. The plugin resolves an overloaded library name (`equals`, `first`) by the types at each call; the rules translator picks the overload from the construct it emits. When the plugin cannot type a call, it keeps every overload, so its include list can be longer.
 - **Form or meaning is decided by rewriting, not by proof.** Two clauses are "same meaning" only when the rules above make their atoms equal, so that category is sound with respect to those rules (`set-equality` relies on B's set semantics, not on an axiom of B2ACSLLib). "Different meaning" also holds equivalences the rules cannot see, such as helper functions numbered differently on each side (`sigma_func01` against `sigma_func02`) or the same fact encoded differently (`IS_VALID(d, m, a)` against `function_apply(IS_VALID, couple(couple(d, m), a))`).
 - **Fresh runs.** Every workspace starts empty. So the plugin side shows how the plugin behaves on a first run, without `.acsl` files left in `lang/c` by an earlier run.

@@ -26,6 +26,13 @@
       <groupId>com.example</groupId>
       <artifactId>b2acsl-translate</artifactId>
     </dependency>
+
+    <!-- JUnit 5: testes unitários em src/test/java -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>

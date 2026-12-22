@@ -30,8 +30,9 @@ import com.example.analysis.LoopUnrollLevelEstimator;
 import com.example.ui.WpOptionsDialog.WpOptions;
 
 /**
- * Invocação do Frama-C ({@code -acsl-import} + {@code -wp}), com retry de auto-cura para colisões
- * de palavra reservada e execução opcional por-operação. Extraído de {@code B2ACSLPipeline}
+ * Invocação do Frama-C ({@code -acsl-import} + {@code -wp}) e execução opcional por-operação. Os
+ * nomes que colidiriam com palavras reservadas já saem com {@code _b} da tabela de símbolos
+ * (AcslReservedWords, no translate). Extraído de {@code B2ACSLPipeline}
  * (WMC=607) por extract-class puro: nenhuma linha de lógica mudou, só o arquivo em que vive.
  *
  * <p>Classe {@code public} (ao contrário do resto deste pacote, pensado só para uso interno entre
@@ -60,15 +61,18 @@ public final class FramaCRunner {
     private static final Pattern ACSL_OPERATION_CONTRACT_FUNCTION =
             Pattern.compile("(?m)^\\s*function\\s+([A-Za-z_]\\w*)\\s*:");
 
-    private static String abstractMachineNameFromCFile(Path cFile) {
+    /**
+     * A raiz abstrata do componente que gerou {@code cFile}, pelo grafo de componentes da pasta
+     * {@code bdp} do projeto ({@link BxmlComponentGraph#forCDir}): o Atelier B nomeia o {@code .c}
+     * pela implementação ({@code ContextI.c}, {@code Foo_i.c}) e o {@code .acsl} sai com o nome da
+     * raiz. Sem componente com esse nome, o próprio nome do ficheiro.
+     */
+    private static String abstractMachineNameFromCFile(Path cFile, Path cDir) {
         String base = cFile.getFileName().toString();
         if (base.endsWith(".c")) {
             base = base.substring(0, base.length() - 2);
         }
-        if (base.endsWith("_i") || base.endsWith("_r")) {
-            return base.substring(0, base.length() - 2);
-        }
-        return base;
+        return com.example.bxml.BxmlComponentGraph.forCDir(cDir).rootOfCFile(cFile).orElse(base);
     }
 
     /**
@@ -76,7 +80,8 @@ public final class FramaCRunner {
      * {@code acslImportFiles}, em vez da ordem alfabética de {@link #findCFiles}. Máquinas sem
      * posição conhecida em {@code acslImportFiles} mantêm a ordem relativa original (sort estável).
      */
-    private static List<Path> orderCFilesByAcslImportOrder(List<Path> cFiles, List<Path> acslImportFiles) {
+    private static List<Path> orderCFilesByAcslImportOrder(
+            List<Path> cFiles, List<Path> acslImportFiles, Path cDir) {
         Map<String, Integer> rank = new HashMap<>();
         for (int i = 0; i < acslImportFiles.size(); i++) {
             String fileName = acslImportFiles.get(i).getFileName().toString();
@@ -87,109 +92,8 @@ public final class FramaCRunner {
         List<Path> ordered = new ArrayList<>(cFiles);
         ordered.sort(
                 Comparator.comparingInt(
-                        (Path p) -> rank.getOrDefault(abstractMachineNameFromCFile(p), Integer.MAX_VALUE)));
+                        (Path p) -> rank.getOrDefault(abstractMachineNameFromCFile(p, cDir), Integer.MAX_VALUE)));
         return ordered;
-    }
-
-    /**
-     * Palavras que o próprio B2ACSL usa estruturalmente no formato intermédio {@code function X:
-     * contract: requires …; ensures …;} passado ao {@code -acsl-import} (e nos blocos {@code
-     * axiomatic}/{@code ghost} gerados), MAIS os tipos genéricos fundamentais da B2ACSLLib
-     * ({@code Set}/{@code Tuple}/{@code Relation}/{@code Function} de {@code types.acsl} e os
-     * equivalentes {@code D}-prefixados do universo ghost isolado). Se o token reportado como erro
-     * de sintaxe for um destes, a colisão não é curável por renomeação simples: renomear uma
-     * palavra estrutural quebraria o próprio formato intermédio, e renomear um tipo da lib nunca
-     * corrige nada (o erro real é outro — ex. a gramática restrita de {@code \exists}/{@code
-     * \forall} dentro do bloco {@code function X: contract:} só aceita tipos escalares embutidos,
-     * nunca um identificador de tipo definido pelo utilizador, genérico ou não) — só produz
-     * ficheiros corrompidos após as 5 tentativas (ex.: {@code Function_b_b_b_b_b}), mascarando a
-     * mensagem de erro original do Frama-C que apontava a causa real.
-     */
-    private static final Set<String> PROTECTED_ACSL_STRUCTURAL_WORDS =
-            Set.of(
-                    "requires", "ensures", "assigns", "contract", "function", "at", "assert",
-                    "ghost", "loop", "invariant", "variant", "axiom", "axiomatic", "predicate",
-                    "logic", "type", "include", "behavior", "reads", "admit", "lemma", "assumes",
-                    "return",
-                    "Set", "Tuple", "Relation", "Function", "DSet", "DTuple", "DRelation");
-
-    /** Casa {@code [acsl-import] ficheiro:linha: User Error: [Syntax error] <token>.} no output do Frama-C. */
-    private static final Pattern ACSL_IMPORT_SYNTAX_ERROR_TOKEN =
-            Pattern.compile("\\[acsl-import\\][^\\n]*\\[Syntax error\\]\\s*([A-Za-z_]\\w*)\\s*\\.");
-
-    private static String extractAcslImportSyntaxErrorToken(String framaCOutput) {
-        if (framaCOutput == null) {
-            return null;
-        }
-        Matcher m = ACSL_IMPORT_SYNTAX_ERROR_TOKEN.matcher(framaCOutput);
-        return m.find() ? m.group(1) : null;
-    }
-
-    /**
-     * Renomeia (fronteira de palavra, sufixo {@code _b}) todas as ocorrências de {@code badToken}
-     * nos {@code .acsl} importados e no {@code ghost_operations.ci} — identificador B (variável,
-     * parâmetro, …) que colide com uma palavra reservada do ACSL (ex.: {@code set}).
-     */
-    private static void renameReservedWordCollision(List<Path> acslImportFiles, Path ghostCi, String badToken)
-            throws IOException {
-        Pattern wordPattern =
-                Pattern.compile("(?<![A-Za-z0-9_])" + Pattern.quote(badToken) + "(?![A-Za-z0-9_])");
-        String replacement = badToken + "_b";
-        List<Path> targets = new ArrayList<>(acslImportFiles);
-        if (ghostCi != null && Files.isRegularFile(ghostCi)) {
-            targets.add(ghostCi);
-        }
-        for (Path p : targets) {
-            if (p == null || !Files.isRegularFile(p)) {
-                continue;
-            }
-            String text = Files.readString(p, StandardCharsets.UTF_8);
-            String renamed = wordPattern.matcher(text).replaceAll(Matcher.quoteReplacement(replacement));
-            if (!renamed.equals(text)) {
-                Files.writeString(p, renamed, StandardCharsets.UTF_8);
-            }
-        }
-    }
-
-    /**
-     * Igual a {@link #renameReservedWordCollision}, mas restrito ao texto dentro de blocos {@code
-     * /*@ ... *&#47;} de {@code mergedCode} — nunca ao C "puro" fora deles. Necessário porque
-     * {@code badToken} pode coincidir com um tipo C legítimo já usado, sem relação com a colisão,
-     * nas partes não-ACSL do próprio {@code mergedCode} (ex.: {@code uint16_t} do {@code stdint.h}
-     * colidindo com um conjunto B do mesmo nome): um rename cego no ficheiro inteiro reescreveria
-     * também essas declarações C reais, quebrando a compilação. Ver {@link
-     * #renameReservedWordCollision} para o motivo de existir esta 2ª passada.
-     */
-    private static void renameReservedWordCollisionInAcslCommentsOnly(Path mergedCode, String badToken)
-            throws IOException {
-        if (mergedCode == null || !Files.isRegularFile(mergedCode)) {
-            return;
-        }
-        Pattern wordPattern =
-                Pattern.compile("(?<![A-Za-z0-9_])" + Pattern.quote(badToken) + "(?![A-Za-z0-9_])");
-        String replacement = badToken + "_b";
-        String text = Files.readString(mergedCode, StandardCharsets.UTF_8);
-        List<AcsCommentSpan> spans = AcslCommentSpanScanner.findAllAcsCommentSpans(text);
-        if (spans.isEmpty()) {
-            return;
-        }
-        StringBuilder rebuilt = new StringBuilder(text.length());
-        int last = 0;
-        boolean changed = false;
-        for (AcsCommentSpan span : spans) {
-            rebuilt.append(text, last, span.start);
-            String renamedSpan =
-                    wordPattern.matcher(span.text).replaceAll(Matcher.quoteReplacement(replacement));
-            if (!renamedSpan.equals(span.text)) {
-                changed = true;
-            }
-            rebuilt.append(renamedSpan);
-            last = span.end;
-        }
-        rebuilt.append(text, last, text.length());
-        if (changed) {
-            Files.writeString(mergedCode, rebuilt.toString(), StandardCharsets.UTF_8);
-        }
     }
 
     /**
@@ -273,7 +177,7 @@ public final class FramaCRunner {
             List<Path> topLevelAcslFiles,
             List<Path> allAcslFiles)
             throws IOException {
-        String machine = abstractMachineNameFromCFile(cFile);
+        String machine = abstractMachineNameFromCFile(cFile, acslDir);
         Path own = acslDir.resolve(machine + ".acsl");
         if (Files.isRegularFile(own)) {
             if (isDependencyOnlyMachine(machine, seesGraph, importsGraph)) {
@@ -314,38 +218,23 @@ public final class FramaCRunner {
      *   <li>-&gt; 9. Limpeza/transformação de construções ghost (ver {@link GhostMergedCodeCleanup}
      *       para o porquê de viverem numa classe dedicada).
      *   <li>Anexa lemas da biblioteca ACSL permitidos ao fim do ficheiro.
-     *   <li>Fase A do plano de padronização de ordem de axiomáticas: reorganiza o conteúdo ACSL
-     *       seguro de mover em 3 regiões contíguas (TIPO, ASSINATURA+MISTO, AXIOMA), substituindo
-     *       por classificação de CONTEÚDO a heurística de NOME que os passes antigos usavam. Blocos
-     *       ligados a memória (NOME{L}= ou "reads GLOBAL;") e tudo que os referencia
-     *       transitivamente ficam de fora, exatamente onde já estão (ver
-     *       AxiomaticTierSorter#computeTransitivelyAnchoredExclusions). Fase B do plano: os passes
-     *       antigos que este passe único substitui — MergedCodeStructuralPlacement#
-     *       moveNewTypesAxiomaticBlockAfterPreamble/#moveTupleCodomainAxiomaticBlocksAfterNewTypes,
-     *       LibAxiomaticBlockReorderer#reorderLibAxiomaticBlocksPerAcslLibIncludesOrder (8
-     *       sub-passes) e LemmaLibraryFilter#ensureSequenceListToFunctionDeclBeforeFirstUse — foram
-     *       retirados daqui após validação (suite completa de 17 exemplos sem regressão, ver
-     *       plans/execute-o-projeto-cv-sets-squishy-patterson.md). MemoryDependentBlockReorderer
-     *       (item 16) mantém-se: ortogonal, trata blocos {L}= entre si e face aos seus globais C,
-     *       fora do âmbito deste sort.
-     *   <li>-&gt; 15. Monomorphização/renomeação/normalização de blocos {@code axiomatic}
-     *       genéricos para tipos concretos da especificação.
-     *   <li>Última etapa: várias transformações acima (ex. item 9,
-     *       placeGhostOperationSpecsAboveFunctions) fazem a SUA PRÓPRIA remoção do prefixo
-     *       "dummy_" ao inserir texto lido diretamente de ghost_operations.ci — mas nenhuma
-     *       reintroduz uma palavra reservada já curada por {@link #renameReservedWordCollision}: a
-     *       reaplicação dessa cura (self-healing de colisão com palavra reservada) acontece em
-     *       {@link #runFramaC}, DEPOIS desta cadeia, não como uma etapa dela.
+     *   <li>Instanciação da biblioteca pelas chamadas ({@link LibInstantiator}): cada chamada a um
+     *       símbolo genérico, tipada a partir das declarações do próprio merged code, gera a
+     *       instância da declaração e dos axiomas que ela dispara; os sinônimos genéricos usados com
+     *       tipos fechados viram aliases monomórficos.
+     *   <li>Ordem pelo grafo de dependência ({@link MergedCodeOrderer}): cada bloco lógico vem
+     *       depois do que declara os nomes que ele usa (blocos lógicos e globais C) e antes de quem
+     *       usa os nomes dele; as unidades C ficam na ordem do Frama-C.
      * </ol>
      */
     private static final List<MergedCodePostProcessingStage> MERGED_CODE_POST_PROCESSING_STAGES =
             List.of(
                     ctx ->
                             GhostMergedCodeCleanup.spliceAnySubMarkerSpecsFromGhostCi(
-                                    ctx.mergedC(), ctx.ghostCi()),
+                                    ctx.mergedC(), ctx.ghostCi(), ctx.ghostNames()),
                     ctx -> MergedCodeStructuralPlacement.stripLeadingFramaCNonCOutput(ctx.mergedC()),
                     ctx -> GhostMergedCodeCleanup.removeGhostPatternAxiomaticBlocks(ctx.mergedC()),
-                    ctx -> GhostMergedCodeCleanup.stripDummyPrefixFromMergedCode(ctx.mergedC()),
+                    ctx -> GhostMergedCodeCleanup.stripDummyPrefixFromMergedCode(ctx.mergedC(), ctx.ghostNames()),
                     ctx ->
                             GhostMergedCodeCleanup.insertGhostVariableDeclarationsFromGhostCi(
                                     ctx.mergedC(), ctx.ghostCi()),
@@ -354,24 +243,13 @@ public final class FramaCRunner {
                     ctx -> GhostMergedCodeCleanup.addParenthesesToVoidGhostCalls(ctx.mergedC()),
                     ctx ->
                             GhostMergedCodeCleanup.placeGhostOperationSpecsAboveFunctions(
-                                    ctx.mergedC(), ctx.ghostCi()),
+                                    ctx.mergedC(), ctx.ghostCi(), ctx.ghostNames()),
                     ctx -> GhostMergedCodeCleanup.liftPureGhostEnsuresToOperationContracts(ctx.mergedC()),
                     ctx ->
                             LemmaLibraryFilter.appendLemmasAcslLibToMergedEnd(
                                     ctx.mergedC(), ctx.allowedLibSymbolsForLemmas()),
-                    ctx -> AxiomaticTierSorter.sortIntoThreeTiers(ctx.mergedC()),
-                    ctx ->
-                            SpecificationAxiomaticInstantiator.monomorphizeGenericAcslBlocks(
-                                    ctx.mergedC(), ctx.specificationUsedTypes()),
-                    ctx ->
-                            SpecificationAxiomaticInstantiator.renameParameterizedTypesToConcrete(
-                                    ctx.mergedC(), ctx.specificationUsedTypes()),
-                    ctx ->
-                            SpecificationAxiomaticInstantiator.normalizeLegacyMachineTypeIdentifiers(
-                                    ctx.mergedC()),
-                    ctx ->
-                            MemoryDependentBlockReorderer.moveMemoryDependentVariableBlocksAfterTheirGlobals(
-                                    ctx.mergedC()));
+                    ctx -> LibInstantiator.instantiate(ctx.mergedC()),
+                    ctx -> MergedCodeOrderer.order(ctx.mergedC()));
 
     private static void runMergedCodePostProcessingStages(MergedCodeContext ctx) throws IOException {
         for (MergedCodePostProcessingStage stage : MERGED_CODE_POST_PROCESSING_STAGES) {
@@ -387,7 +265,6 @@ public final class FramaCRunner {
             BxmlImportsGraph importsGraph,
             List<Path> cFiles,
             Path cDir,
-            List<String> specificationUsedTypes,
             WpOptions wpOptions,
             String projectName)
             throws IOException, InterruptedException {
@@ -407,7 +284,7 @@ public final class FramaCRunner {
                         topLevelAcslFiles,
                         allAcslFiles);
         Path ghostCi = GhostOperationsCiGenerator.targetPath(cDir);
-        return verify(acslImportFiles, ghostCi, cFiles, cDir, specificationUsedTypes, wpOptions, projectName);
+        return verify(acslImportFiles, ghostCi, cFiles, cDir, wpOptions, projectName);
     }
 
     /**
@@ -429,8 +306,6 @@ public final class FramaCRunner {
      *     {@code acslFiles}
      * @param cDir diretório de trabalho — onde {@code merged_code.c} é escrito e onde o {@code -wp}
      *     corre
-     * @param specificationUsedTypes tipos genéricos usados na especificação (para a
-     *     monomorphização de blocos {@code axiomatic} genéricos em {@code merged_code.c})
      * @param wpOptions opções de {@code -wp} (prover, timeouts por-goal e por-função, etc.)
      * @param projectName nome do projeto, só para os relatórios/diálogos de progresso
      * @return código de saída: {@code 0} sucesso, {@code 4} sem {@code .acsl} para importar, {@code
@@ -442,7 +317,6 @@ public final class FramaCRunner {
             Path ghostCi,
             List<Path> cFiles,
             Path cDir,
-            List<String> specificationUsedTypes,
             WpOptions wpOptions,
             String projectName)
             throws IOException, InterruptedException {
@@ -451,7 +325,6 @@ public final class FramaCRunner {
                         ghostCi,
                         cFiles,
                         cDir,
-                        specificationUsedTypes,
                         wpOptions,
                         projectName,
                         true)
@@ -510,8 +383,7 @@ public final class FramaCRunner {
             List<Path> acslFiles,
             Path ghostCi,
             List<Path> cFiles,
-            Path cDir,
-            List<String> specificationUsedTypes)
+            Path cDir)
             throws IOException, InterruptedException {
         Path mergedCode = cDir.resolve(MERGED_CODE_FILE_NAME);
         if (cFiles == null || cFiles.isEmpty()) {
@@ -553,69 +425,28 @@ public final class FramaCRunner {
         // -acsl-import, em vez da ordem dada por cFiles: senão, os globais C de uma máquina
         // "vista"/"importada" (ex.: main_fuel) podem acabar impressos DEPOIS da função de outra
         // máquina que a usa (ex.: entry_point), e nenhum reordenamento de comentários ACSL
-        // (MemoryDependentBlockReorderer.moveMemoryDependentVariableBlocksAfterTheirGlobals) resolve isso — a própria função C
-        // já está na ordem errada.
-        for (Path cFile : orderCFilesByAcslImportOrder(cFiles, acslImportFiles)) {
+        // (MergedCodeOrderer) resolve isso — a própria função C já está na ordem errada.
+        for (Path cFile : orderCFilesByAcslImportOrder(cFiles, acslImportFiles, cDir)) {
             importCmd.add(cFile.toString());
         }
         importCmd.add("-print");
         importCmd.add("-no-unicode");
         System.out.println("[B2ACSL] Frama-C acsl-import: " + String.join(" ", importCmd));
 
-        // Alguns identificadores B (ex.: uma variável abstrata chamada "set") coincidem com
-        // palavras reservadas do ACSL — o -acsl-import falha com "[Syntax error] <token>.". Em vez
-        // de manter uma lista estática (sempre incompleta) de palavras reservadas, deteta-se o
-        // token exato reportado pelo próprio Frama-C, renomeia-se (sufixo "_b") em todos os .acsl
-        // importados e no ghost_operations.ci, e tenta-se de novo — self-healing, sem risco de
-        // adivinhar mal a lista. Só NÃO se tenta curar se o token colidir for uma das palavras
-        // estruturais que o próprio B2ACSL usa (requires/ensures/logic/…): renomeá-las corromperia
-        // o formato intermédio que o -acsl-import espera.
-        int importExitCode = -1;
-        // Tokens curados nesta ronda (ex.: "set"): ghost_operations.ci normalmente só tem a forma
-        // "dummy_set" (não colide), mas stripDummyPrefixFromMergedCode remove o prefixo "dummy_"
-        // DEPOIS do -acsl-import já ter passado, reintroduzindo a mesma palavra reservada de forma
-        // crua em merged_code.c — o -wp (invocação Frama-C separada) volta a rejeitá-la, só que com
-        // uma mensagem que já não nomeia o token ("unexpected token ','"). Por isso lembra-se aqui
-        // cada token curado para reaplicar a mesma renomeação já feita nos .acsl, depois do strip.
-        Set<String> healedReservedWords = new LinkedHashSet<>();
-        String importOutput = "";
-        for (int attempt = 0; attempt < 5; attempt++) {
-            ProcessBuilder importPb = new ProcessBuilder(importCmd);
-            importPb.directory(cDir.toFile());
-            importPb.redirectOutput(mergedCode.toFile());
-            importPb.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-            Process pImport = importPb.start();
-            boolean importOk = pImport.waitFor(120, TimeUnit.SECONDS);
-            if (!importOk) {
-                pImport.destroyForcibly();
-                return new MergeOutcome(
-                        5, VerificationStatus.IMPORT_TIMEOUT, mergedCode, String.join(" ", importCmd), "");
-            }
-            importExitCode = pImport.exitValue();
-            if (importExitCode == 0) {
-                break;
-            }
-            importOutput =
-                    Files.isRegularFile(mergedCode)
-                            ? Files.readString(mergedCode, StandardCharsets.UTF_8)
-                            : "";
-            String badToken = extractAcslImportSyntaxErrorToken(importOutput);
-            if (badToken == null || PROTECTED_ACSL_STRUCTURAL_WORDS.contains(badToken)) {
-                return new MergeOutcome(
-                        importExitCode, VerificationStatus.IMPORT_ERROR, mergedCode,
-                        String.join(" ", importCmd), importOutput);
-            }
-            System.out.println(
-                    "[B2ACSL] '"
-                            + badToken
-                            + "' colide com palavra reservada do ACSL; renomeando para '"
-                            + badToken
-                            + "_b' em todos os .acsl importados e tentando novamente...");
-            renameReservedWordCollision(acslImportFiles, ghostCi, badToken);
-            healedReservedWords.add(badToken);
+        ProcessBuilder importPb = new ProcessBuilder(importCmd);
+        importPb.directory(cDir.toFile());
+        importPb.redirectOutput(mergedCode.toFile());
+        importPb.redirectError(ProcessBuilder.Redirect.INHERIT);
+        Process pImport = importPb.start();
+        if (!pImport.waitFor(120, TimeUnit.SECONDS)) {
+            pImport.destroyForcibly();
+            return new MergeOutcome(
+                    5, VerificationStatus.IMPORT_TIMEOUT, mergedCode, String.join(" ", importCmd), "");
         }
+        int importExitCode = pImport.exitValue();
         if (importExitCode != 0) {
+            String importOutput =
+                    Files.isRegularFile(mergedCode) ? Files.readString(mergedCode, StandardCharsets.UTF_8) : "";
             return new MergeOutcome(
                     importExitCode, VerificationStatus.IMPORT_ERROR, mergedCode,
                     String.join(" ", importCmd), importOutput);
@@ -623,18 +454,9 @@ public final class FramaCRunner {
 
         // Cadeia ordenada de pós-processamento de merged_code.c — ver
         // MERGED_CODE_POST_PROCESSING_STAGES para a lista nomeada e comentada de cada etapa.
+        GhostNameResolver ghostNames = GhostNameResolver.standard();
         runMergedCodePostProcessingStages(
-                new MergedCodeContext(
-                        mergedCode, ghostCi, specificationUsedTypes, allowedLibSymbolsForLemmas));
-        // Última etapa: várias transformações da cadeia acima (ex.
-        // placeGhostOperationSpecsAboveFunctions) fazem a SUA PRÓPRIA remoção do prefixo "dummy_"
-        // ao inserir texto lido diretamente de ghost_operations.ci, reintroduzindo tarde uma
-        // palavra reservada do ACSL (ex. "dummy_set" → "set") já curada mais cedo no .acsl fonte.
-        // Reaplica-se aqui, no fim, para cobrir qualquer reintrodução independentemente de qual
-        // passo a causou.
-        for (String healed : healedReservedWords) {
-            renameReservedWordCollisionInAcslCommentsOnly(mergedCode, healed);
-        }
+                new MergedCodeContext(mergedCode, ghostCi, allowedLibSymbolsForLemmas, ghostNames));
         return new MergeOutcome(0, VerificationStatus.COMPLETED, mergedCode, String.join(" ", importCmd), "");
     }
 
@@ -650,14 +472,13 @@ public final class FramaCRunner {
             Path ghostCi,
             List<Path> cFiles,
             Path cDir,
-            List<String> specificationUsedTypes,
             WpOptions wpOptions,
             String projectName,
             boolean showReportDialog)
             throws IOException, InterruptedException {
         VerificationReportData reportData = new VerificationReportData();
         long wpStartNanos = System.nanoTime();
-        MergeOutcome merge = buildMergedCode(acslFiles, ghostCi, cFiles, cDir, specificationUsedTypes);
+        MergeOutcome merge = buildMergedCode(acslFiles, ghostCi, cFiles, cDir);
         Path mergedCode = merge.mergedCode();
         if (merge.status() == VerificationStatus.IMPORT_ERROR) {
             PreVerificationErrorDialog.show(
