@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * {@link GhostTypes}: o tipo do universo ghost isolado a partir do tipo real, num só lugar — D-tipos
- * em toda profundidade, alias de relação pelo par que o gerou, sem tipo por omissão.
+ * em toda profundidade, sem tipo por omissão.
  */
 class GhostTypesTest {
 
@@ -31,16 +31,18 @@ class GhostTypesTest {
     }
 
     @Test
-    void registeredRelationAliasExpandsByItsPair() {
-        TupleCodomainTypeRegistry.registerPair("Relation_ghost_types_test", "integer", "Tuple<integer,integer>");
-        assertEquals("DRelation<integer, DTuple<integer, integer> >", GhostTypes.of("Relation_ghost_types_test"));
+    void tableRelationBecomesDRelationOfDTuple() {
+        // tabela 2D (common_subsequence: best : (0..R)*(0..C) --> NAT), na forma genérica
+        assertEquals("DRelation<DTuple<integer,integer>,integer>",
+                GhostTypes.of("Function<Tuple<integer,integer>,integer>"));
+        assertEquals("DRelation<integer,DSet<integer> >", GhostTypes.of("Relation<integer,Set<integer> >"));
     }
 
     @Test
-    void unknownAliasOrEmptyTypeIsUnsupportedWithWarning() {
+    void emptyTypeIsUnsupportedWithWarning() {
         TranslationWarnings.reset();
-        assertTrue(Unsupported.in(GhostTypes.of("Function_never_registered")));
         assertTrue(Unsupported.in(GhostTypes.of(null)));
-        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("Function_never_registered")));
+        assertTrue(Unsupported.in(GhostTypes.of(" ")));
+        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("tipo lógico vazio")));
     }
 }

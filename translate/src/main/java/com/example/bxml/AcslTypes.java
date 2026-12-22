@@ -1,7 +1,6 @@
 package com.example.bxml;
 
 import java.util.Map;
-import java.util.function.BinaryOperator;
 
 /**
  * Tipos ACSL de um {@link BType} (eixo E6), num só lugar e pela árvore do tipo:
@@ -12,47 +11,46 @@ import java.util.function.BinaryOperator;
  *       singleton(..)}, {@code cartesian_product(.., ..)}).</li>
  * </ul>
  * Conjunto diferido ou enumerado é {@code integer}; registo é o sentinela {@code struct} (espelhos
- * por campo). Uma relação que não é das três instanciações genéricas de {@code types.acsl} ({@code
- * Relation<integer,integer>}, {@code <integer,boolean>}, {@code <boolean,integer>}) é registada
- * pelo {@code registrar} como alias próprio da máquina.
+ * por campo). Toda relação é a instanciação genérica de {@code types.acsl} ({@link #relationType}).
  */
 public final class AcslTypes {
 
     private AcslTypes() {}
 
-    /**
-     * Tipo {@code logic} de {@code t}; {@code registrar(domínio, codomínio)} devolve o nome do alias
-     * de uma relação não genérica.
-     */
-    public static String logicType(BType t, BinaryOperator<String> registrar) {
+    /** Tipo {@code logic} de {@code t}. */
+    public static String logicType(BType t) {
         return switch (t) {
             case BType.Scalar s -> scalar(s);
             case BType.Named n -> "integer";
             case BType.Struct s -> "struct";
             case BType.Pow p -> switch (p.element()) {
-                case BType.Product pr -> relationType(pr.left(), pr.right(), registrar);
-                case BType.Pow inner -> BxmlTypeRegistry.wrapSetType(logicType(inner, registrar));
+                case BType.Product pr -> relationType(pr.left(), pr.right());
+                case BType.Pow inner -> BxmlTypeRegistry.wrapSetType(logicType(inner));
                 default -> "Set<" + part(p.element()) + ">";
             };
             case BType.Product p -> {
-                String next = logicType(p.right(), registrar);
-                yield "Tuple<" + logicType(p.left(), registrar) + ", " + next + (next.endsWith(">") ? " " : "") + ">";
+                String next = logicType(p.right());
+                yield "Tuple<" + logicType(p.left()) + ", " + next + (next.endsWith(">") ? " " : "") + ">";
             }
             case BType.Unknown u -> unsupported(u);
         };
     }
 
     /**
-     * Relação de {@code left} em {@code right}: genérica para as três instanciações de {@code
-     * types.acsl}, senão o alias registado.
+     * Relação de {@code left} em {@code right}: sempre a instanciação genérica de {@code types.acsl}
+     * ({@code type Relation<A,B> = Set<Tuple<A,B> >;}), qualquer que seja o par — {@code
+     * Relation<Tuple<integer,integer>,integer>} para uma tabela 2D, {@code
+     * Relation<integer,Set<integer> >}, {@code Relation<boolean,boolean>}. Um alias achatado por
+     * máquina ({@code Relation_Tuple_integer_integer_integer} num {@code <M>_tuple_types.acsl}) era
+     * declarado por CADA máquina que tocava o tipo, e a segunda declaração do mesmo nome era erro de
+     * sintaxe no {@code -acsl-import} (common_subsequence: CommonSubsequence e Systeme_, que a
+     * importa). A forma genérica é a do rules e é achatada uma só vez pelo {@code LibInstantiator}
+     * no {@code merged_code.c}; {@code >} adjacentes saem separados ({@code >>} é um token de shift).
      */
-    public static String relationType(BType left, BType right, BinaryOperator<String> registrar) {
+    public static String relationType(BType left, BType right) {
         String l = part(left);
         String r = part(right);
-        if (left.isAtomic() && right.isAtomic() && !("boolean".equals(l) && "boolean".equals(r))) {
-            return "Relation<" + l + "," + r + ">";
-        }
-        return registrar.apply(l, r);
+        return ("Relation<" + l + "," + r + ">").replaceAll(">(?=>)", "> ");
     }
 
     /** Tipo de uma parte de relação: {@code Tuple<A,B>} e {@code Set<..>} sem espaço após a vírgula. */

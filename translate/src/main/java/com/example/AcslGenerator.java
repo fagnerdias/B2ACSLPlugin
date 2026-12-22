@@ -293,7 +293,7 @@ public final class AcslGenerator {
          */
         StringBuilder deferredMergedVariableBlocks = new StringBuilder();
         List<BDefinitionsTranslator.ResolvedDefinition> bDefinitions = List.of();
-        com.example.bxml.TupleCodomainTypeRegistry tupleCodomainTypeRegistry;
+        com.example.bxml.AcslGenerationScope generationScope;
     }
 
     /**
@@ -340,12 +340,10 @@ public final class AcslGenerator {
         state.baseName = baseName;
         Path acslFile = outputDir.resolve(baseName + ".acsl");
         state.acslFile = acslFile;
-        // Âmbito desta chamada: tipos de codomínio-tupla (ver TupleCodomainTypeRegistry) descobertos
-        // ao inferir os tipos das variáveis desta máquina (mais abaixo) são escritos num .acsl
-        // próprio dela e incluídos localmente, perto do fim desta função — limpa aqui para não
+        // Âmbito desta chamada (registos de tipos por documento, sentinelas de struct): novo para não
         // herdar entradas de uma máquina anterior processada no mesmo processo.
-        state.tupleCodomainTypeRegistry = new com.example.bxml.TupleCodomainTypeRegistry();
-        com.example.bxml.TupleCodomainTypeRegistry.bindForCurrentCall(state.tupleCodomainTypeRegistry);
+        state.generationScope = new com.example.bxml.AcslGenerationScope();
+        com.example.bxml.AcslGenerationScope.bindForCurrentCall(state.generationScope);
         boolean libCarrier =
                 libIncludeCarrierMachineName != null
                         && !libIncludeCarrierMachineName.isBlank()
@@ -1024,8 +1022,7 @@ public final class AcslGenerator {
         // Set<A> genérico (ex.: Set<integer> no caso de domínio-conjunto) — -acsl-import só aceita
         // instanciação genérica concreta dentro de um ficheiro alcançado via include, nunca inline
         // num ficheiro de topo (confirmado empiricamente: "[Syntax error] <" na primeira ocorrência
-        // de "Set<" se deixado inline aqui — mesma restrição que TupleCodomainTypeRegistry já
-        // contorna para "type X = Y;"). Escreve num .acsl próprio da máquina; o include entra em
+        // de "Set<" se deixado inline aqui). Escreve num .acsl próprio da máquina; o include entra em
         // 'sb' nesta mesma posição (não no preâmbulo: o bloco referencia variáveis de estado só
         // declaradas ANTES deste ponto), antes ou depois do bloco lambda conforme a dependência
         // detectada acima.
@@ -1192,11 +1189,6 @@ public final class AcslGenerator {
             String libIncludeScanRootMachineName,
             String extraLibScanText)
             throws Exception {
-        // Tipos-tupla ANTES da varredura da lib: o corpo desta máquina já está gerado, e a
-        // varredura pode traduzir o BXML de outra máquina (quando o .acsl dela ainda não existe),
-        // registando os tipos-tupla DELA no registo ativo, que é o desta máquina — o ficheiro de
-        // tipos-tupla desta máquina passava a redeclarar tipos de outra (Syntax error no import).
-        String tupleTypesInclude = writeTupleTypesFileIfNeeded(state);
         LibIncludeResolution libResolution =
                 resolveLibIncludesAndDependencyScan(
                         state, seesGraph, importsGraph, libIncludeScanRootMachineName, extraLibScanText);
@@ -1207,19 +1199,8 @@ public final class AcslGenerator {
         boolean omitLibIncludesFromPreamble = state.omitLibIncludesFromPreamble;
 
         StringBuilder preambleIncludes = new StringBuilder();
-        // import/types.acsl PRIMEIRO: declara os tipos genéricos Set<A>/Tuple<A,B> em si (ver
-        // "axiomatic new_types" nesse ficheiro — "type Set<A>;"/"type Tuple<A,B>;", sem corpo). O
-        // ficheiro de tipos-tupla desta máquina só usa "Set<Tuple<...>>" já assumindo que ambos
-        // estão conhecidos — invertido, o front-end do acsl-import (mais estrito que o "-print" só
-        // do kernel, usado para verificar progresso durante o desenvolvimento) rejeita com
-        // "[Syntax error] <" logo no primeiro uso, por não saber ainda que "Set"/"Tuple" são
-        // genéricos (confirmado: isolar SÓ o alias mais antigo, já usado noutros exemplos, sem
-        // nenhum tipo introduzido por esta sessão, reproduz o mesmo erro na mesma posição).
         if (!omitLibIncludesFromPreamble && !libResolution.libIncludes().isEmpty()) {
             preambleIncludes.append(libResolution.libIncludes());
-        }
-        if (!tupleTypesInclude.isEmpty()) {
-            preambleIncludes.append(tupleTypesInclude);
         }
         appendAcslMachineIncludes(preambleIncludes, machineDependencyIncludes);
         if (!preambleIncludes.isEmpty()) {
@@ -1353,42 +1334,6 @@ public final class AcslGenerator {
         appendAcslMachineIncludes(legacy, seesIncludes);
         appendAcslMachineIncludes(legacy, importsIncludes);
         return legacy.toString();
-    }
-
-    /**
-     * Tipos de codomínio-tupla (ver TupleCodomainTypeRegistry/BxmlTypeRegistry#powCartesianProductToAcslRelationType)
-     * descobertos ao inferir os tipos das variáveis desta máquina — sem alias estático possível
-     * (explosão combinatória de tipo x aridade), escritos num .acsl próprio desta máquina e
-     * incluídos localmente (confirmado que -acsl-import aceita "type X = Y;" alcançado via
-     * include). Agrupados dentro de UM axiomatic block (em vez de declarações soltas): a
-     * impressão do Frama-C ("-acsl-import ... -print") reordena declarações "type X = Y;"
-     * soltas de forma NÃO DETERMINÍSTICA entre execuções (confirmado empiricamente: mesmo jar,
-     * mesmo input, Function_X às vezes impresso antes de Relation_X apesar do ficheiro-fonte
-     * sempre os ter na mesma ordem) — quando isso acontece, o Frama-C falha a unificar o
-     * sinónimo Function_X=Relation_X na resolução de sobrecarga de function_apply. Um
-     * axiomatic block imprime o seu conteúdo em ordem estável (como o "axiomatic new_types" da
-     * própria lib, nunca visto reordenado nas várias execuções desta sessão).
-     */
-    private static String writeTupleTypesFileIfNeeded(AcslGenerationState state) throws IOException {
-        Map<String, String> extraTupleTypes = state.tupleCodomainTypeRegistry.snapshotAndClear();
-        if (extraTupleTypes.isEmpty()) {
-            return "";
-        }
-        String baseName = state.baseName;
-        Path tupleTypesFile = state.outputDir.resolve(baseName + "_tuple_types.acsl");
-        StringBuilder tupleTypesContent = new StringBuilder();
-        tupleTypesContent.append("axiomatic ").append(baseName).append("_tuple_types {\n");
-        for (Map.Entry<String, String> e : extraTupleTypes.entrySet()) {
-            tupleTypesContent
-                    .append("  type ")
-                    .append(e.getKey())
-                    .append(" = ")
-                    .append(e.getValue())
-                    .append(";\n");
-        }
-        tupleTypesContent.append("}\n");
-        Files.writeString(tupleTypesFile, tupleTypesContent.toString());
-        return "include \"" + baseName + "_tuple_types.acsl\";\n";
     }
 
     /**

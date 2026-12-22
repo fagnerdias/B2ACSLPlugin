@@ -329,7 +329,7 @@ public final class BxmlOperationsTranslator {
                 ghostSlug = "";
             }
             boolean assignsAbstract = ghostInfo.assignsAbstract();
-            List<String> ghostBehaviorArgs = ghostInfo.ghostBehaviorArgs();
+            List<String> ghostBehaviorArgs = ghostCallArguments(ghostInfo.ghostBehaviorArgs(), opCtx);
 
             appendLibScanGhostOperationBodies(libScanGhostOperationBodies, ghostSlug, bodyEnsuresOnly);
             // ensures mantém o conteúdo funcional do corpo (bodyEnsuresOnly, já acrescentado acima)
@@ -795,6 +795,20 @@ public final class BxmlOperationsTranslator {
             ghostBehaviorArgs.addAll(GhostContractPredicates.listOutputParameterNames(child));
         }
         return new GhostSlugInfo(ghostSlug, assignsAbstract, ghostBehaviorArgs);
+    }
+
+    /**
+     * Argumentos de {@code assert ghost__op(..)}: os nomes dos parâmetros; um array C de duas
+     * dimensões vai com cast {@code (T*)(p)}, porque o C passa {@code T (*)[N]} ({@code bool
+     * graph[][N]}) e o predicado ghost declara {@code T *} ({@link GhostParamTypeResolver#cParamType}).
+     */
+    private static List<String> ghostCallArguments(List<String> names, BxmlTranslateContext opCtx) {
+        List<String> out = new ArrayList<>(names.size());
+        for (String n : names) {
+            ArrayFunctionParamInfo array = opCtx.arrayParams().get(n);
+            out.add(array != null && array.twoDimensional() ? array.pointerCast(n) : n);
+        }
+        return out;
     }
 
     private static void appendLibScanGhostOperationBodies(
@@ -1496,18 +1510,28 @@ public final class BxmlOperationsTranslator {
     }
 
     /**
-     * Comprimento e tipo do codomínio de um parâmetro array-backed ({@code xx : A --> B} na
-     * precondição): {@code array_to_function_bool} quando {@code B} é {@code BOOL}, senão
-     * {@code array_to_function_int}.
+     * Dimensões e tipo do codomínio de um parâmetro array C ({@code xx : A --> B} na precondição):
+     * uma dimensão ({@code array_to_function_*}) ou duas, para o domínio produto {@code A1 * A2}
+     * ({@code graph : (0..N)*(0..N) --> BOOL}, C {@code bool graph[][N+1]}: {@code
+     * array2d_to_relation_*}, linhas e colunas). {@code _bool} quando {@code B} é {@code BOOL},
+     * senão {@code _int}.
+     *
+     * <p>Visibilidade de pacote: também usada por {@link BxmlSetsTranslator#collectMachineTextForIncludeScan}
+     * para reproduzir a mesma reescrita na varredura de símbolos de includes quando o {@code .acsl}
+     * real da máquina dependente ainda não foi gerado.
      */
-    /**
-     * Visibilidade de pacote: também usada por {@link BxmlSetsTranslator#collectMachineTextForIncludeScan}
-     * para reproduzir a mesma reescrita {@code array_to_function_*(...)} na varredura de símbolos de
-     * includes quando o {@code .acsl} real da máquina dependente ainda não foi gerado.
-     */
-    record ArrayFunctionParamInfo(String lengthExpr, boolean boolCodomain) {
+    record ArrayFunctionParamInfo(List<String> dimensionLengths, boolean boolCodomain) {
+        ArrayFunctionParamInfo {
+            dimensionLengths = List.copyOf(dimensionLengths);
+        }
+
+        boolean twoDimensional() {
+            return dimensionLengths.size() == 2;
+        }
+
         String functionName() {
-            return boolCodomain ? "array_to_function_bool" : "array_to_function_int";
+            return (twoDimensional() ? "array2d_to_relation_" : "array_to_function_")
+                    + (boolCodomain ? "bool" : "int");
         }
 
         /**
@@ -1524,9 +1548,14 @@ public final class BxmlOperationsTranslator {
             return boolCodomain ? "_Bool" : "int";
         }
 
-        /** O ponteiro C {@code cText} como função lógica: {@code fn((T*)(cText), len)}. */
+        /** O ponteiro C {@code cText} como {@code T *}: {@code (T*)(cText)}. */
+        String pointerCast(String cText) {
+            return "(" + castType() + "*)(" + cText + ")";
+        }
+
+        /** O array C {@code cText} como relação lógica: {@code fn((T*)(cText), len1[, len2])}. */
         String wrap(String cText) {
-            return functionName() + "((" + castType() + "*)(" + cText + "), " + lengthExpr + ")";
+            return functionName() + "(" + pointerCast(cText) + ", " + String.join(", ", dimensionLengths) + ")";
         }
     }
 
@@ -1556,9 +1585,9 @@ public final class BxmlOperationsTranslator {
                         && pair[1] != null
                         && BxmlExpressionToAcsl.isFunctionArrowType(pair[1])) {
                     String p = pair[0].getAttribute("value");
-                    String len = arrayDomainCardinalityAcsl(pair[1], ctx);
-                    if (p != null && !p.isBlank() && len != null && !len.isBlank()) {
-                        out.put(p.trim(), new ArrayFunctionParamInfo(len, arrowCodomainIsBool(pair[1], ctx)));
+                    List<String> dims = arrayDimensionLengths(pair[1], ctx, p);
+                    if (p != null && !p.isBlank() && dims != null) {
+                        out.put(p.trim(), new ArrayFunctionParamInfo(dims, arrowCodomainIsBool(pair[1], ctx)));
                     }
                 }
             }
@@ -1581,15 +1610,48 @@ public final class BxmlOperationsTranslator {
         return CValueToLogic.isBoolSet(domRng[1], ctx == null ? null : ctx.types().ofNode(arrowEl));
     }
 
-    private static String arrayDomainCardinalityAcsl(Element arrowEl, BxmlTranslateContext ctx) {
+    /**
+     * Comprimento de cada dimensão do domínio de {@code param : D --> R}: {@code [card(D)]}, ou
+     * {@code [card(D1), card(D2)]} para o produto {@code D1 * D2} (como o de uma variável concreta
+     * 2D em {@link BxmlMachineVariables#implementationRhsTotalFunctionFromArray}). Cada dimensão é um
+     * intervalo literal ou um conjunto nomeado valorado ({@link SetValuationResolver}); {@code null}
+     * se alguma não tem valoração, ou com 3+ dimensões (a biblioteca só lê arrays de 1 e 2, AVISO).
+     */
+    private static List<String> arrayDimensionLengths(Element arrowEl, BxmlTranslateContext ctx, String param) {
         Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(arrowEl);
         if (domRng[0] == null) {
             return null;
         }
-        // intervalo literal ou conjunto nomeado valorado (SetValuationResolver)
-        return SetValuationResolver.of(domRng[0], BxmlDomUtils.enclosingMachine(arrowEl), ctx, null)
-                .map(SetValuationResolver.Interval::cardinality)
-                .orElse(null);
+        List<Element> dims = new ArrayList<>();
+        collectProductFactors(domRng[0], dims);
+        if (dims.size() > 2) {
+            TranslationWarnings.add("AVISO: parâmetro " + param + ": array C de " + dims.size()
+                    + " dimensões sem leitura na biblioteca (só array_to_function_* e array2d_to_relation_*).");
+            return null;
+        }
+        Element machine = BxmlDomUtils.enclosingMachine(arrowEl);
+        List<String> lengths = new ArrayList<>(dims.size());
+        for (Element d : dims) {
+            String len = SetValuationResolver.of(d, machine, ctx, null)
+                    .map(SetValuationResolver.Interval::cardinality)
+                    .orElse(null);
+            if (len == null || len.isBlank()) {
+                return null;
+            }
+            lengths.add(len);
+        }
+        return lengths;
+    }
+
+    /** Fatores de um produto cartesiano {@code D1 * D2 * ...} (aninhado de qualquer lado), ou o próprio domínio. */
+    private static void collectProductFactors(Element domain, List<Element> out) {
+        if (BxmlMachineVariables.isCompoundProductExp(domain)) {
+            Element[] parts = BxmlExpressionToAcsl.twoDirectExpChildren(domain);
+            collectProductFactors(parts[0], out);
+            collectProductFactors(parts[1], out);
+        } else if (domain != null) {
+            out.add(domain);
+        }
     }
 
     public record OperationAcsl(

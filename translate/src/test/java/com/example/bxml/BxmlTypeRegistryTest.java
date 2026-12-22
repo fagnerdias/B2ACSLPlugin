@@ -1,11 +1,9 @@
 package com.example.bxml;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -19,7 +17,7 @@ import org.xml.sax.InputSource;
  * Testes unitários para {@link BxmlTypeRegistry} contra um {@code <TypeInfos>} real (copiado, com
  * os mesmos ids, de {@code examples/BirthdayRegister/bdp/Register.bxml}) — inclui o caso de
  * codomínio-tupla {@code birthday : PERSON +-> (DAY*MONTH*YEAR)} (id 4: {@code
- * POW(INTEGER*(DAY*MONTH*YEAR))}) que exercita {@link TupleCodomainTypeRegistry}.
+ * POW(INTEGER*(DAY*MONTH*YEAR))}) que antes virava um alias achatado por máquina.
  */
 class BxmlTypeRegistryTest {
 
@@ -86,27 +84,16 @@ class BxmlTypeRegistryTest {
     }
 
     @Test
-    void tupleCodomainRelationRegistersFlattenedTypeAndMatchesNamePattern() throws Exception {
-        TupleCodomainTypeRegistry callScope = new TupleCodomainTypeRegistry();
-        TupleCodomainTypeRegistry.bindForCurrentCall(callScope);
+    void tupleCodomainRelationIsTheGenericInstantiationWithNoMachineAlias() throws Exception {
+        AcslGenerationScope callScope = new AcslGenerationScope();
+        AcslGenerationScope.bindForCurrentCall(callScope);
         try {
             BxmlTypeRegistry registry = BxmlTypeRegistry.fromMachine(parseMachine(MACHINE_XML));
-            String flatType = registry.acslVariableLogicTypeFromTypref(4);
-
-            assertTrue(
-                    BxmlTypeRegistry.TUPLE_CODOMAIN_RELATION_NAME.matcher(flatType).matches(),
-                    () -> "expected a flattened Relation_/Function_ tuple-codomain name, got: " + flatType);
-
-            Map<String, String> registered = callScope.snapshotAndClear();
-            assertTrue(registered.containsKey(flatType), "registered map should contain " + flatType);
-            assertTrue(
-                    registered.get(flatType).startsWith("Set<Tuple<"),
-                    () -> "expected a Set<Tuple<...>> definition, got: " + registered.get(flatType));
-
-            // snapshotAndClear já esvaziou o registo — uma segunda leitura não repete entradas.
-            assertTrue(callScope.snapshotAndClear().isEmpty());
+            assertEquals(
+                    "Relation<integer,Tuple<Tuple<integer,integer>,integer> >",
+                    registry.acslVariableLogicTypeFromTypref(4));
         } finally {
-            TupleCodomainTypeRegistry.bindForCurrentCall(null);
+            AcslGenerationScope.bindForCurrentCall(null);
         }
     }
 

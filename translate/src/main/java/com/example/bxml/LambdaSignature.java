@@ -28,11 +28,11 @@ record LambdaSignature(List<String> boundTypes, String rangeType) {
 
     /**
      * Tipo ACSL da lambda inteira ({@code Relation<D,R>}), do seu {@code typref}: só o termo de
-     * relação o pede (traduzir o tipo regista os aliases de tupla que ele usa).
+     * relação o pede.
      */
     static String relationTypeOf(Element lambda, BxmlTranslateContext ctx) {
         return BxmlTypeRegistry.hasTypref(lambda)
-                ? ctx.types().expandTupleCodomainAlias(ctx.types().variableLogicTypeOf(lambda))
+                ? ctx.types().variableLogicTypeOf(lambda)
                 : unsupported("lambda sem tipo B");
     }
 

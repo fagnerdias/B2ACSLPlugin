@@ -1,6 +1,7 @@
 package com.example.bxml;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -17,7 +18,8 @@ import org.xml.sax.InputSource;
 /**
  * Parâmetro de entrada array C ({@code p : lo..hi --> R} na pré-condição): num termo lógico o
  * {@code Id} dele sai {@code array_to_function_*((T*)(p), len)}, decidido no próprio {@code Id}
- * (eixo E6e), e não por regex sobre o texto já gerado.
+ * (eixo E6e), e não por regex sobre o texto já gerado. Com domínio produto {@code D1 * D2} (tabela
+ * 2D, C {@code T p[][N]}): {@code array2d_to_relation_*((T*)(p), linhas, colunas)}.
  */
 class ArrayParamTermTest {
 
@@ -25,7 +27,7 @@ class ArrayParamTermTest {
             "<Machine xmlns='https://www.atelierb.eu/Formats/bxml' name='M' type='abstraction'>"
                     + "<Operations><Operation name='op'>"
                     + "<Input_Parameters><Id value='tt' typref='4'/><Id value='bb' typref='5'/>"
-                    + "<Id value='nn' typref='1'/></Input_Parameters>"
+                    + "<Id value='nn' typref='1'/><Id value='gg' typref='8'/><Id value='hh' typref='10'/></Input_Parameters>"
                     + "<Precondition><Nary_Pred op='&amp;'>"
                     + "<Exp_Comparison op=':'><Id value='tt' typref='4'/>"
                     + "<Binary_Exp op='--&gt;' typref='6'><Binary_Exp op='..' typref='2'>"
@@ -36,6 +38,17 @@ class ArrayParamTermTest {
                     + "<Integer_Literal value='0' typref='1'/><Integer_Literal value='4' typref='1'/></Binary_Exp>"
                     + "<Id value='BOOL' typref='3'/></Binary_Exp></Exp_Comparison>"
                     + "<Exp_Comparison op=':'><Id value='nn' typref='1'/><Id value='INTEGER' typref='2'/></Exp_Comparison>"
+                    // gg : (0..4)*(0..2) --> BOOL (tabela 2D, C bool gg[][3])
+                    + "<Exp_Comparison op=':'><Id value='gg' typref='8'/>"
+                    + "<Binary_Exp op='--&gt;' typref='9'><Binary_Exp op='*s' typref='4'>"
+                    + "<Binary_Exp op='..' typref='2'><Integer_Literal value='0' typref='1'/><Integer_Literal value='4' typref='1'/></Binary_Exp>" + "<Binary_Exp op='..' typref='2'><Integer_Literal value='0' typref='1'/><Integer_Literal value='2' typref='1'/></Binary_Exp></Binary_Exp>"
+                    + "<Id value='BOOL' typref='3'/></Binary_Exp></Exp_Comparison>"
+                    // hh : (0..1)*(0..1)*(0..1) --> INTEGER (3D: a biblioteca não lê)
+                    + "<Exp_Comparison op=':'><Id value='hh' typref='10'/>"
+                    + "<Binary_Exp op='--&gt;' typref='11'><Binary_Exp op='*s'><Binary_Exp op='*s' typref='4'>"
+                    + "<Binary_Exp op='..' typref='2'><Integer_Literal value='0' typref='1'/><Integer_Literal value='1' typref='1'/></Binary_Exp>" + "<Binary_Exp op='..' typref='2'><Integer_Literal value='0' typref='1'/><Integer_Literal value='1' typref='1'/></Binary_Exp></Binary_Exp>"
+                    + "<Binary_Exp op='..' typref='2'><Integer_Literal value='0' typref='1'/><Integer_Literal value='1' typref='1'/></Binary_Exp></Binary_Exp>"
+                    + "<Id value='INTEGER' typref='2'/></Binary_Exp></Exp_Comparison>"
                     + "</Nary_Pred></Precondition>"
                     + "<Body><Skip/></Body>"
                     + "</Operation></Operations>"
@@ -52,6 +65,17 @@ class ArrayParamTermTest {
                     + "<Id value='INTEGER'/><Id value='INTEGER'/></Binary_Exp></Unary_Exp></Unary_Exp></Type>"
                     + "<Type id='7'><Unary_Exp op='POW'><Unary_Exp op='POW'><Binary_Exp op='*'>"
                     + "<Id value='INTEGER'/><Id value='BOOL'/></Binary_Exp></Unary_Exp></Unary_Exp></Type>"
+                    + "<Type id='8'><Unary_Exp op='POW'><Binary_Exp op='*'><Binary_Exp op='*'><Id value='INTEGER'/>"
+                    + "<Id value='INTEGER'/></Binary_Exp><Id value='BOOL'/></Binary_Exp></Unary_Exp></Type>"
+                    + "<Type id='9'><Unary_Exp op='POW'><Unary_Exp op='POW'><Binary_Exp op='*'><Binary_Exp op='*'>"
+                    + "<Id value='INTEGER'/><Id value='INTEGER'/></Binary_Exp><Id value='BOOL'/></Binary_Exp>"
+                    + "</Unary_Exp></Unary_Exp></Type>"
+                    + "<Type id='10'><Unary_Exp op='POW'><Binary_Exp op='*'><Binary_Exp op='*'><Binary_Exp op='*'>"
+                    + "<Id value='INTEGER'/><Id value='INTEGER'/></Binary_Exp><Id value='INTEGER'/></Binary_Exp>"
+                    + "<Id value='INTEGER'/></Binary_Exp></Unary_Exp></Type>"
+                    + "<Type id='11'><Unary_Exp op='POW'><Unary_Exp op='POW'><Binary_Exp op='*'><Binary_Exp op='*'>"
+                    + "<Binary_Exp op='*'><Id value='INTEGER'/><Id value='INTEGER'/></Binary_Exp><Id value='INTEGER'/>"
+                    + "</Binary_Exp><Id value='INTEGER'/></Binary_Exp></Unary_Exp></Unary_Exp></Type>"
                     + "</TypeInfos>"
                     + "</Machine>";
 
@@ -82,11 +106,30 @@ class ArrayParamTermTest {
         BxmlTranslateContext ctx = BxmlTranslateContext.forMachine(m);
         Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> arrays =
                 BxmlOperationsTranslator.inferArrayFunctionParamLengths(operation(m), ctx);
-        assertEquals(java.util.Set.of("tt", "bb"), arrays.keySet());
-        assertEquals("array_to_function_int((int*)(tt), " + arrays.get("tt").lengthExpr() + ")",
+        assertEquals(java.util.Set.of("tt", "bb", "gg"), arrays.keySet());
+        assertEquals("array_to_function_int((int*)(tt), " + arrays.get("tt").dimensionLengths().get(0) + ")",
                 arrays.get("tt").wrap("tt"));
-        assertEquals("array_to_function_bool((_Bool*)(bb), " + arrays.get("bb").lengthExpr() + ")",
+        assertEquals("array_to_function_bool((_Bool*)(bb), " + arrays.get("bb").dimensionLengths().get(0) + ")",
                 arrays.get("bb").wrap("bb"));
+    }
+
+    @Test
+    void aTwoDimensionalInputIsReadByArray2dToRelation() throws Exception {
+        Element m = machine();
+        TranslationWarnings.reset();
+        Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> arrays =
+                BxmlOperationsTranslator.inferArrayFunctionParamLengths(operation(m), BxmlTranslateContext.forMachine(m));
+        BxmlOperationsTranslator.ArrayFunctionParamInfo gg = arrays.get("gg");
+        // linhas = 0..4 (o mesmo comprimento do bb de uma dimensão), colunas = 0..2
+        assertEquals(2, gg.dimensionLengths().size());
+        assertEquals(arrays.get("bb").dimensionLengths().get(0), gg.dimensionLengths().get(0));
+        assertEquals("array2d_to_relation_bool((_Bool*)(gg), " + gg.dimensionLengths().get(0) + ", "
+                + gg.dimensionLengths().get(1) + ")", gg.wrap("gg"));
+        // na chamada ghost: o C passa _Bool (*)[3], o predicado declara _Bool *
+        assertEquals("(_Bool*)(gg)", gg.pointerCast("gg"));
+        // 3 dimensões: sem leitura na biblioteca, AVISO e o parâmetro fica cru
+        assertEquals(null, arrays.get("hh"));
+        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("hh") && w.contains("3 dimensões")));
     }
 
     @Test

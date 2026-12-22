@@ -381,12 +381,6 @@ final class HelperBuilder {
         if ((t == null || t.isBlank()) && typrefs != null && typrefs.containsKey(v)) {
             t = ctx.types().variableLogicTypeOf(typrefs.get(v));
         }
-        if (t == null || t.isBlank()) return "integer";
-        String base = v.endsWith(suffix) ? v.substring(0, v.length() - suffix.length()) : v;
-        if (ctx.isHelperParameter(base) || ctx.crossMachineVariableNames().contains(base)) {
-            // parâmetro de estado: binder do axioma — forma genérica, não o nome achatado
-            t = ctx.types().expandTupleCodomainAlias(t);
-        }
-        return t;
+        return t == null || t.isBlank() ? "integer" : t;
     }
 }
