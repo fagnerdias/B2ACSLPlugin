@@ -18,12 +18,18 @@ ACSL_OUT := $(TARGET_DIR)/b2acsl-acsl
 VERSION := $(shell $(MVN) -q -DforceStdout -pl cli help:evaluate -Dexpression=project.version)
 ARTIFACT_ID := $(shell $(MVN) -q -DforceStdout -pl cli help:evaluate -Dexpression=project.artifactId)
 UBER_JAR := $(TARGET_DIR)/$(ARTIFACT_ID)-$(VERSION)-all.jar
+# FramaCRunner (-acsl-import, pos-processamento e -wp) como biblioteca; o B2ACSLRules usa uma copia
+FRAMAC_JAR := frama-c/target/b2acsl-frama-c-$(VERSION)-all.jar
 
 OS := $(shell uname -s)
 
 build-jar:
 	$(MVN) -q -DskipTests -Db2acsl.mock=$(MOCK) package
-	@echo "Uber-JAR gerado em: $(UBER_JAR) (mock=$(MOCK))"
+	@echo "Uber-JARs gerados (mock=$(MOCK)):"
+	@echo "  Plugin (CLI):           $(UBER_JAR)"
+	@echo "  GUI (wizard WP):        $(GUI_JAR)"
+	@echo "  Comparador:             $(COMPARATOR_JAR)"
+	@echo "  Frama-C (biblioteca):   $(FRAMAC_JAR)"
 
 build-native:
 	# Requer GraalVM + native-image instalados e JAVA_HOME apontando para GraalVM
