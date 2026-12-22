@@ -67,8 +67,8 @@ class BTypeTest {
         BType t = type(pow(times(id("INTEGER"), pow(times(id("INTEGER"), id("INTEGER"))))));
         assertEquals("POW(INTEGER*POW(INTEGER*INTEGER))", t.raw());
         Registrar r = new Registrar();
-        AcslTypes.logicType(t, r);
-        assertEquals(List.of("integer | Set<Tuple<integer,integer> >"), r.registered);
+        assertEquals("Relation<integer,Set<Tuple<integer,integer> > >", AcslTypes.logicType(t, r));
+        assertEquals(List.of(), r.registered);
     }
 
     @Test
@@ -81,9 +81,9 @@ class BTypeTest {
         assertEquals("Tuple<Tuple<integer, integer>, boolean>", AcslTypes.logicType(left, r));
         assertEquals("Tuple<integer, Tuple<integer, boolean> >", AcslTypes.logicType(right, r));
         // dentro de POW, as duas relações têm domínio e codomínio trocados de forma
-        AcslTypes.logicType(new BType.Pow(left), r);
-        AcslTypes.logicType(new BType.Pow(right), r);
-        assertEquals(List.of("Tuple<integer,integer> | boolean", "integer | Tuple<integer,boolean>"), r.registered);
+        assertEquals("Relation<Tuple<integer,integer>,boolean>", AcslTypes.logicType(new BType.Pow(left), r));
+        assertEquals("Relation<integer,Tuple<integer,boolean> >", AcslTypes.logicType(new BType.Pow(right), r));
+        assertEquals(List.of(), r.registered);
     }
 
     @Test
@@ -94,12 +94,16 @@ class BTypeTest {
     }
 
     @Test
-    void scalarRelationsUseTheGenericInstantiationsExceptBoolBool() throws Exception {
+    void everyRelationIsTheGenericInstantiation() throws Exception {
         Registrar r = new Registrar();
         assertEquals("Relation<integer,integer>", AcslTypes.logicType(type(pow(times(id("INTEGER"), id("COR")))), r));
         assertEquals("Relation<integer,boolean>", AcslTypes.logicType(type(pow(times(id("INTEGER"), id("BOOL")))), r));
-        assertEquals("Relation_boolean_boolean", AcslTypes.logicType(type(pow(times(id("BOOL"), id("BOOL")))), r));
+        assertEquals("Relation<boolean,boolean>", AcslTypes.logicType(type(pow(times(id("BOOL"), id("BOOL")))), r));
         assertEquals("Set<Set<integer> >", AcslTypes.logicType(type(pow(pow(id("INTEGER")))), r));
+        // tabela 2D (common_subsequence: (0..R)*(0..C) --> NAT): genérica, sem alias por máquina
+        assertEquals("Relation<Tuple<integer,integer>,integer>",
+                AcslTypes.logicType(type(pow(times(times(id("INTEGER"), id("INTEGER")), id("INTEGER")))), r));
+        assertEquals(List.of(), r.registered);
     }
 
     @Test

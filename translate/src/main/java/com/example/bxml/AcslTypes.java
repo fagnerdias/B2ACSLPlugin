@@ -43,16 +43,20 @@ public final class AcslTypes {
     }
 
     /**
-     * Relação de {@code left} em {@code right}: genérica para as três instanciações de {@code
-     * types.acsl}, senão o alias registado.
+     * Relação de {@code left} em {@code right}: sempre a instanciação genérica de {@code types.acsl}
+     * ({@code type Relation<A,B> = Set<Tuple<A,B> >;}), qualquer que seja o par — {@code
+     * Relation<Tuple<integer,integer>,integer>} para uma tabela 2D, {@code
+     * Relation<integer,Set<integer> >}, {@code Relation<boolean,boolean>}. Um alias achatado por
+     * máquina ({@code Relation_Tuple_integer_integer_integer} num {@code <M>_tuple_types.acsl}) era
+     * declarado por CADA máquina que tocava o tipo, e a segunda declaração do mesmo nome era erro de
+     * sintaxe no {@code -acsl-import} (common_subsequence: CommonSubsequence e Systeme_, que a
+     * importa). A forma genérica é a do rules e é achatada uma só vez pelo {@code LibInstantiator}
+     * no {@code merged_code.c}; {@code >} adjacentes saem separados ({@code >>} é um token de shift).
      */
     public static String relationType(BType left, BType right, BinaryOperator<String> registrar) {
         String l = part(left);
         String r = part(right);
-        if (left.isAtomic() && right.isAtomic() && !("boolean".equals(l) && "boolean".equals(r))) {
-            return "Relation<" + l + "," + r + ">";
-        }
-        return registrar.apply(l, r);
+        return ("Relation<" + l + "," + r + ">").replaceAll(">(?=>)", "> ");
     }
 
     /** Tipo de uma parte de relação: {@code Tuple<A,B>} e {@code Set<..>} sem espaço após a vírgula. */

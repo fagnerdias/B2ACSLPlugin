@@ -86,24 +86,15 @@ class BxmlTypeRegistryTest {
     }
 
     @Test
-    void tupleCodomainRelationRegistersFlattenedTypeAndMatchesNamePattern() throws Exception {
+    void tupleCodomainRelationIsTheGenericInstantiationWithNoMachineAlias() throws Exception {
         TupleCodomainTypeRegistry callScope = new TupleCodomainTypeRegistry();
         TupleCodomainTypeRegistry.bindForCurrentCall(callScope);
         try {
             BxmlTypeRegistry registry = BxmlTypeRegistry.fromMachine(parseMachine(MACHINE_XML));
-            String flatType = registry.acslVariableLogicTypeFromTypref(4);
-
-            assertTrue(
-                    BxmlTypeRegistry.TUPLE_CODOMAIN_RELATION_NAME.matcher(flatType).matches(),
-                    () -> "expected a flattened Relation_/Function_ tuple-codomain name, got: " + flatType);
-
-            Map<String, String> registered = callScope.snapshotAndClear();
-            assertTrue(registered.containsKey(flatType), "registered map should contain " + flatType);
-            assertTrue(
-                    registered.get(flatType).startsWith("Set<Tuple<"),
-                    () -> "expected a Set<Tuple<...>> definition, got: " + registered.get(flatType));
-
-            // snapshotAndClear já esvaziou o registo — uma segunda leitura não repete entradas.
+            assertEquals(
+                    "Relation<integer,Tuple<Tuple<integer,integer>,integer> >",
+                    registry.acslVariableLogicTypeFromTypref(4));
+            // nenhum alias achatado registado: nada a declarar num <M>_tuple_types.acsl
             assertTrue(callScope.snapshotAndClear().isEmpty());
         } finally {
             TupleCodomainTypeRegistry.bindForCurrentCall(null);
