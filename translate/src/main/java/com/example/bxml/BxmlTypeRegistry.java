@@ -2,7 +2,6 @@ package com.example.bxml;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -16,45 +15,6 @@ import org.w3c.dom.NodeList;
  */
 public final class BxmlTypeRegistry {
 
-    /**
-     * Nome achatado (ver {@link #flattenGenericTypeExprToIdentifier}) para uma relação de domínio
-     * escalar e codomínio tupla de N&gt;=2 elementos, qualquer mistura de inteiro/booleano,
-     * aninhada à esquerda: grupo 1 = domínio, grupo 2 = os {@code "_Tuple"} (contagem = N-1), grupo
-     * 3 = os N tipos-folha em ordem. {@code Tuple} maiúsculo garante que nunca colide com o padrão
-     * legado {@code Relation_X_Y} (só aceita segmentos minúsculos). Usado por
-     * {@link DummyGhostAxiomaticBuilder} para reconhecer o mesmo nome na direção inversa (nome → par
-     * de tipos).
-     */
-    public static final Pattern TUPLE_CODOMAIN_RELATION_NAME = Pattern.compile(
-            "^(?:Relation|Function)_(integer|boolean)((?:_Tuple)+)((?:_(?:integer|boolean))+)$");
-
-    /**
-     * Espelho de {@link #TUPLE_CODOMAIN_RELATION_NAME} para o caso oposto: domínio composto (tupla
-     * de N&gt;=2 elementos, qualquer mistura de inteiro/booleano) + codomínio escalar — ex. {@code
-     * "Relation_Tuple_integer_integer_boolean"} para a matriz característica {@code PLAYER*ISLAND
-     * --> BOOL}. Grupo 1 = os {@code "Tuple_"} (contagem = N-1), grupo 2 = os N tipos-folha do
-     * domínio em ordem (cada um com {@code "_"} à direita), grupo 3 = o tipo escalar do codomínio.
-     * {@code Tuple} logo após {@code Relation_}/{@code Function_} (sem nenhum escalar antes) é o que
-     * distingue este caso do de {@link #TUPLE_CODOMAIN_RELATION_NAME} (que exige um escalar
-     * IMEDIATAMENTE após o prefixo) — mutuamente exclusivos por construção, nunca ambos batem na
-     * mesma string. Ver {@link AcslTypes#relationType}.
-     */
-    public static final Pattern TUPLE_DOMAIN_RELATION_NAME = Pattern.compile(
-            "^(?:Relation|Function)_((?:Tuple_)+)((?:(?:integer|boolean)_)+)(integer|boolean)$");
-
-    /**
-     * Como {@link #TUPLE_DOMAIN_RELATION_NAME}, mas para o codomínio NÃO escalar {@code POW(X)} (ex.
-     * {@code "Relation_Tuple_integer_integer_Set_integer"} para {@code (INTEGER*NATURAL) -->
-     * POW(INTEGER)}, como {@code C_contrainteDeplacementReel} em railmap): domínio composto (tupla
-     * de N&gt;=2 elementos) + codomínio {@code Set<escalar>}. Grupo 1 = os {@code "Tuple_"} do
-     * domínio, grupo 2 = os N tipos-folha do domínio (cada um com {@code "_"} à direita), grupo 3 =
-     * o tipo-elemento do {@code Set} do codomínio. {@code TUPLE_DOMAIN_RELATION_NAME} NUNCA bate
-     * nesta string (o seu grupo final tem de ser um escalar bare, nunca {@code Set_<escalar>}), por
-     * isso ambos os padrões continuam mutuamente exclusivos por construção.
-     */
-    public static final Pattern TUPLE_DOMAIN_SET_CODOMAIN_RELATION_NAME = Pattern.compile(
-            "^(?:Relation|Function)_((?:Tuple_)+)((?:(?:integer|boolean)_)+)Set_(integer|boolean)$");
-
     private final Map<Integer, String> idToDisplay = new HashMap<>();
 
     /** O tipo de cada {@code typref}, pela árvore de {@code <TypeInfos>} (ver {@link BType}). */
@@ -64,12 +24,11 @@ public final class BxmlTypeRegistry {
     private final Map<Integer, Element> structTypeElements = new HashMap<>();
 
     /**
-     * Registo de tipos de codomínio/domínio-tupla descobertos ao resolver tipos desta instância
-     * (ver {@link #powCartesianProductToAcslRelationType}) — captura, no momento da construção, a
-     * instância vinculada por {@link TupleCodomainTypeRegistry#bindForCurrentCall} para a chamada
-     * a {@code AcslGenerator#generateAcsl} em curso.
+     * Âmbito da chamada a {@code AcslGenerator#generateAcsl} em curso (registos por documento e
+     * sentinelas de struct), capturado no momento da construção (ver {@link
+     * AcslGenerationScope#bindForCurrentCall}).
      */
-    private final TupleCodomainTypeRegistry tupleCodomainTypes;
+    private final AcslGenerationScope scope;
 
     /**
      * Documento BXML (um por ficheiro) cujo {@code <TypeInfos>} preencheu este registo. Os ids de
@@ -79,16 +38,16 @@ public final class BxmlTypeRegistry {
      */
     private Document ownerDocument;
 
-    private BxmlTypeRegistry(TupleCodomainTypeRegistry tupleCodomainTypes) {
-        this.tupleCodomainTypes = tupleCodomainTypes;
+    private BxmlTypeRegistry(AcslGenerationScope scope) {
+        this.scope = scope;
     }
 
     public static BxmlTypeRegistry fromMachine(Element machineEl) {
-        return fromMachine(machineEl, TupleCodomainTypeRegistry.current());
+        return fromMachine(machineEl, AcslGenerationScope.current());
     }
 
-    private static BxmlTypeRegistry fromMachine(Element machineEl, TupleCodomainTypeRegistry tuples) {
-        BxmlTypeRegistry r = new BxmlTypeRegistry(tuples);
+    private static BxmlTypeRegistry fromMachine(Element machineEl, AcslGenerationScope scope) {
+        BxmlTypeRegistry r = new BxmlTypeRegistry(scope);
         r.ownerDocument = machineEl.getOwnerDocument();
         NodeList typeInfos = machineEl.getElementsByTagNameNS("*", "TypeInfos");
         if (typeInfos.getLength() == 0) return r;
@@ -113,7 +72,7 @@ public final class BxmlTypeRegistry {
     /**
      * Registo de tipos do ficheiro BXML dono de {@code node}: este próprio registo quando o nó é do
      * mesmo documento, senão o do documento do nó (um por documento e por chamada de {@code
-     * AcslGenerator#generateAcsl}, ver {@link TupleCodomainTypeRegistry#registryForDocument}).
+     * AcslGenerator#generateAcsl}, ver {@link AcslGenerationScope#registryForDocument}).
      * Um nó da implementação traduzido com o contexto da abstração (laços das operações e da
      * INITIALISATION, LOCAL_OPERATIONS, cadeia de refinamento) tem assim o tipo do seu próprio
      * ficheiro, nunca o de um id homónimo de outro. Documento sem {@code <TypeInfos>} (ou nó
@@ -123,8 +82,8 @@ public final class BxmlTypeRegistry {
         if (node == null) return this;
         Document d = node.getNodeType() == Node.DOCUMENT_NODE ? (Document) node : node.getOwnerDocument();
         if (d == null || d == ownerDocument || d.getDocumentElement() == null) return this;
-        BxmlTypeRegistry r = tupleCodomainTypes.registryForDocument(
-                d, doc -> fromMachine(doc.getDocumentElement(), tupleCodomainTypes));
+        BxmlTypeRegistry r = scope.registryForDocument(
+                d, doc -> fromMachine(doc.getDocumentElement(), scope));
         return r.idToDisplay.isEmpty() ? this : r;
     }
 
@@ -163,7 +122,7 @@ public final class BxmlTypeRegistry {
     public String variableLogicTypeOf(Element node) {
         int t = typrefOf(node);
         return t < 0
-                ? AcslTypes.logicType(new BType.Unknown("nó sem typref"), this::registerCartesianRelationType)
+                ? AcslTypes.logicType(new BType.Unknown("nó sem typref"))
                 : ofNode(node).acslVariableLogicTypeFromTypref(t);
     }
 
@@ -186,12 +145,12 @@ public final class BxmlTypeRegistry {
      */
     public String structSentinelOf(Element node) {
         Element st = structTypeOf(node);
-        return st == null ? "struct" : tupleCodomainTypes.structSentinel(st);
+        return st == null ? "struct" : scope.structSentinel(st);
     }
 
     /** Elemento {@code <Struct>} de um sentinela de {@link #structSentinelOf}; {@code null} se desconhecido. */
     public Element structOfSentinel(String sentinel) {
-        return tupleCodomainTypes.structOfSentinel(sentinel);
+        return scope.structOfSentinel(sentinel);
     }
 
     /**
@@ -211,7 +170,7 @@ public final class BxmlTypeRegistry {
      * {@code <Binary_Exp op='..'>}), reaproveitando a mesma conversão usada para variáveis escalares.
      */
     public String fieldTypeToAcslLogicType(Element fieldTypeEl) {
-        return AcslTypes.logicType(BType.parse(fieldTypeEl), this::registerCartesianRelationType);
+        return AcslTypes.logicType(BType.parse(fieldTypeEl));
     }
 
     /**
@@ -244,30 +203,17 @@ public final class BxmlTypeRegistry {
     String acslVariableLogicTypeFromTypref(int typref) {
         if (typref < 0) return "integer";
         BType type = idToType.get(typref);
-        return AcslTypes.logicType(type == null ? new BType.Unknown("typref " + typref + " sem TypeInfos") : type,
-                this::registerCartesianRelationType);
+        return AcslTypes.logicType(type == null ? new BType.Unknown("typref " + typref + " sem TypeInfos") : type);
     }
 
-    /** Tipo lógico ACSL de {@code t} ({@link AcslTypes#logicType}), com os aliases desta máquina. */
+    /** Tipo lógico ACSL de {@code t} ({@link AcslTypes#logicType}). */
     public String logicTypeOf(BType t) {
-        return AcslTypes.logicType(t, this::registerCartesianRelationType);
+        return AcslTypes.logicType(t);
     }
 
-    /** Relação de {@code left} em {@code right} ({@link AcslTypes#relationType}), com os aliases desta máquina. */
+    /** Relação de {@code left} em {@code right} ({@link AcslTypes#relationType}). */
     public String relationType(BType left, BType right) {
-        return AcslTypes.relationType(left, right, this::registerCartesianRelationType);
-    }
-
-    /**
-     * Forma genérica ({@code Set<Tuple<...> >}, com {@code > >} separados) de um nome achatado
-     * registado por esta máquina ({@code Relation_integer_Set_integer}), ou {@code type} inalterado.
-     * Um nome achatado não serve de binder num {@code \forall} de axioma nem é reconhecido pelo
-     * universo ghost isolado; a forma genérica serve aos dois (o ghost troca Set/Tuple por DSet/DTuple).
-     */
-    public String expandTupleCodomainAlias(String type) {
-        if (type == null) return null;
-        String def = tupleCodomainTypes.definitionOf(type);
-        return def == null ? type : BxmlComprehensionRegistry.normalizeTypeSpacing(def);
+        return AcslTypes.relationType(left, right);
     }
 
     /**
@@ -280,79 +226,6 @@ public final class BxmlTypeRegistry {
     public static String wrapSetType(String inner) {
         String i = inner == null ? "" : inner;
         return i.endsWith(">") ? "Set<" + i + " >" : "Set<" + i + ">";
-    }
-
-    /**
-     * Regista {@code domainType}/{@code codomainType} (já resolvidos para ACSL, ex. {@code
-     * Tuple<integer,integer>}/{@code boolean}) como um par {@code Relation_X}/{@code Function_X} em
-     * {@link TupleCodomainTypeRegistry}, devolvendo o nome achatado de {@code Relation_X}, para
-     * qualquer relação que não seja uma das instanciações genéricas de {@code types.acsl} ({@link
-     * AcslTypes#relationType}).
-     *
-     * <p>Visibilidade de pacote: também usado por {@link
-     * BxmlMachineVariables#sequenceDomainRelationTypeIfAny} para registar o tipo {@code Relation<...>}
-     * de uma constante {@code V : (seq(D) --> R)} cujo domínio já foi resolvido à parte (via {@link
-     * BxmlMachineVariables#acslListTypeForSequenceUnary}, não pelo caminho normal de {@code
-     * powCartesianProductToAcslRelationType} — esse não sabe reconhecer domínio-sequência dentro do
-     * POW aninhado do typref cru B). Confirmado empiricamente (teste isolado com frama-c
-     * -acsl-import) que {@code \list<A>} aninhado dentro de {@code Tuple<...>} PARSEIA bem desde que
-     * o alias fique num ficheiro alcançado via {@code include} (nunca inline no ficheiro de topo) —
-     * exatamente o que este método já faz.
-     */
-    String registerCartesianRelationType(String domainType, String codomainType) {
-        String genericTypeExpr = "Relation<" + domainType + ", " + codomainType + ">";
-        String flatName = flattenGenericTypeExprToIdentifier(genericTypeExpr);
-        String definition =
-                spaceOutAdjacentClosingAngleBrackets(
-                        "Set<Tuple<" + domainType + ", " + codomainType + "> >");
-        tupleCodomainTypes.register(flatName, definition);
-        TupleCodomainTypeRegistry.registerPair(flatName, domainType, codomainType);
-        // Function_X declarado com a MESMA definição concreta (Set<Tuple<...>>), não como
-        // "= Relation_X" (sinónimo cruzado): confirmado empiricamente que o Frama-C reordena
-        // declarações "type A = B;"/"type B = ...;" de forma NÃO DETERMINÍSTICA entre execuções do
-        // MESMO binário com o MESMO input (mesmo dentro de um único axiomatic block, mesmo com
-        // Relation_X sempre escrito antes de Function_X no ficheiro-fonte) — quando Function_X
-        // acaba impresso/processado antes de Relation_X estar resolvido, function_apply(<variável
-        // Relation_X>, ...) falha com "no such predicate or logic function" apesar da sobrecarga
-        // declarada usar Function_X (que É sinónimo de Relation_X). Duas declarações
-        // INDEPENDENTES, cada uma expandindo diretamente para Set<Tuple<...>> sem referenciar a
-        // outra, não têm essa dependência de ordem — nenhuma precisa que a outra já esteja
-        // resolvida.
-        String functionFlatName = "Function_" + flatName.substring("Relation_".length());
-        tupleCodomainTypes.register(functionFlatName, definition);
-        TupleCodomainTypeRegistry.registerPair(functionFlatName, domainType, codomainType);
-        return flatName;
-    }
-
-    /**
-     * Insere um espaço entre {@code ">"} adjacentes (ex.: {@code "integer>>"} →
-     * {@code "integer> >"}) — o lexer do Frama-C tokeniza {@code ">>"} como um único operador
-     * (shift), não como dois fechos de genérico consecutivos, o mesmo problema clássico de C++
-     * antes de C++11. {@code types.acsl} já evita isto manualmente (ex.: {@code "Set<Tuple<A,B>
-     * >"}), mas o aninhamento à esquerda de N&gt;=3 tipos-tupla PRODUZ ">>" adjacentes onde o
-     * fecho do {@code Tuple} interno encontra o fecho do {@code Set} externo — usa lookahead
-     * (não consome o {@code ">"} seguinte) para lidar corretamente com 3+ fechos consecutivos
-     * numa só passagem.
-     */
-    private static String spaceOutAdjacentClosingAngleBrackets(String typeExpr) {
-        return typeExpr.replaceAll(">(?=>)", "> ");
-    }
-
-    /**
-     * Achata uma expressão de tipo genérico concreto (ex.: {@code "Relation<integer,
-     * Tuple<Tuple<integer,integer>,integer>>"}) para um identificador ACSL válido (ex.: {@code
-     * "Relation_integer_Tuple_Tuple_integer_integer_integer"}). O mesmo nome sai do
-     * achatamento dos sinônimos genéricos no {@code merged_code.c} ({@code LibInstantiator}: {@code
-     * Relation<T1,T2>} → {@code Relation_T1_T2}, cada argumento com {@code <}, {@code >}, vírgula e
-     * espaço achatados para {@code "_"}), que então não redeclara o alias que já existe.
-     */
-    static String flattenGenericTypeExprToIdentifier(String genericTypeExpr) {
-        String s = genericTypeExpr;
-        s = s.replaceAll("[<>]", "_");
-        s = s.replaceAll("[^A-Za-z0-9_]", "_");
-        s = s.replaceAll("_+", "_");
-        s = s.replaceAll("_$", "");
-        return s;
     }
 
     /**

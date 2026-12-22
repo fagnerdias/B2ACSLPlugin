@@ -40,12 +40,9 @@ final class GhostParamTypeResolver {
                 result.put(name, lambda.declaration(name, ctx, GhostTypes::of));
             } else {
                 String logicType = ctx.types().variableLogicTypeOf(e);
-                // Este bloco vive dentro de ghost_operations.ci (front-end isolado, sem os aliases
-                // "type Relation<A,B> = ...;"/"type Function_X = ...;" de types.acsl nem os
-                // ficheiros _tuple_types.acsl gerados só para o lado real) — um tipo achatado
-                // legado (ex. "Relation_Tuple_integer_integer_Set_integer") fica sem tipo
-                // declarado nenhum ("no such type"), ao contrário do bloco "dummy_ghost" logo
-                // acima, que usa a mesma conversão (GhostTypes) para o mesmo problema. O NOME da constante fica bare (não fica "dummy_"-prefixado, ver
+                // Este bloco vive dentro de ghost_operations.ci (front-end isolado, sem o
+                // "type Relation<A,B> = ...;" de types.acsl): o tipo vai para a forma D-prefixada
+                // (GhostTypes), como no bloco "dummy_ghost" logo acima. O NOME da constante fica bare (não fica "dummy_"-prefixado, ver
                 // comentário em DummyGhostAxiomaticBuilder#format sobre este bloco sobreviver ao
                 // merged_code.c), só o TIPO precisa da forma D-prefixada/genérica local.
                 result.put(name, "logic " + GhostTypes.of(logicType) + " " + name);

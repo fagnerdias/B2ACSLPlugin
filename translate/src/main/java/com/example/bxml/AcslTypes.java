@@ -1,7 +1,6 @@
 package com.example.bxml;
 
 import java.util.Map;
-import java.util.function.BinaryOperator;
 
 /**
  * Tipos ACSL de um {@link BType} (eixo E6), num só lugar e pela árvore do tipo:
@@ -12,31 +11,26 @@ import java.util.function.BinaryOperator;
  *       singleton(..)}, {@code cartesian_product(.., ..)}).</li>
  * </ul>
  * Conjunto diferido ou enumerado é {@code integer}; registo é o sentinela {@code struct} (espelhos
- * por campo). Uma relação que não é das três instanciações genéricas de {@code types.acsl} ({@code
- * Relation<integer,integer>}, {@code <integer,boolean>}, {@code <boolean,integer>}) é registada
- * pelo {@code registrar} como alias próprio da máquina.
+ * por campo). Toda relação é a instanciação genérica de {@code types.acsl} ({@link #relationType}).
  */
 public final class AcslTypes {
 
     private AcslTypes() {}
 
-    /**
-     * Tipo {@code logic} de {@code t}; {@code registrar(domínio, codomínio)} devolve o nome do alias
-     * de uma relação não genérica.
-     */
-    public static String logicType(BType t, BinaryOperator<String> registrar) {
+    /** Tipo {@code logic} de {@code t}. */
+    public static String logicType(BType t) {
         return switch (t) {
             case BType.Scalar s -> scalar(s);
             case BType.Named n -> "integer";
             case BType.Struct s -> "struct";
             case BType.Pow p -> switch (p.element()) {
-                case BType.Product pr -> relationType(pr.left(), pr.right(), registrar);
-                case BType.Pow inner -> BxmlTypeRegistry.wrapSetType(logicType(inner, registrar));
+                case BType.Product pr -> relationType(pr.left(), pr.right());
+                case BType.Pow inner -> BxmlTypeRegistry.wrapSetType(logicType(inner));
                 default -> "Set<" + part(p.element()) + ">";
             };
             case BType.Product p -> {
-                String next = logicType(p.right(), registrar);
-                yield "Tuple<" + logicType(p.left(), registrar) + ", " + next + (next.endsWith(">") ? " " : "") + ">";
+                String next = logicType(p.right());
+                yield "Tuple<" + logicType(p.left()) + ", " + next + (next.endsWith(">") ? " " : "") + ">";
             }
             case BType.Unknown u -> unsupported(u);
         };
@@ -53,7 +47,7 @@ public final class AcslTypes {
      * importa). A forma genérica é a do rules e é achatada uma só vez pelo {@code LibInstantiator}
      * no {@code merged_code.c}; {@code >} adjacentes saem separados ({@code >>} é um token de shift).
      */
-    public static String relationType(BType left, BType right, BinaryOperator<String> registrar) {
+    public static String relationType(BType left, BType right) {
         String l = part(left);
         String r = part(right);
         return ("Relation<" + l + "," + r + ">").replaceAll(">(?=>)", "> ");

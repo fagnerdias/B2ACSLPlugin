@@ -355,11 +355,7 @@ final class GhostNamespacePrefixer {
                 if (machine == null) return false;
                 BxmlTypeRegistry types = BxmlTypeRegistry.fromMachine(machine);
                 String acsl = types.variableLogicTypeOf(e);
-                return acsl != null
-                        && (acsl.startsWith("Relation_")
-                                || acsl.startsWith("Function_")
-                                || acsl.startsWith("Relation<")
-                                || acsl.startsWith("Function<"));
+                return acsl != null && (acsl.startsWith("Relation<") || acsl.startsWith("Function<"));
             } catch (NumberFormatException ignored) {
                 return false;
             }

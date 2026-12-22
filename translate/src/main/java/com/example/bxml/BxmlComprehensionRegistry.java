@@ -715,9 +715,7 @@ public final class BxmlComprehensionRegistry {
                 // axioma ler o estado global (sem parâmetro de estado); na chamada, o ensures
                 // renomeia ih para o pós-estado (renameEliminatedAuxVars), como no rules.
                 names.add(name);
-                String declared = ctx.variableLogicTypes().get(realName);
-                String t = types != null ? types.expandTupleCodomainAlias(declared) : declared;
-                resolvedTypes.add(normalizeTypeSpacing(t));
+                resolvedTypes.add(normalizeTypeSpacing(ctx.variableLogicTypes().get(realName)));
                 continue;
             }
             names.add(name);
@@ -726,11 +724,9 @@ public final class BxmlComprehensionRegistry {
             t = t != null && !t.isBlank() ? t : ft[1].get(i);
             if (ctx.isHelperParameter(name)) {
                 // Parâmetro de estado (ou ligador local): o tipo autoritativo é o da declaração da variável (o typref
-                // cru não distingue \list de relação — ex. numbers_s : seq(NAT) → POW(INTEGER*INTEGER)),
-                // na forma genérica (binder do axioma), não o nome achatado.
+                // cru não distingue \list de relação — ex. numbers_s : seq(NAT) → POW(INTEGER*INTEGER)).
                 String declared = ctx.variableLogicTypes().get(name);
                 if (declared != null && !declared.isBlank()) t = declared;
-                if (types != null) t = types.expandTupleCodomainAlias(t);
             }
             resolvedTypes.add(normalizeTypeSpacing(t));
         }

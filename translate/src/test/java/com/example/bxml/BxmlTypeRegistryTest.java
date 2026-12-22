@@ -1,11 +1,9 @@
 package com.example.bxml;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -19,7 +17,7 @@ import org.xml.sax.InputSource;
  * Testes unitários para {@link BxmlTypeRegistry} contra um {@code <TypeInfos>} real (copiado, com
  * os mesmos ids, de {@code examples/BirthdayRegister/bdp/Register.bxml}) — inclui o caso de
  * codomínio-tupla {@code birthday : PERSON +-> (DAY*MONTH*YEAR)} (id 4: {@code
- * POW(INTEGER*(DAY*MONTH*YEAR))}) que exercita {@link TupleCodomainTypeRegistry}.
+ * POW(INTEGER*(DAY*MONTH*YEAR))}) que antes virava um alias achatado por máquina.
  */
 class BxmlTypeRegistryTest {
 
@@ -87,17 +85,15 @@ class BxmlTypeRegistryTest {
 
     @Test
     void tupleCodomainRelationIsTheGenericInstantiationWithNoMachineAlias() throws Exception {
-        TupleCodomainTypeRegistry callScope = new TupleCodomainTypeRegistry();
-        TupleCodomainTypeRegistry.bindForCurrentCall(callScope);
+        AcslGenerationScope callScope = new AcslGenerationScope();
+        AcslGenerationScope.bindForCurrentCall(callScope);
         try {
             BxmlTypeRegistry registry = BxmlTypeRegistry.fromMachine(parseMachine(MACHINE_XML));
             assertEquals(
                     "Relation<integer,Tuple<Tuple<integer,integer>,integer> >",
                     registry.acslVariableLogicTypeFromTypref(4));
-            // nenhum alias achatado registado: nada a declarar num <M>_tuple_types.acsl
-            assertTrue(callScope.snapshotAndClear().isEmpty());
         } finally {
-            TupleCodomainTypeRegistry.bindForCurrentCall(null);
+            AcslGenerationScope.bindForCurrentCall(null);
         }
     }
 

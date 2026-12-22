@@ -539,8 +539,8 @@ public final class BxmlMachineVariables {
         // Espaço antes do "> " final quando o tipo interno também termina em ">" (ex.
         // \list<\list<integer>>, sequência de sequências, CC : seq(seq(0..9))) — o lexer do
         // Frama-C tokeniza ">>" como um único operador de shift, não dois fechos de genérico
-        // consecutivos (mesmo problema clássico do C++ pré-C++11; ver
-        // BxmlTypeRegistry#spaceOutAdjacentClosingAngleBrackets para o caso análogo em Set<Tuple<>>).
+        // consecutivos (mesmo problema clássico do C++ pré-C++11; ver AcslTypes#relationType para o
+        // caso análogo em Relation<..>).
         return "\\list<" + inner + (inner.endsWith(">") ? " " : "") + ">";
     }
 
@@ -664,12 +664,6 @@ public final class BxmlMachineVariables {
         // types.acsl, sem depender de aliases achatados estáticos que não existem nessa forma.
         if (t.startsWith("Relation<")) {
             return "Function<" + t.substring("Relation<".length());
-        }
-        // Nome achatado legado (ex.: Relation_Tuple_integer_integer_boolean, codomínio tupla N>=2):
-        // declarado explicitamente em par com o correspondente Function_* pelo TupleCodomainTypeRegistry
-        // (ver BxmlTypeRegistry#registerCartesianRelationType) — mantém a mesma substituição de prefixo.
-        if (t.startsWith("Relation_")) {
-            return "Function_" + t.substring("Relation_".length());
         }
         return t;
     }

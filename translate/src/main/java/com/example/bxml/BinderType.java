@@ -57,7 +57,7 @@ final class BinderType {
         if (type instanceof BType.Struct) {
             return unsupported("ligador " + name + " de tipo registro");
         }
-        String t = types.expandTupleCodomainAlias(types.variableLogicTypeOf(id));
+        String t = types.variableLogicTypeOf(id);
         if (Unsupported.in(t)) {
             return t;
         }
