@@ -281,7 +281,7 @@ public final class MachineAxiomaticBlockFormatter {
             implRhs =
                     BxmlMachineVariables.implementationRhsTotalFunctionFromArray(
                             rootAbstractForImplRhs.trim(), var, refinementChild, ctx, bxmlDirectory);
-            // Sem tamanho (conjunto do domínio sem valoração): sem ligação ao array C, com o AVISO
+            // Sem tamanho (conjunto do domínio sem valoração): sem ligação ao array C, com o WARNING
             // do SetValuationResolver — nunca o ponteiro C como valor da função.
             arrayWithoutSize = implRhs == null;
         }

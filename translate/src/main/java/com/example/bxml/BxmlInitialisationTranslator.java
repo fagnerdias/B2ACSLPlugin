@@ -92,9 +92,10 @@ public final class BxmlInitialisationTranslator {
         if (abstractInit != null) {
             walkSubstitution(BxmlDomUtils.firstSubChild(abstractInit), ensures, ctx);
             if (ensures.stream().anyMatch(Unsupported::in)) {
-                // como o B2ACSLRules: sem ensures da INITIALISATION, com AVISO
+                // como o B2ACSLRules: sem ensures da INITIALISATION, com WARNING
+                TranslationWarnings.addUntranslated(
+                        machineName + ": INITIALISATION not translated to ensures", ensures.toArray(new String[0]));
                 ensures.clear();
-                TranslationWarnings.add(machineName + ": INITIALISATION nao traduzida para ensures");
             }
         }
         // Laços C da inicialização, numa só passada e numa só contagem: o açúcar
@@ -271,7 +272,7 @@ public final class BxmlInitialisationTranslator {
                 } else if ("CHOICE".equals(op)) {
                     parseChoiceAsDisjunctiveEnsures(sub, ensures, ctx, oldNames);
                 } else {
-                    ensures.add(Unsupported.marker("Nary_Sub " + op));
+                    ensures.add(Unsupported.marker(op));
                 }
             }
             case "Skip" -> { /* nada */ }
@@ -288,9 +289,9 @@ public final class BxmlInitialisationTranslator {
             case "Case_Sub" -> parseCaseSubAsConditionalEnsures(sub, ensures, ctx, oldNames);
             case "Operation_Call" -> parseOperationCall(sub, ensures, ctx, oldNames);
             // ASSERT, VAR, WHILE, …: sem tradução para ensures. O marcador faz a
-            // montagem omitir o corpo inteiro com AVISO (como o B2ACSLRules), em vez de descartar
+            // montagem omitir o corpo inteiro com WARNING (como o B2ACSLRules), em vez de descartar
             // só esta parte em silêncio.
-            default -> ensures.add(Unsupported.marker(ln));
+            default -> ensures.add(Unsupported.of(sub));
         }
     }
 
@@ -1062,7 +1063,7 @@ public final class BxmlInitialisationTranslator {
         }
         Element outs = BxmlDomUtils.firstChildElement(call, "Output_Parameters");
         if (clauses.isEmpty() && outs != null && !BxmlDomUtils.directExpChildren(outs).isEmpty()) {
-            // como o B2ACSLRules: a chamada não entra no ensures (o resto do corpo sim), com AVISO
+            // como o B2ACSLRules: a chamada não entra no ensures (o resto do corpo sim), com WARNING
             String opName = "?";
             for (Node n = call.getParentNode(); n instanceof Element e; n = n.getParentNode()) {
                 if ("Operation".equals(e.getLocalName())) {
@@ -1077,8 +1078,8 @@ public final class BxmlInitialisationTranslator {
             Element nameEl = BxmlDomUtils.firstChildElement(call, "Name");
             Element nameId = nameEl == null ? null : BxmlDomUtils.firstChildElement(nameEl, "Id");
             String callee = nameId == null ? "?" : nameId.getAttribute("value").trim();
-            TranslationWarnings.add(TranslationWarnings.component(call) + "." + opName + ": chamada de "
-                    + callee + " omitida do ensures (linha " + TranslationWarnings.line(call) + ")");
+            TranslationWarnings.add(TranslationWarnings.component(call) + "." + opName + ": call to "
+                    + callee + " omitted from ensures (line " + TranslationWarnings.line(call) + ")");
         }
     }
 
@@ -1260,7 +1261,7 @@ public final class BxmlInitialisationTranslator {
 
         String cond = BxmlPredicateToAcsl.translateBodyPredicate(condEl, ctx);
         if (cond == null || cond.isBlank()) {
-            ensures.add(Unsupported.marker("condicao do IF"));
+            ensures.add(Unsupported.marker("IF condition"));
             return;
         }
         if (!condOldNames.isEmpty()) {
@@ -1346,7 +1347,7 @@ public final class BxmlInitialisationTranslator {
                         ? ""
                         : BxmlPredicateToAcsl.translateBodyPredicate(caseChoiceCondition(caseExp, values), ctx);
         if (cond == null || cond.isBlank()) {
-            ensures.add(Unsupported.marker("condicao do CASE"));
+            ensures.add(Unsupported.marker("CASE condition"));
             return;
         }
         if (!condOldNames.isEmpty()) {
@@ -1482,7 +1483,7 @@ public final class BxmlInitialisationTranslator {
         for (int i = 0; i < condEls.size(); i++) {
             String cond = BxmlPredicateToAcsl.translateBodyPredicate(condEls.get(i), ctx);
             if (cond == null || cond.isBlank()) {
-                ensures.add(Unsupported.marker("condicao do WHEN"));
+                ensures.add(Unsupported.marker("WHEN condition"));
                 continue;
             }
             if (!condOldNames.isEmpty()) {
@@ -1611,7 +1612,7 @@ public final class BxmlInitialisationTranslator {
         if (BxmlExpressionToAcsl.isFunctionArrowType(setExp)
                 || BxmlExpressionToAcsl.isTotalSurjectionArrowType(setExp)
                 || BxmlPredicateToAcsl.isFinTypingExp(setExp)) {
-            ensures.add(Unsupported.marker(":: de varias variaveis com seta ou tipagem"));
+            ensures.add(Unsupported.marker(":: of several variables with an arrow or typing set"));
             return;
         }
         // valor C (saída *p, local) dentro do couple: termo lógico pelo tipo B (CValueToLogic), senão

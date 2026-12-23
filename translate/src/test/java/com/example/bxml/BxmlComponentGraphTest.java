@@ -177,7 +177,7 @@ class BxmlComponentGraphTest {
         assertEquals(java.util.Optional.empty(), g.rootOfCFile(other));
     }
 
-    /** Duas importadas com uma operação {@code reset} cada: a chamada resolve para a primeira, com AVISO. */
+    /** Duas importadas com uma operação {@code reset} cada: a chamada resolve para a primeira, com WARNING. */
     @Test
     void callResolvesLocalFirstThenInstantiatedWithWarningOnAmbiguity() throws Exception {
         machine("C1", "abstraction", ops("reset", "inc"));

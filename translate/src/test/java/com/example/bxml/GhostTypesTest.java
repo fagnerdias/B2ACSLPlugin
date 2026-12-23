@@ -43,6 +43,6 @@ class GhostTypesTest {
         TranslationWarnings.reset();
         assertTrue(Unsupported.in(GhostTypes.of(null)));
         assertTrue(Unsupported.in(GhostTypes.of(" ")));
-        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("tipo lógico vazio")));
+        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("empty logic type")));
     }
 }

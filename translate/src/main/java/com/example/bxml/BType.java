@@ -40,7 +40,7 @@ public sealed interface BType {
 
     /** Uma expressão de tipo do BXML ({@code Id}, {@code Unary_Exp POW}, {@code Binary_Exp *}, {@code Struct}). */
     static BType parse(Element e) {
-        if (e == null) return new Unknown("sem tipo");
+        if (e == null) return new Unknown("no type");
         switch (e.getLocalName()) {
             case "Id" -> {
                 return named(e.getAttribute("value").trim());

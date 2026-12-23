@@ -105,7 +105,7 @@ final class GhostParamTypeResolver {
      * mesmo do código C gerado: {@code BOOL} → {@code _Bool}; função/array {@code POW(D*R)} →
      * {@code _Bool *} ou {@code int *} pelo codomínio; conjunto ENUMERADO → o enum do C ({@code
      * <Raiz>__<S>}) quando {@code concreteEnums}, senão {@code int}; inteiro e conjunto diferido →
-     * {@code int}. Sem tipo B, AVISO e {@link Unsupported}.
+     * {@code int}. Sem tipo B, WARNING e {@link Unsupported}.
      *
      * @param concreteEnums {@code false} para o {@code void <op>(...)} de {@code ghost_operations.ci}:
      *     esse ficheiro é lido como front-end ISOLADO, antes de qualquer {@code .c}, e o typedef do
@@ -116,7 +116,7 @@ final class GhostParamTypeResolver {
      */
     static String cParamType(Element machine, Element paramId, boolean concreteEnums) {
         BType t = machine == null || !BxmlTypeRegistry.hasTypref(paramId)
-                ? new BType.Unknown("parâmetro " + paramId.getAttribute("value") + " sem typref")
+                ? new BType.Unknown("parameter " + paramId.getAttribute("value") + " without typref")
                 : BxmlTypeRegistry.fromMachine(machine).typeOf(paramId);
         return switch (t) {
             case BType.Scalar sc when sc.kind() == BType.ScalarKind.BOOL -> "_Bool";
@@ -128,8 +128,8 @@ final class GhostParamTypeResolver {
             case BType.Pow pow when pow.element() instanceof BType.Product pr ->
                     pr.right() instanceof BType.Scalar sc && sc.kind() == BType.ScalarKind.BOOL ? "_Bool *" : "int *";
             default -> {
-                String why = t instanceof BType.Unknown u ? u.reason() : "parâmetro de tipo " + t;
-                TranslationWarnings.add("AVISO: " + why + " sem tipo C de parâmetro ghost.");
+                String why = t instanceof BType.Unknown u ? u.reason() : "parameter of type " + t;
+                TranslationWarnings.add(why + " has no C type for a ghost parameter");
                 yield Unsupported.marker(why);
             }
         };

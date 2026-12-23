@@ -135,7 +135,7 @@ public record ExpressionSort(Kind kind, int listDepth, boolean undecided) {
      */
     private static ExpressionSort ofId(Element idEl, BxmlTranslateContext ctx) {
         String declared = declaredLogicType(idEl.getAttribute("value"), ctx);
-        BType type = BxmlTypeRegistry.hasTypref(idEl) ? ctx.types().typeOf(idEl) : new BType.Unknown("sem typref");
+        BType type = BxmlTypeRegistry.hasTypref(idEl) ? ctx.types().typeOf(idEl) : new BType.Unknown("no typref");
         int depth = listDepthOf(declared);
         // a \list declarada só vale para um nó que pode ser sequência: um ligador homónimo de outro
         // tipo (x : INTEGER sob a variável x : seq(T)) tem a sorte do seu próprio tipo

@@ -58,7 +58,7 @@ final class GeneralizedQuantifierTranslator {
             return translateUnionInterExp(qe, setOp, ctx);
         }
         if (!"%".equals(type)) {
-            return Unsupported.marker("Quantified_Exp " + type);
+            return Unsupported.marker(type);
         }
         return translateLambda(qe, false, ctx);
     }
@@ -91,7 +91,7 @@ final class GeneralizedQuantifierTranslator {
                 boundVarNames.add(idEl.getAttribute("value"));
             }
         }
-        if (boundVarNames.isEmpty()) return Unsupported.marker("lambda sem variaveis");
+        if (boundVarNames.isEmpty()) return Unsupported.marker("% without variables");
 
         // 2. Guarda (domínio) do % — lado esquerdo do "|" em "% x.(P | E)". B trata % como função
         // PARCIAL: fora de P a lambda é indefinida, por isso a guarda tem de restringir a definição
@@ -101,9 +101,9 @@ final class GeneralizedQuantifierTranslator {
 
         // 3. Corpo da lambda
         Element bodyEl = BxmlExpressionToAcsl.childByLocalName(qe, "Body");
-        if (bodyEl == null) return Unsupported.marker("lambda sem corpo");
+        if (bodyEl == null) return Unsupported.marker("% without body");
         Element bodyExp = BxmlExpressionToAcsl.firstExpChild(bodyEl);
-        if (bodyExp == null) return Unsupported.marker("lambda sem corpo");
+        if (bodyExp == null) return Unsupported.marker("% without body");
 
         // 4. Classificação: sequência (caso a/b) vs mapa (caso c) — ver javadoc. Domínio-intervalo
         // por si só não basta: se o alvo (Id do lado esquerdo de "Id = %...") tiver uma tipagem B
@@ -509,16 +509,16 @@ final class GeneralizedQuantifierTranslator {
             }
         }
         if (boundVarNames.isEmpty()) {
-            return Unsupported.marker(opBSyntax(op) + " sem variaveis ligadas");
+            return Unsupported.marker(opBSyntax(op) + " without bound variables");
         }
 
         Element guardEl = BxmlExpressionToAcsl.childByLocalName(qe, "Pred");
         Element guardPred = guardEl != null ? BxmlExpressionToAcsl.firstExpChild(guardEl) : null;
 
         Element bodyEl = BxmlExpressionToAcsl.childByLocalName(qe, "Body");
-        if (bodyEl == null) return Unsupported.marker(opBSyntax(op) + " sem corpo");
+        if (bodyEl == null) return Unsupported.marker(opBSyntax(op) + " without body");
         Element bodyExp = BxmlExpressionToAcsl.firstExpChild(bodyEl);
-        if (bodyExp == null) return Unsupported.marker(opBSyntax(op) + " sem corpo");
+        if (bodyExp == null) return Unsupported.marker(opBSyntax(op) + " without body");
 
         SigmaFunctionRegistry registry = ctx.sigmaRegistry();
         if (registry == null) {
@@ -526,7 +526,7 @@ final class GeneralizedQuantifierTranslator {
         }
 
         if (boundVarNames.size() > 2) {
-            return Unsupported.marker(opBSyntax(op) + " com mais de 2 variaveis ligadas");
+            return Unsupported.marker(opBSyntax(op) + " with more than 2 bound variables");
         }
         if (boundVarNames.size() == 2) {
             return translateNestedGeneralizedSum(
@@ -536,7 +536,7 @@ final class GeneralizedQuantifierTranslator {
         String boundVarName = boundVarNames.get(0);
         DomainClassification dc = classifyDomain(guardPred, boundVarName, ctx);
         if (dc == null) {
-            return Unsupported.marker("dominio de " + opBSyntax(op) + "(" + boundVarName + ")");
+            return Unsupported.marker("domain of " + opBSyntax(op) + "(" + boundVarName + ")");
         }
         String sourceComment = describeGeneralizedSum(op, boundVarName, guardPred, bodyExp, ctx);
         if (dc.kind() == DomainKind.SET) {
@@ -741,9 +741,9 @@ final class GeneralizedQuantifierTranslator {
             rest.add(c);
         }
         if (outerBounds == null || innerBounds == null || !rest.isEmpty()) {
-            return Unsupported.marker("domínio de " + opBSyntax(op) + "(" + outerVar + "," + innerVar
-                    + ") não reconhecido — suportado apenas '" + outerVar + ":lo..hi & " + innerVar
-                    + ":lo..hi' (sem filtro extra)");
+            return Unsupported.marker("domain of " + opBSyntax(op) + "(" + outerVar + "," + innerVar
+                    + ") not recognized, only '" + outerVar + ":lo..hi & " + innerVar
+                    + ":lo..hi' without extra filter is supported");
         }
 
         HelperBuilder.FreeVars fv = HelperBuilder.freeVariables(
@@ -810,22 +810,22 @@ final class GeneralizedQuantifierTranslator {
             }
         }
         if (boundVarNames.isEmpty()) {
-            return Unsupported.marker(unionInterOpName(op) + " sem variaveis ligadas");
+            return Unsupported.marker(unionInterOpName(op) + " without bound variables");
         }
 
         Element guardEl = BxmlExpressionToAcsl.childByLocalName(qe, "Pred");
         Element guardPred = guardEl != null ? BxmlExpressionToAcsl.firstExpChild(guardEl) : null;
 
         Element bodyEl = BxmlExpressionToAcsl.childByLocalName(qe, "Body");
-        if (bodyEl == null) return Unsupported.marker(unionInterOpName(op) + " sem corpo");
+        if (bodyEl == null) return Unsupported.marker(unionInterOpName(op) + " without body");
         Element bodyExp = BxmlExpressionToAcsl.firstExpChild(bodyEl);
-        if (bodyExp == null) return Unsupported.marker(unionInterOpName(op) + " sem corpo");
+        if (bodyExp == null) return Unsupported.marker(unionInterOpName(op) + " without body");
 
         // pelo TIPO do corpo (ex.: player_islands(pp) : Set<integer>, via player_islands :
         // Relation<integer, Set<integer>>): um conjunto de elementos, não de pares
         if (!isUnionInterBodySetValued(bodyExp, ctx)) {
             return Unsupported.marker("" + unionInterOpName(op)
-                    + " com corpo não set-valued — construção B mal tipada, não improvisado");
+                    + " whose body is not a set");
         }
 
         UnionInterFunctionRegistry registry = ctx.unionInterRegistry();
@@ -835,14 +835,14 @@ final class GeneralizedQuantifierTranslator {
 
         if (boundVarNames.size() > 1) {
             return Unsupported.marker("" + unionInterOpName(op)
-                    + " com mais de 1 variável ligada não suportado");
+                    + " with more than 1 bound variable");
         }
 
         String boundVarName = boundVarNames.get(0);
         DomainClassification dc = classifyDomain(guardPred, boundVarName, ctx);
         if (dc == null) {
-            return Unsupported.marker("domínio de " + unionInterOpName(op) + "(" + boundVarName
-                    + ") não reconhecido");
+            return Unsupported.marker("domain of " + unionInterOpName(op) + "(" + boundVarName
+                    + ") not recognized");
         }
         String elementType = elementTypeOfSetValuedExp(bodyExp, ctx);
         String sourceComment = describeUnionInter(op, boundVarName, guardPred, bodyExp, ctx);
@@ -937,8 +937,7 @@ final class GeneralizedQuantifierTranslator {
         // real). Verificar a MESMA condição aqui, antes de alocar o nome, evita o símbolo pendurado —
         // troca por um TODO visível, igual ao resto deste ficheiro para formas não suportadas.
         if (op == UnionInterFunctionRegistry.Op.INTER && !hasUniverse && !dc.filter().isEmpty()) {
-            return Unsupported.marker("INTER com filtro e sem universo tipado — não suportado (ver "
-                    + "UnionInterFunctionRegistry#appendIntervalEntry §3b)");
+            return Unsupported.marker("INTER with a filter and no typed universe");
         }
         HelperBuilder.IntervalBody body =
                 HelperBuilder.interval(bodyExp, dc.filter(), boundVarName, qe, fv, java.util.Map.of(), true, ctx);
@@ -1007,7 +1006,7 @@ final class GeneralizedQuantifierTranslator {
         Element bodyRoot = bodyExp; // elemento cuja sub-árvore é o corpo
         if (isBooleanBody) {
             bodyRoot = BxmlExpressionToAcsl.firstExpChild(bodyExp);
-            if (bodyRoot == null) return Unsupported.marker("lambda sem corpo");
+            if (bodyRoot == null) return Unsupported.marker("% without body");
         }
 
         // Variáveis livres: as do corpo e da guarda (ex.: card(array) na guarda). Variáveis de

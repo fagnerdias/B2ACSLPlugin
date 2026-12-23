@@ -127,9 +127,9 @@ class ArrayParamTermTest {
                 + gg.dimensionLengths().get(1) + ")", gg.wrap("gg"));
         // na chamada ghost: o C passa _Bool (*)[3], o predicado declara _Bool *
         assertEquals("(_Bool*)(gg)", gg.pointerCast("gg"));
-        // 3 dimensões: sem leitura na biblioteca, AVISO e o parâmetro fica cru
+        // 3 dimensões: sem leitura na biblioteca, WARNING e o parâmetro fica cru
         assertEquals(null, arrays.get("hh"));
-        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("hh") && w.contains("3 dimensões")));
+        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("hh") && w.contains("3 dimensions")));
     }
 
     @Test

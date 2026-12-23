@@ -769,7 +769,7 @@ public final class BxmlMachineVariables {
         }
         String len = arrow != null ? arrayDomainCardinalityAcsl(arrow, ctx, implMachineEl, bxmlDirectory) : null;
         if (len == null || len.isBlank()) {
-            // sem valoração do domínio (AVISO do SetValuationResolver): sem ligação, nunca "1"
+            // sem valoração do domínio (WARNING do SetValuationResolver): sem ligação, nunca "1"
             return null;
         }
         String funcName = boolCodomain ? "array_to_function_bool" : "array_to_function_int";

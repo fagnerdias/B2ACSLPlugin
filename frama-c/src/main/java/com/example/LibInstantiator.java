@@ -43,7 +43,7 @@ import java.util.regex.Pattern;
  * </ol>
  *
  * Declaração genérica sem instância sai do texto; um bloco axiomatic que fica vazio sai inteiro.
- * Chamada que não se consegue instanciar (nenhuma assinatura serve, tipo indeterminado) é AVISO.
+ * Chamada que não se consegue instanciar (nenhuma assinatura serve, tipo indeterminado) é WARNING.
  *
  * <p>Por fim, cada uso fechado de um sinônimo de tipo genérico ({@code Relation<T1,T2>}, {@code
  * Function<T1,T2>}) vira um alias monomórfico ({@code Relation_T1_T2}) declarado no lugar do
@@ -72,7 +72,7 @@ final class LibInstantiator {
     static void instantiate(Path mergedC) throws IOException {
         if (!Files.isRegularFile(mergedC)) return;
         Result r = instantiate(Files.readString(mergedC, StandardCharsets.UTF_8));
-        for (String w : r.warnings()) System.err.println("AVISO: " + mergedC.getFileName() + ": " + w);
+        for (String w : r.warnings()) System.err.println("WARNING: " + mergedC.getFileName() + ": " + w);
         Files.writeString(mergedC, r.text(), StandardCharsets.UTF_8);
     }
 
@@ -86,7 +86,7 @@ final class LibInstantiator {
     /** {@code LibInstantiator ENTRADA SAIDA}: instancia um merged code já escrito (reexecução manual). */
     public static void main(String[] args) throws IOException {
         Result r = instantiate(Files.readString(Path.of(args[0]), StandardCharsets.UTF_8));
-        for (String w : r.warnings()) System.err.println("AVISO: " + w);
+        for (String w : r.warnings()) System.err.println("WARNING: " + w);
         Files.writeString(Path.of(args[1]), r.text(), StandardCharsets.UTF_8);
     }
 
@@ -306,7 +306,7 @@ final class LibInstantiator {
                     default -> {}
                 }
             } catch (RuntimeException ex) {
-                if (mentionsGeneric(t)) warn("declaração não analisa (" + ex.getMessage() + "): " + abbreviate(t));
+                if (mentionsGeneric(t)) warn("declaration does not parse (" + ex.getMessage() + "): " + abbreviate(t));
                 return;
             }
             clause(s);
@@ -387,7 +387,7 @@ final class LibInstantiator {
             try {
                 return AcslTyping.resolve(AcslParser.parse(body), env, generics, symbols);
             } catch (RuntimeException ex) {
-                if (mentionsGeneric(body)) warn(where + ": não analisa (" + ex.getMessage() + "): " + abbreviate(body));
+                if (mentionsGeneric(body)) warn(where + ": does not parse (" + ex.getMessage() + "): " + abbreviate(body));
                 return List.of();
             }
         }
@@ -408,7 +408,7 @@ final class LibInstantiator {
                 List<AcslTyping.Signature> cands = r.candidates();
                 if (cands.isEmpty()) {
                     if (genericNames.contains(r.call().op)) {
-                        warn(where + ": nenhuma declaração de " + r.call().op + " serve para " + abbreviate(r.call().print()));
+                        warn(where + ": no declaration of " + r.call().op + " fits " + abbreviate(r.call().print()));
                     }
                     continue;
                 }
@@ -424,7 +424,7 @@ final class LibInstantiator {
                     made++;
                 }
                 if (anyGeneric && made == 0) {
-                    warn(where + ": instância de " + r.call().op + " indeterminada em " + abbreviate(r.call().print()));
+                    warn(where + ": undetermined instance of " + r.call().op + " in " + abbreviate(r.call().print()));
                 }
             }
         }
@@ -492,7 +492,7 @@ final class LibInstantiator {
                     any = true;
                 }
                 if (!any && !lemmasOnly) {
-                    warn(p.name + ": nenhuma chamada fixa todos os genéricos " + p.generics + "; axioma nunca instanciado");
+                    warn(p.name + ": no call fixes all generics " + p.generics + "; axiom never instantiated");
                 }
             }
             return out;
@@ -728,7 +728,7 @@ final class LibInstantiator {
                         declared.add(td.name());
                     }
                 } catch (RuntimeException ex) {
-                    warnings.add("declaração de tipo não analisa (" + ex.getMessage() + "): " + abbreviate(st.text()));
+                    warnings.add("type declaration does not parse (" + ex.getMessage() + "): " + abbreviate(st.text()));
                 }
             }
             if (generic.isEmpty()) return text;

@@ -37,7 +37,7 @@ import org.w3c.dom.Element;
  *
  * <p>Um nome lógico que é palavra reservada do ACSL ou do C, ou tipo C padrão ({@link
  * AcslReservedWords}: {@code set}, {@code uint16_t}), ganha o sufixo {@code _b} (eixo E5e). Um
- * parâmetro, local ou ligador com um desses nomes não tem nome lógico próprio e sai num AVISO.
+ * parâmetro, local ou ligador com um desses nomes não tem nome lógico próprio e sai num WARNING.
  *
  * <p>Conjuntos e valores enumerados não entram: já têm o prefixo da raiz (eixo ES). Colagem por
  * invariante entre nomes diferentes (P27 {@code ab = flag_a}) não é homonímia e continua ghost.
@@ -295,8 +295,8 @@ public final class ProjectSymbolTable {
             }
             if (qualify) {
                 List<String> owners = e.getValue().stream().map(Symbol::owner).toList();
-                TranslationWarnings.add(e.getKey() + " é declarado por máquinas que não se veem "
-                        + owners + "; nomes lógicos qualificados " + owners.stream()
+                TranslationWarnings.add(e.getKey() + " is declared by machines that do not see each other "
+                        + owners + "; qualified logic names " + owners.stream()
                                 .map(o -> o + "_" + e.getKey()).toList());
             }
         }
@@ -311,7 +311,7 @@ public final class ProjectSymbolTable {
     }
 
     /**
-     * AVISO para cada parâmetro de operação, local ({@code VAR}, {@code LET}) ou ligador ({@code
+     * WARNING para cada parâmetro de operação, local ({@code VAR}, {@code LET}) ou ligador ({@code
      * ANY}, quantificador, compreensão, lambda) de {@code layers} com nome reservado: só constantes
      * e variáveis têm nome lógico, e o C e o contrato precisam do mesmo nome de parâmetro.
      */
@@ -329,9 +329,9 @@ public final class ProjectSymbolTable {
                     for (Element id : BxmlDomUtils.directExpChildren(list)) {
                         String n = id.getAttribute("value");
                         if ("Id".equals(id.getLocalName()) && AcslReservedWords.contains(n) && seen.add(n)) {
-                            TranslationWarnings.add(n + " (parâmetro, local ou ligador de "
-                                    + layer.getAttribute("name") + ") é palavra reservada do ACSL ou do C;"
-                                    + " o -acsl-import não aceita esse nome");
+                            TranslationWarnings.add(n + " (parameter, local or binder of "
+                                    + layer.getAttribute("name") + ") is a reserved word of ACSL or C;"
+                                    + " -acsl-import rejects this name");
                         }
                     }
                 }

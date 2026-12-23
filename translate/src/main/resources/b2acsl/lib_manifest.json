@@ -12221,5 +12221,5 @@
     "defined" : true,
     "axiomatic" : "Sequence"
   } ],
-  "warnings" : [ "function_functions/array_to_function.acsl: fora da API (declara com tipo não declarado)" ]
+  "warnings" : [ "function_functions/array_to_function.acsl: outside the API (declares with an undeclared type)" ]
 }

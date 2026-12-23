@@ -28,7 +28,7 @@ import com.example.bxml.BxmlComponentGraph.OperationRef;
  *   <li>operação local: o frame das chamadas do seu corpo de implementação, recursivamente (as
  *       variáveis da própria implementação que ela escreve vêm de {@link #localStateWrites}).</li>
  * </ul>
- * Uma chamada que não se resolve gera AVISO e não acrescenta nada.
+ * Uma chamada que não se resolve gera WARNING e não acrescenta nada.
  */
 public final class CalleeFrames {
 
@@ -93,16 +93,16 @@ public final class CalleeFrames {
         return resolve(root, call);
     }
 
-    /** A operação que {@code call}, feita na cadeia de {@code caller}, invoca; AVISO se nenhuma. */
+    /** A operação que {@code call}, feita na cadeia de {@code caller}, invoca; WARNING se nenhuma. */
     private OperationRef resolve(String caller, Element call) {
         if (graph == null || call == null) return null;
         String name = calleeName(call);
         if (name == null) return null;
         Optional<OperationRef> ref = graph.resolveCall(caller, name);
         if (ref.isEmpty()) {
-            TranslationWarnings.add("AVISO: a chamada " + name + " em " + caller
-                    + " não corresponde a nenhuma operação local, instanciada ou vista;"
-                    + " o assigns não inclui o que ela escreve.");
+            TranslationWarnings.add("call to " + name + " in " + caller
+                    + " matches no local, instantiated or seen operation;"
+                    + " the assigns clause omits what it writes");
             return null;
         }
         return ref.get();

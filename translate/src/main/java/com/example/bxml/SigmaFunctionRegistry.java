@@ -100,7 +100,7 @@ public final class SigmaFunctionRegistry implements HelperIdentity.Registry {
             Op op, List<String> freeVarNames, List<String> freeVarTypes, String sourceComment,
             HelperBuilder.IntervalBody body) {
         if (body.unsupported()) {
-            return Unsupported.marker("corpo de " + op.name());
+            return Unsupported.propagate(body.texts());
         }
         return register(new Entry(
                 "", op, Kind.INTERVAL,
@@ -130,7 +130,7 @@ public final class SigmaFunctionRegistry implements HelperIdentity.Registry {
             Op op, List<String> freeVarNames, List<String> freeVarTypes, String sourceComment,
             String boundVarType, String bodyForX, String domainExprText, String domName) {
         if (Unsupported.in(boundVarType) || Unsupported.in(bodyForX) || Unsupported.in(domainExprText)) {
-            return Unsupported.marker("corpo de " + op.name());
+            return Unsupported.propagate(boundVarType, bodyForX, domainExprText);
         }
         return register(new Entry(
                 "", op, Kind.SET,

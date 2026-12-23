@@ -15,7 +15,7 @@ import org.w3c.dom.Element;
 /**
  * {@link SetValuationResolver}: o intervalo de um conjunto vem da cadeia do dono (VALUES na
  * implementação, PROPERTIES nas duas orientações, transitivo), de máquinas importadas/vistas, ou do
- * número de valores de um enumerado; sem valoração, AVISO e vazio (nunca tamanho 1).
+ * número de valores de um enumerado; sem valoração, WARNING e vazio (nunca tamanho 1).
  */
 class SetValuationResolverTest {
 
@@ -92,12 +92,12 @@ class SetValuationResolverTest {
         assertEquals("0 .. 2", of("COR", "E_r1").orElseThrow().range());
     }
 
-    /** Diferido sem valoração: vazio e AVISO. */
+    /** Diferido sem valoração: vazio e WARNING. */
     @Test
     void unvaluedSetGivesWarningAndNothing() throws Exception {
         machine("D", "abstraction", sets("X"));
         TranslationWarnings.reset();
         assertTrue(of("X", "D").isEmpty());
-        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("conjunto X")), TranslationWarnings.all().toString());
+        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("set X")), TranslationWarnings.all().toString());
     }
 }

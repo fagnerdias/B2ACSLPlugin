@@ -209,7 +209,7 @@ public final class BxmlConstantsAndProperties {
 
     /**
      * PROPERTIES com construção sem tradução ({@link Unsupported}): como o B2ACSLRules, só as
-     * conjunções de topo traduzíveis, juntas num axioma; AVISO por cada uma que fica de fora.
+     * conjunções de topo traduzíveis, juntas num axioma; WARNING por cada uma que fica de fora.
      */
     private static String translatablePropertyConjuncts(Element pred, BxmlTranslateContext ctx, String machineName) {
         List<Element> conjuncts = BxmlPredicateToAcsl.conjunctsOf(pred);
@@ -218,8 +218,8 @@ public final class BxmlConstantsAndProperties {
             String t = BxmlPredicateToAcsl.translatePropertyPred(c, ctx);
             if (t == null || t.isBlank()) continue;
             if (Unsupported.in(t)) {
-                TranslationWarnings.add(machineName + ": propriedade nao traduzida (linha "
-                        + TranslationWarnings.line(c) + ")");
+                TranslationWarnings.addUntranslated(machineName + ": property not translated (line "
+                        + TranslationWarnings.line(c) + ")", t);
             } else {
                 kept.add(t);
             }
@@ -280,7 +280,7 @@ public final class BxmlConstantsAndProperties {
             String equality = formatValuationEquality(ident, valueExp, ctx, qualifyAs);
             if (equality == null || equality.isBlank()) continue;
             if (Unsupported.in(equality)) {
-                TranslationWarnings.add(machineName + ": VALUES de " + ident + " nao traduzido");
+                TranslationWarnings.addUntranslated(machineName + ": VALUES of " + ident + " not translated", equality);
                 continue;
             }
             String axiomName = machineName + "_values_" + ident;

@@ -234,12 +234,12 @@ public final class B2ACSLPipeline {
      */
     /**
      * Unidades omitidas por construções sem tradução ({@link com.example.bxml.Unsupported}), uma
-     * linha {@code AVISO: <mensagem>} cada, com o mesmo texto do B2ACSLRules.
+     * linha {@code WARNING: <mensagem>} cada, com o mesmo texto do B2ACSLRules.
      */
     private static List<String> printTranslationWarnings() {
         List<String> warnings = com.example.bxml.TranslationWarnings.all();
         for (String w : warnings) {
-            System.err.println("AVISO: " + w);
+            System.err.println("WARNING: " + w);
         }
         return warnings;
     }
@@ -465,7 +465,7 @@ public final class B2ACSLPipeline {
             // definição, axioma e lema dos .acsl gerados e do ghost
             for (String w : com.example.acsl.AcslFileFormatter.formatGenerated(
                     acslDir, GhostOperationsCiGenerator.targetPath(cDir))) {
-                System.err.println("[B2ACSL] AVISO formatação ACSL mantida como gerada: " + w);
+                System.err.println("[B2ACSL] WARNING: ACSL formatting kept as generated: " + w);
             }
             for (String machineName : abstractMachineNames) {
                 Path p = acslByMachineName.get(machineName);

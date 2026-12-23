@@ -33,19 +33,19 @@ record LambdaSignature(List<String> boundTypes, String rangeType) {
     static String relationTypeOf(Element lambda, BxmlTranslateContext ctx) {
         return BxmlTypeRegistry.hasTypref(lambda)
                 ? ctx.types().variableLogicTypeOf(lambda)
-                : unsupported("lambda sem tipo B");
+                : unsupported("% without a B type");
     }
 
     /** Tipo ACSL de {@code R} em {@code POW(D*R)}, o tipo da lambda {@code lambda}. */
     static String rangeOf(Element lambda, BxmlTranslateContext ctx) {
         if (!BxmlTypeRegistry.hasTypref(lambda)) {
-            return unsupported("lambda sem tipo B");
+            return unsupported("% without a B type");
         }
         BType range = rangeBType(lambda, ctx);
         if (range != null) {
             return ctx.types().ofNode(lambda).logicTypeOf(range);
         }
-        return unsupported("lambda de tipo " + ctx.types().ofNode(lambda).typeOf(lambda));
+        return unsupported("% of type " + ctx.types().ofNode(lambda).typeOf(lambda));
     }
 
     /** {@code R} é um conjunto (de pares ou não): o valor compara-se com {@code equals}. */
@@ -79,7 +79,7 @@ record LambdaSignature(List<String> boundTypes, String rangeType) {
     }
 
     private static String unsupported(String what) {
-        TranslationWarnings.add("AVISO: " + what + " sem assinatura ACSL.");
+        TranslationWarnings.add(what + " has no ACSL signature");
         return Unsupported.marker(what);
     }
 }

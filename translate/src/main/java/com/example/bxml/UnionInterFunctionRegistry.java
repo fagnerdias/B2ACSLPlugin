@@ -95,7 +95,7 @@ public final class UnionInterFunctionRegistry implements HelperIdentity.Registry
             Op op, List<String> freeVarNames, List<String> freeVarTypes, String sourceComment,
             String elementType, HelperBuilder.IntervalBody body, boolean hasUniverse, String universeExpr) {
         if (Unsupported.in(elementType) || body.unsupported() || Unsupported.in(universeExpr)) {
-            return Unsupported.marker("corpo de " + op.name());
+            return Unsupported.propagate(elementType, Unsupported.propagate(body.texts()), universeExpr);
         }
         return register(new Entry(
                 "", op, Kind.INTERVAL,
@@ -109,7 +109,7 @@ public final class UnionInterFunctionRegistry implements HelperIdentity.Registry
             Op op, List<String> freeVarNames, List<String> freeVarTypes, String sourceComment,
             String elementType, String boundVarType, String bodyForX, String domainExprText, String domName) {
         if (Unsupported.in(elementType) || Unsupported.in(boundVarType) || Unsupported.in(bodyForX) || Unsupported.in(domainExprText)) {
-            return Unsupported.marker("corpo de " + op.name());
+            return Unsupported.propagate(elementType, boundVarType, bodyForX, domainExprText);
         }
         return register(new Entry(
                 "", op, Kind.SET,

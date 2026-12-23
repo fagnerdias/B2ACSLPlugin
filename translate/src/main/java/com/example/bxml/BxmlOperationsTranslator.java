@@ -661,13 +661,14 @@ public final class BxmlOperationsTranslator {
 
     /**
      * Corpo com construção sem tradução ({@link Unsupported}): como o B2ACSLRules, nenhum ensures do
-     * corpo (o assigns e o invariante ficam), com AVISO.
+     * corpo (o assigns e o invariante ficam), com WARNING.
      */
     static boolean dropBodyEnsuresIfUnsupported(List<String> ensures, Element op) {
         if (ensures.stream().anyMatch(Unsupported::in)) {
+            TranslationWarnings.addUntranslated(TranslationWarnings.component(op) + "." + op.getAttribute("name")
+                    + ": body not translated to ensures (line " + TranslationWarnings.line(op) + ")",
+                    ensures.toArray(new String[0]));
             ensures.clear();
-            TranslationWarnings.add(TranslationWarnings.component(op) + "." + op.getAttribute("name")
-                    + ": corpo nao traduzido para ensures (linha " + TranslationWarnings.line(op) + ")");
             return true;
         }
         return false;
@@ -1236,7 +1237,7 @@ public final class BxmlOperationsTranslator {
      * Ensures que cita uma saída do tipo função (array C): com o limite conhecido, {@code
      * function_apply(p, X)} e {@code dom(p)} viram {@code array_to_function_*((T*)(p), n)}, como no
      * invariante de laço (Biblioteca copiesQuery: cc := %cc.(cc : COPY | bool(...))). Sem limite,
-     * ou se p ainda aparecer cru, a cláusula sai (como antes) com AVISO.
+     * ou se p ainda aparecer cru, a cláusula sai (como antes) com WARNING.
      */
     private static void rewriteEnsuresForFunctionTypedOutputs(
             List<String> ensures, Set<String> funcTypedOutputs, Map<String, String> bounds,
@@ -1264,8 +1265,8 @@ public final class BxmlOperationsTranslator {
             boolean raw = cited.stream().anyMatch(p ->
                     Pattern.compile("(?<![\\w*])" + Pattern.quote(p) + "(?!\\w)").matcher(unwrapped).find());
             if (!bounded || raw) {
-                System.err.println("[B2ACSL] AVISO: " + funcName + ": ensures sobre a saida array "
-                        + cited + " nao traduzido" + (bounded ? "" : " (limite do array desconhecido)"));
+                System.err.println("[B2ACSL] WARNING: " + funcName + ": ensures over array output "
+                        + cited + " not translated" + (bounded ? "" : " (unknown array bound)"));
                 ensures.remove(i);
                 i--;
             } else {
@@ -1615,7 +1616,7 @@ public final class BxmlOperationsTranslator {
      * {@code [card(D1), card(D2)]} para o produto {@code D1 * D2} (como o de uma variável concreta
      * 2D em {@link BxmlMachineVariables#implementationRhsTotalFunctionFromArray}). Cada dimensão é um
      * intervalo literal ou um conjunto nomeado valorado ({@link SetValuationResolver}); {@code null}
-     * se alguma não tem valoração, ou com 3+ dimensões (a biblioteca só lê arrays de 1 e 2, AVISO).
+     * se alguma não tem valoração, ou com 3+ dimensões (a biblioteca só lê arrays de 1 e 2, WARNING).
      */
     private static List<String> arrayDimensionLengths(Element arrowEl, BxmlTranslateContext ctx, String param) {
         Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(arrowEl);
@@ -1625,8 +1626,8 @@ public final class BxmlOperationsTranslator {
         List<Element> dims = new ArrayList<>();
         collectProductFactors(domRng[0], dims);
         if (dims.size() > 2) {
-            TranslationWarnings.add("AVISO: parâmetro " + param + ": array C de " + dims.size()
-                    + " dimensões sem leitura na biblioteca (só array_to_function_* e array2d_to_relation_*).");
+            TranslationWarnings.add("parameter " + param + ": C array with " + dims.size()
+                    + " dimensions cannot be read by the library (only array_to_function_* and array2d_to_relation_*)");
             return null;
         }
         Element machine = BxmlDomUtils.enclosingMachine(arrowEl);
