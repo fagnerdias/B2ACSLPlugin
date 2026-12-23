@@ -52,6 +52,11 @@ public final class Unsupported {
         return out.toString();
     }
 
+    /** {@code text} para dentro de um comentário ACSL, que não admite outro comentário: só o símbolo do marcador. */
+    static String plain(String text) {
+        return text.replace("/* " + TAG + ": ", "").replace("/*", "").replace("*/", "").trim();
+    }
+
     /** Motivos (o símbolo B) dos marcadores de {@code texts}, sem repetição, na ordem do texto. */
     static Set<String> reasons(String... texts) {
         Set<String> out = new LinkedHashSet<>();

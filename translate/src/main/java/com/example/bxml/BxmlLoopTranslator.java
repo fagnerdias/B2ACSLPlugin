@@ -244,6 +244,11 @@ public final class BxmlLoopTranslator {
             Element exp = firstExpressionChild(varEl);
             if (exp != null) {
                 variant = BxmlExpressionToAcsl.translate(exp, loopCtx).trim();
+                if (Unsupported.in(variant)) {
+                    TranslationWarnings.addUntranslated(
+                            BxmlPredicateToAcsl.loopWarning(whileEl, "variant", exp), variant);
+                    variant = "";
+                }
             }
         }
 

@@ -387,6 +387,9 @@ public final class BxmlComprehensionRegistry {
             // símbolo nenhum para referenciar.
             return null;
         }
+        if (bodyUnsupported(comprehensionElement, freeCtx)) {
+            return null;
+        }
         // argumentos na forma do escopo de QUEM usa a compreensão (contrato, laço ou outro helper);
         // com (integer) quando a 1ª ocorrência da variável livre está num construtor, como o rules
         if (free[0].isEmpty()) return base;
@@ -549,6 +552,9 @@ public final class BxmlComprehensionRegistry {
                 // o marcador B2ACSL-UNSUPPORTED (ver BxmlExpressionToAcsl#translateQuantifiedSet).
                 continue;
             }
+            if (bodyUnsupported(qs, ctx)) {
+                continue;
+            }
             String setType = acslSetTypeForElement(qs, types);
             String setName = comprehensionSetName(machineName, idx);
             logics.append("    logic ").append(setType).append(" ").append(setName)
@@ -566,6 +572,16 @@ public final class BxmlComprehensionRegistry {
         sb.append(axioms);
         sb.append("}\n");
         return sb.toString();
+    }
+
+    /**
+     * O predicado de {@code {x | P}} tem construção sem tradução ({@link Unsupported}): a compreensão
+     * não é declarada, e quem a cita recebe o marcador (com o símbolo B de {@code P}) no lugar do
+     * nome, e fica de fora com WARNING. Antes o marcador ia para dentro do axioma e quebrava o import.
+     */
+    private static boolean bodyUnsupported(Element qs, BxmlTranslateContext ctx) {
+        Element body = BxmlDomUtils.firstChildElement(qs, "Body");
+        return body != null && Unsupported.in(BxmlPredicateToAcsl.translateBodyPredicate(body, ctx));
     }
 
     /** Contexto para traduzir o predicado da compreensão com os mesmos {@code logic} que o resto da máquina. */

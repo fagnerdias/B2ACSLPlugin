@@ -184,7 +184,8 @@ public final class BxmlInitialisationTranslator {
         collectAssignedLhsNames(sub, allLhsNames);
         List<String> out = new ArrayList<>();
         walkSubstitutionForVariables(sub, out, ctx, keepVariableNames, allLhsNames);
-        return out;
+        // o WARNING da INITIALISATION sai de #translate, que percorre a mesma substituição
+        return out.stream().anyMatch(Unsupported::in) ? List.of() : out;
     }
 
     private static void walkSubstitutionForVariables(

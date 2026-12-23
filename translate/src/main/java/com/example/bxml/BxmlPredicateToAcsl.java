@@ -96,16 +96,22 @@ public final class BxmlPredicateToAcsl {
         String comp = TranslationWarnings.component(invariantEl);
         Node parent = invariantEl.getParentNode();
         if (parent instanceof Element pe && "While".equals(pe.getLocalName())) {
-            String unit = "INITIALISATION";
-            for (Node n = pe; n instanceof Element e; n = n.getParentNode()) {
-                if ("Operation".equals(e.getLocalName())) {
-                    unit = e.getAttribute("name");
-                    break;
-                }
-            }
-            return comp + "." + unit + ": loop invariant not translated (line " + line + ")";
+            return loopWarning(pe, "invariant", conjunct);
         }
         return comp + ": invariant not translated (line " + line + ")";
+    }
+
+    /** {@code M.op: loop <what> not translated (line N)}, para a parte {@code part} do laço {@code whileEl}. */
+    static String loopWarning(Element whileEl, String what, Element part) {
+        String unit = "INITIALISATION";
+        for (Node n = whileEl; n instanceof Element e; n = n.getParentNode()) {
+            if ("Operation".equals(e.getLocalName())) {
+                unit = e.getAttribute("name");
+                break;
+            }
+        }
+        return TranslationWarnings.component(whileEl) + "." + unit + ": loop " + what + " not translated (line "
+                + TranslationWarnings.line(part) + ")";
     }
 
     /**
@@ -284,14 +290,6 @@ public final class BxmlPredicateToAcsl {
                 String left = BxmlExpressionToAcsl.translate(leftEl, ctx);
                 Element typeArg = BxmlDomUtils.firstNonAttrElementChild(rightEl);
                 String setAtom = bTypeArgToSeqOfSetName(typeArg, ctx);
-                // typeArg é ele próprio iseq(...) (ex. CC : seq(iseq(0..9))): sem iseq_set na lib
-                // (fora de âmbito, ver bTypeArgToSeqOfSetName) — devolve null em vez do fallback
-                // errado "NAT". Omitir este conjunto é mais seguro que gerar uma asserção mal
-                // tipada — mesmo padrão de under-generation tolerada já usado noutros pontos desta
-                // sessão (ex. becomes_element_of). typeArg = seq(...) (sequência-de-sequências,
-                // ex. CC : seq(seq(0..9))) já NÃO cai aqui — bTypeArgToSeqOfSetName resolve-o
-                // recursivamente via seq(...) em posição de valor (sequence_functions/seq.acsl).
-                if (setAtom == null) return "";
                 // "X : seq(D)" -> belongs(X, seq(D)) uniformemente (D já traduzido pelo mesmo
                 // helper usado por POW: seq<A>(Set<A>) : Set<\list<A>>, ver seq.acsl). is_seq_of
                 // deixa de ser emitido diretamente — só existe como implementação interna do
@@ -313,7 +311,6 @@ public final class BxmlPredicateToAcsl {
                 String left = BxmlExpressionToAcsl.translate(leftEl, ctx);
                 Element typeArg = BxmlDomUtils.firstNonAttrElementChild(rightEl);
                 String setAtom = bTypeArgToSeqOfSetName(typeArg, ctx);
-                if (setAtom == null) return "";
                 String base = "belongs(" + left + ", seq(" + setAtom + "))";
                 return switch (uop) {
                     case "seq1" -> base + " && (" + left + " != \\Nil)";
@@ -624,10 +621,10 @@ public final class BxmlPredicateToAcsl {
     /**
      * Segundo argumento de {@code is_seq_of}/{@code inclusion} (conjunto ACSL da lib, ex. {@code NAT}).
      *
-     * @return {@code null} quando {@code typeArg} é ele próprio {@code iseq(...)} (sequência
-     *         injetiva de sequências) — sem construtor de valor {@code Set<\list<A>>} para essa
-     *         forma na lib, ver chamador em {@link #translateMembershipComparison}. {@code
-     *         seq(...)} aninhado JÁ é resolvido (ver abaixo).
+     * <p>Qualquer outra expressão de conjunto ({@code POW(S)}, {@code A*B}, {@code {1,2}}, {@code
+     * seq(D)} aninhado) sai pelo tradutor de expressões; o que ele não traduz (ex. {@code iseq(D)}
+     * aninhado, sem {@code Set<\list<A>>} na lib) é marcador {@link Unsupported}. Antes caía em
+     * {@code NAT}, um conjunto diferente do B.
      */
     private static String bTypeArgToSeqOfSetName(Element typeArg, BxmlTranslateContext ctx) {
         // D = seq(...) aninhado (ex.: CC : seq(seq(0..9))) — delega no tradutor de expressões
@@ -638,12 +635,6 @@ public final class BxmlPredicateToAcsl {
         if (typeArg != null && "Unary_Exp".equals(typeArg.getLocalName())
                 && "seq".equals(typeArg.getAttribute("op"))) {
             return BxmlExpressionToAcsl.translate(typeArg, ctx);
-        }
-        // D = iseq(...) aninhado: sem iseq_set na lib (fora de âmbito — nenhum exemplo usa esta
-        // forma ainda); omitir é mais seguro que gerar "iseq(...)" cru (unbound).
-        if (typeArg != null && "Unary_Exp".equals(typeArg.getLocalName())
-                && "iseq".equals(typeArg.getAttribute("op"))) {
-            return null;
         }
         // D como intervalo (ex.: SQ : seq(0..9)) — sem este caso, caía direto no fallback "NAT"
         // abaixo (só reconhecia Id), enfraquecendo silenciosamente is_seq_of(SQ, NAT) em vez de
@@ -664,7 +655,7 @@ public final class BxmlPredicateToAcsl {
             }
             return v;
         }
-        return "NAT";
+        return typeArg == null ? Unsupported.marker("missing expression") : BxmlExpressionToAcsl.translate(typeArg, ctx);
     }
 
     /**

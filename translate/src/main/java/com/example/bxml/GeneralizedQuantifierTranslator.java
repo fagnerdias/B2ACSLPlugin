@@ -562,7 +562,7 @@ final class GeneralizedQuantifierTranslator {
         } catch (RuntimeException ex) {
             bodyText = "?";
         }
-        return opBSyntax(op) + "(" + boundVarNames + ").(" + predText + " | " + bodyText + ")";
+        return Unsupported.plain(opBSyntax(op) + "(" + boundVarNames + ").(" + predText + " | " + bodyText + ")");
     }
 
     /** Predicados conjuntados por {@code Nary_Pred op='&'}, ou {@code [pred]} se não for uma conjunção. */
@@ -872,7 +872,7 @@ final class GeneralizedQuantifierTranslator {
         } catch (RuntimeException ex) {
             bodyText = "?";
         }
-        return unionInterOpName(op) + "(" + boundVarNames + ").(" + predText + " | " + bodyText + ")";
+        return Unsupported.plain(unionInterOpName(op) + "(" + boundVarNames + ").(" + predText + " | " + bodyText + ")");
     }
 
     /**
