@@ -140,7 +140,7 @@ class ProjectSymbolTableTest {
         ProjectSymbolTable t = table();
         assertEquals("set_b", t.logicalName("Conj", "set"));
         assertEquals("uint16_t_b", t.logicalName("Conj", "uint16_t"));
-        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.startsWith("int (parâmetro")),
+        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.startsWith("int (parameter")),
                 TranslationWarnings.all().toString());
     }
 }

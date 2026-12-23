@@ -288,8 +288,8 @@ public final class BxmlComponentGraph {
                 Component previous = components.putIfAbsent(
                         name.trim(), new Component(name.trim(), type, abstraction, f, links));
                 if (previous != null) {
-                    TranslationWarnings.add("AVISO: o componente " + name.trim() + " aparece em "
-                            + previous.file() + " e em " + f + "; usado o primeiro.");
+                    TranslationWarnings.add("component " + name.trim() + " appears in "
+                            + previous.file() + " and in " + f + "; the first one is used");
                 }
             } catch (Exception ignored) {
                 // ficheiro inválido
@@ -446,8 +446,8 @@ public final class BxmlComponentGraph {
         if (withC.size() == 1) {
             return withC.get(0);
         }
-        throw new IllegalStateException(root + " tem mais de uma implementacao " + leaves
-                + " e nao ha um unico <implementacao>.c em " + cDir);
+        throw new IllegalStateException(root + " has more than one implementation " + leaves
+                + " and there is no single <implementation>.c in " + cDir);
     }
 
     /**
@@ -619,7 +619,7 @@ public final class BxmlComponentGraph {
      * {@code LOCAL_OPERATIONS} da implementação; depois as operações oferecidas ({@link
      * #declaringMachine}) pelas máquinas que a cadeia instancia ({@code IMPORTS}/{@code
      * EXTENDS}/{@code INCLUDES}); por último as das máquinas vistas (operações de consulta). Duas
-     * instanciadas que oferecem a mesma operação dão AVISO (vale a primeira, na ordem das cláusulas).
+     * instanciadas que oferecem a mesma operação dão WARNING (vale a primeira, na ordem das cláusulas).
      * O nome pode vir prefixado pela instância ({@code x.op}).
      */
     public Optional<OperationRef> resolveCall(String root, String op) {
@@ -646,8 +646,8 @@ public final class BxmlComponentGraph {
                 if (d != null && !declaring.contains(d)) declaring.add(d);
             }
             if (declaring.size() > 1) {
-                TranslationWarnings.add("AVISO: a chamada " + op + " em " + root
-                        + " é oferecida por mais de uma máquina " + declaring + "; usada " + declaring.get(0) + ".");
+                TranslationWarnings.add("call to " + op + " in " + root
+                        + " is offered by more than one machine " + declaring + "; " + declaring.get(0) + " is used");
             }
             if (!declaring.isEmpty()) {
                 return Optional.of(new OperationRef(declaring.get(0), bare, false));

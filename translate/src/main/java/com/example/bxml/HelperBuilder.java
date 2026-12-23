@@ -224,10 +224,13 @@ final class HelperBuilder {
             String filterLo, String filterHi, String filterK,
             String congrVar, String congrType, String congr1, String congr2) {
 
+        /** Os textos traduzidos do corpo (algum pode ser {@code null}). */
+        String[] texts() {
+            return new String[] {lo, hi, k, m, filterLo, filterHi, filterK, congr1, congr2, congrType};
+        }
+
         boolean unsupported() {
-            return Unsupported.in(lo) || Unsupported.in(hi) || Unsupported.in(k) || Unsupported.in(m)
-                    || Unsupported.in(filterLo) || Unsupported.in(filterHi) || Unsupported.in(filterK)
-                    || Unsupported.in(congr1) || Unsupported.in(congr2) || Unsupported.in(congrType);
+            return java.util.Arrays.stream(texts()).anyMatch(Unsupported::in);
         }
     }
 

@@ -365,7 +365,7 @@ final class GhostMergedCodeCleanup {
                 String placed = placeInitialisationGhostAndContract(merged, ghostBlock, slug);
                 if (placed == null) {
                     com.example.bxml.TranslationWarnings.add(
-                            "AVISO: função ghost " + opNames.get(i) + " sem a função C " + slug + " no merged_code.c");
+                            "ghost function " + opNames.get(i) + " has no C function " + slug + " in merged_code.c");
                 } else {
                     merged = placed;
                 }
@@ -373,7 +373,7 @@ final class GhostMergedCodeCleanup {
                 int insertAt = findFunctionStartForGhostSpec(merged, slug);
                 if (insertAt < 0) {
                     com.example.bxml.TranslationWarnings.add(
-                            "AVISO: função ghost " + opNames.get(i) + " sem a função C " + slug + " no merged_code.c");
+                            "ghost function " + opNames.get(i) + " has no C function " + slug + " in merged_code.c");
                     continue;
                 }
                 merged = merged.substring(0, insertAt) + ghostBlock + merged.substring(insertAt);

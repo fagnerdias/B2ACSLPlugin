@@ -526,7 +526,7 @@ public final class ConcreteAssignTargetResolver {
      * Faixa ACSL ({@code "low .. high"}) de UM domínio de array — intervalo literal ({@code
      * Binary_Exp op='..'}), ou conjunto nomeado ({@code Id}) resolvido por {@link
      * SetValuationResolver} (VALUES/PROPERTIES da cadeia do dono, vista ou instanciada; sem
-     * valoração, {@code null} e AVISO). Reaproveitado tanto para o domínio
+     * valoração, {@code null} e WARNING). Reaproveitado tanto para o domínio
      * INTEIRO de um {@code -->} escalar quanto para CADA fator, separadamente, de um domínio
      * composto {@code A*B --> C} (matriz característica 2D, ver {@link
      * #implementationAssignTargetWithRange}).

@@ -126,7 +126,7 @@ final class LemmaLibraryFilter {
             used.removeAll(BUILTIN_LABELS);
             return allowed.containsAll(used);
         } catch (RuntimeException ex) {
-            System.err.println("[B2ACSL] AVISO: lema da biblioteca não analisa, fica de fora ("
+            System.err.println("[B2ACSL] WARNING: library lemma does not parse, left out ("
                     + ex.getMessage() + "): " + text.lines().findFirst().orElse(text));
             return false;
         }

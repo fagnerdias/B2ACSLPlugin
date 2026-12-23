@@ -181,7 +181,7 @@ public final class BxmlExpressionToAcsl {
      */
     public static String intervalOrSetComprehensionRef(Element e, BxmlTranslateContext ctx) {
         if (e == null) {
-            return Unsupported.marker("expressao ausente");
+            return Unsupported.marker("missing expression");
         }
         if (isIntervalBinaryExp(e)) {
             Element[] pair = twoDirectExpChildren(e);
@@ -619,7 +619,7 @@ public final class BxmlExpressionToAcsl {
             case "Boolean_Exp" -> translateBooleanExp(exp, ctx);
             case "Quantified_Exp" -> GeneralizedQuantifierTranslator.translateQuantifiedExp(exp, ctx);
             case "Record_Field_Access" -> translateRecordFieldAccess(exp, ctx);
-            default -> Unsupported.marker(ln);
+            default -> Unsupported.of(exp);
         };
     }
 
@@ -637,12 +637,12 @@ public final class BxmlExpressionToAcsl {
         String label = exp.getAttribute("label");
         Element base = BxmlDomUtils.firstNonAttrElementChild(exp);
         if (base == null || label == null || label.isBlank()) {
-            return Unsupported.marker("Record_Field_Access");
+            return Unsupported.of(exp);
         }
         if ("Record".equals(base.getLocalName())) {
             Element item = recordItemByLabel(base, label);
             Element valueEl = item == null ? null : BxmlDomUtils.firstNonAttrElementChild(item);
-            return valueEl == null ? Unsupported.marker("Record_Field_Access") : translate(valueEl, ctx);
+            return valueEl == null ? Unsupported.of(exp) : translate(valueEl, ctx);
         }
         return translate(base, ctx) + "__" + label;
     }
@@ -671,7 +671,7 @@ public final class BxmlExpressionToAcsl {
         }
         Element vars = BxmlDomUtils.firstChildElement(qs, "Variables");
         Element body = BxmlDomUtils.firstChildElement(qs, "Body");
-        if (vars == null || body == null) return Unsupported.marker("compreensao sem variaveis ou corpo");
+        if (vars == null || body == null) return Unsupported.marker("set comprehension without variables or body");
         java.util.List<String> names = new java.util.ArrayList<>();
         NodeList vnodes = vars.getChildNodes();
         for (int i = 0; i < vnodes.getLength(); i++) {
@@ -688,8 +688,8 @@ public final class BxmlExpressionToAcsl {
         // de fingerprinting (BxmlComprehensionRegistry#emptyForFingerprinting) também passa aqui,
         // só para calcular chaves de deduplicação: nesse caso não há aviso.
         String text = "{ " + vs + " | " + pred + " }";
-        // O AVISO sai na montagem da unidade que contém a compreensão (TranslationWarnings).
-        return Unsupported.marker("compreensao " + text);
+        // O WARNING sai na montagem da unidade que contém a compreensão (TranslationWarnings).
+        return Unsupported.marker("set comprehension " + text);
     }
 
     private static String translateEmptySet(Element emptySet, BxmlTranslateContext ctx) {
@@ -699,7 +699,7 @@ public final class BxmlExpressionToAcsl {
         // produto como cartesian_product(..) ("A*B" não é ACSL) e conjunto de conjuntos como
         // singleton(..).
         String witness = AcslTypes.witness(
-                type instanceof BType.Pow pow ? pow.element() : new BType.Unknown("{} sem tipo de conjunto"),
+                type instanceof BType.Pow pow ? pow.element() : new BType.Unknown("{} without a set type"),
                 ctx.enumeratedSetRenames());
         // ACSL_Lib/set_functions/empty.acsl — lógica overloaded: empty(Set<τ> witness)
         return "empty(" + witness + ")";
@@ -708,7 +708,7 @@ public final class BxmlExpressionToAcsl {
     private static String translateUnary(Element u, BxmlTranslateContext ctx) {
         String op = u.getAttribute("op");
         Element arg = firstExpChild(u);
-        if (arg == null) return Unsupported.marker("Unary_Exp sem operando");
+        if (arg == null) return Unsupported.marker(op + " without operand");
         if ("card".equals(op) && "Quantified_Set".equals(arg.getLocalName())) {
             return "card(" + translateQuantifiedSet(arg, ctx) + ")"; // card.acsl
         }
@@ -766,8 +766,8 @@ public final class BxmlExpressionToAcsl {
             case "-i" -> "(-" + a + ")";
             // Operador B com função homónima na B2ACSLLib (dom, first, tail, closure, rel, …) sai
             // como chamada; um nome que a lib não tem (iseq, perm, FIN, POW1, árvores, …) seria
-            // "unbound logic function" no -acsl-import: marcador, e a unidade fica de fora com AVISO.
-            default -> isLibrarySymbol(opTrim) ? opTrim + "(" + a + ")" : Unsupported.marker("operador " + opTrim);
+            // "unbound logic function" no -acsl-import: marcador, e a unidade fica de fora com WARNING.
+            default -> isLibrarySymbol(opTrim) ? opTrim + "(" + a + ")" : Unsupported.marker(opTrim);
         };
     }
 
@@ -784,7 +784,7 @@ public final class BxmlExpressionToAcsl {
     private static String translateBinary(Element b, BxmlTranslateContext ctx) {
         String op = b.getAttribute("op");
         Element[] pair = twoDirectExpChildren(b);
-        if (pair[0] == null || pair[1] == null) return Unsupported.marker("Binary_Exp sem operando");
+        if (pair[0] == null || pair[1] == null) return Unsupported.marker(op + " without operands");
         if (isDomainRestrictionOp(op)) {
             String setRef = intervalOrSetComprehensionRef(pair[0], ctx);
             String rel = operand(pair, 1, op, ctx);
@@ -949,7 +949,7 @@ public final class BxmlExpressionToAcsl {
             // reservada em FramaCRunner tentando "curar" o que era, na verdade, um problema de
             // FORMA da expressão, não de nome. TODO visível em vez de infixo cru: a PRÓXIMA
             // ocorrência fica achável por grep, não por essa mesma investigação outra vez.
-            return Unsupported.marker("Binary_Exp " + opTrimmed);
+            return Unsupported.marker(opTrimmed);
         }
         String infix = integerBinaryOpToAcsl(op);
         return "(" + left + " " + infix + " " + right + ")";
@@ -1025,7 +1025,7 @@ public final class BxmlExpressionToAcsl {
             }
             return "[| " + String.join(", ", parts) + " |]";
         }
-        return Unsupported.marker("Nary_Exp " + op);
+        return Unsupported.marker(op);
     }
 
     static Element firstExpChild(Element parent) {
@@ -1092,7 +1092,7 @@ public final class BxmlExpressionToAcsl {
             String pred = BxmlPredicateToAcsl.translatePropertyPred(child, ctx);
             return "(" + pred + " ? \\true : \\false)";
         }
-        return Unsupported.marker("Boolean_Exp");
+        return Unsupported.of(e);
     }
 
     /** Primeiro filho elemento cujo {@code localName} corresponda a {@code name}. */

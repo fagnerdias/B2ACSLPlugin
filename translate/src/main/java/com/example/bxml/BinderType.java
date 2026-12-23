@@ -17,7 +17,7 @@ import org.w3c.dom.Element;
  *       Set<..>}, relação → {@code Relation<..>} (um alias achatado volta à forma genérica, a única
  *       que serve de ligador num axioma e no universo ghost isolado);
  *   <li>um tipo que não serve de ligador (registro, tipo sem forma ACSL) → {@link Unsupported}, com
- *       AVISO — nunca {@code integer}.
+ *       WARNING — nunca {@code integer}.
  * </ol>
  *
  * <p>Antes eram cinco regras: {@code valueLogicTypeOf} (todo tipo não escalar virava {@code
@@ -35,7 +35,7 @@ final class BinderType {
      */
     static String of(Element id, Element typingPred, BxmlTranslateContext ctx) {
         if (id == null || ctx == null) {
-            return unsupported("ligador sem Id");
+            return unsupported("binder without an Id");
         }
         String name = id.getAttribute("value").trim();
         if (typingPred != null) {
@@ -51,24 +51,24 @@ final class BinderType {
     static String of(Element id, BxmlTypeRegistry types) {
         String name = id.getAttribute("value").trim();
         if (!BxmlTypeRegistry.hasTypref(id)) {
-            return unsupported("ligador " + name + " sem tipo B");
+            return unsupported("binder " + name + " without a B type");
         }
         BType type = types.typeOf(id);
         if (type instanceof BType.Struct) {
-            return unsupported("ligador " + name + " de tipo registro");
+            return unsupported("binder " + name + " of record type");
         }
         String t = types.variableLogicTypeOf(id);
         if (Unsupported.in(t)) {
             return t;
         }
         if (!BxmlComprehensionRegistry.isBinderSafeType(t)) {
-            return unsupported("ligador " + name + " de tipo " + t);
+            return unsupported("binder " + name + " of type " + t);
         }
         return t;
     }
 
     private static String unsupported(String what) {
-        TranslationWarnings.add("AVISO: " + what + " sem tipo ACSL de ligador.");
+        TranslationWarnings.add(what + " has no ACSL binder type");
         return Unsupported.marker(what);
     }
 }

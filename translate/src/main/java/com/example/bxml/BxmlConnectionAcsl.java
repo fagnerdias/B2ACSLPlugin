@@ -203,7 +203,7 @@ public final class BxmlConnectionAcsl {
                 // sem invariante de colagem traduzível: a função fica só declarada (o bloco
                 // _variables do refinamento a usa) e sem axiomas
                 TranslationWarnings.add(TranslationWarnings.component(link.owner()) + ": " + v
-                        + " sem invariante de colagem; " + fn + " nao gerada");
+                        + " has no gluing invariant; " + fn + " not generated");
                 sb.append("  logic ").append(vType).append(" ").append(fn).append("(").append(params).append(");\n\n");
                 continue;
             }

@@ -885,7 +885,7 @@ public final class BxmlSetsTranslator {
         try {
             return graph.machine(graph.implementationOf(abstractMachineName));
         } catch (IllegalStateException e) {
-            TranslationWarnings.add("AVISO: " + e.getMessage());
+            TranslationWarnings.add(e.getMessage());
             return null;
         }
     }

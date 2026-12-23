@@ -40,15 +40,15 @@ public final class BxmlPredicateToAcsl {
         if (first != null) {
             String t = translatePred(first, ctx);
             if (Unsupported.in(t)) {
-                // Como o B2ACSLRules: um requires por conjunção traduzível, AVISO pelo resto.
+                // Como o B2ACSLRules: um requires por conjunção traduzível, WARNING pelo resto.
                 for (Element c : topLevelConjunctElements(predParent)) {
                     String ct = translatePred(c, ctx);
                     if (!ct.isBlank() && !Unsupported.in(ct)) out.add(ct);
                 }
                 Node op = predParent.getParentNode();
                 String opName = op instanceof Element e ? e.getAttribute("name") : "?";
-                TranslationWarnings.add(TranslationWarnings.component(predParent) + "." + opName
-                        + ": pre-condicao traduzida so em parte (linha " + TranslationWarnings.line(predParent) + ")");
+                TranslationWarnings.addUntranslated(TranslationWarnings.component(predParent) + "." + opName
+                        + ": precondition only partly translated (line " + TranslationWarnings.line(predParent) + ")", t);
             } else if (!t.isBlank()) {
                 out.add(t);
             }
@@ -81,8 +81,8 @@ public final class BxmlPredicateToAcsl {
             if (t.isBlank()) continue;
             if (Unsupported.in(t)) {
                 // Como o B2ACSLRules: a conjunção fica de fora (a numeração _invariant_k segue as que
-                // ficam, em todos os contextos: o marcador não depende do contexto), com AVISO.
-                TranslationWarnings.add(invariantWarning(invariantEl, c));
+                // ficam, em todos os contextos: o marcador não depende do contexto), com WARNING.
+                TranslationWarnings.addUntranslated(invariantWarning(invariantEl, c), t);
                 continue;
             }
             out.add(t);
@@ -90,22 +90,28 @@ public final class BxmlPredicateToAcsl {
         return out;
     }
 
-    /** {@code C: invariante nao traduzido (linha N)} ou {@code M.op: invariante de laco nao traduzido (linha N)}. */
+    /** {@code C: invariant not translated (line N)} ou {@code M.op: loop invariant not translated (line N)}. */
     private static String invariantWarning(Element invariantEl, Element conjunct) {
         String line = TranslationWarnings.line(conjunct);
         String comp = TranslationWarnings.component(invariantEl);
         Node parent = invariantEl.getParentNode();
         if (parent instanceof Element pe && "While".equals(pe.getLocalName())) {
-            String unit = "INITIALISATION";
-            for (Node n = pe; n instanceof Element e; n = n.getParentNode()) {
-                if ("Operation".equals(e.getLocalName())) {
-                    unit = e.getAttribute("name");
-                    break;
-                }
-            }
-            return comp + "." + unit + ": invariante de laco nao traduzido (linha " + line + ")";
+            return loopWarning(pe, "invariant", conjunct);
         }
-        return comp + ": invariante nao traduzido (linha " + line + ")";
+        return comp + ": invariant not translated (line " + line + ")";
+    }
+
+    /** {@code M.op: loop <what> not translated (line N)}, para a parte {@code part} do laço {@code whileEl}. */
+    static String loopWarning(Element whileEl, String what, Element part) {
+        String unit = "INITIALISATION";
+        for (Node n = whileEl; n instanceof Element e; n = n.getParentNode()) {
+            if ("Operation".equals(e.getLocalName())) {
+                unit = e.getAttribute("name");
+                break;
+            }
+        }
+        return TranslationWarnings.component(whileEl) + "." + unit + ": loop " + what + " not translated (line "
+                + TranslationWarnings.line(part) + ")";
     }
 
     /**
@@ -166,7 +172,7 @@ public final class BxmlPredicateToAcsl {
             case "Unary_Pred" -> translateUnaryPred(p, ctx);
             case "Binary_Pred" -> translateBinaryPred(p, ctx);
             case "Quantified_Pred" -> translateQuantifiedPred(p, ctx);
-            default -> Unsupported.marker(ln);
+            default -> Unsupported.of(p);
         };
     }
 
@@ -227,7 +233,7 @@ public final class BxmlPredicateToAcsl {
             }
         }
         if (!java.util.Set.of("!=", "<", "<=", ">", ">=").contains(op)) {
-            return Unsupported.marker("comparacao " + op);
+            return Unsupported.marker(op);
         }
         return "(" + left + " " + op + " " + right + ")";
     }
@@ -284,14 +290,6 @@ public final class BxmlPredicateToAcsl {
                 String left = BxmlExpressionToAcsl.translate(leftEl, ctx);
                 Element typeArg = BxmlDomUtils.firstNonAttrElementChild(rightEl);
                 String setAtom = bTypeArgToSeqOfSetName(typeArg, ctx);
-                // typeArg é ele próprio iseq(...) (ex. CC : seq(iseq(0..9))): sem iseq_set na lib
-                // (fora de âmbito, ver bTypeArgToSeqOfSetName) — devolve null em vez do fallback
-                // errado "NAT". Omitir este conjunto é mais seguro que gerar uma asserção mal
-                // tipada — mesmo padrão de under-generation tolerada já usado noutros pontos desta
-                // sessão (ex. becomes_element_of). typeArg = seq(...) (sequência-de-sequências,
-                // ex. CC : seq(seq(0..9))) já NÃO cai aqui — bTypeArgToSeqOfSetName resolve-o
-                // recursivamente via seq(...) em posição de valor (sequence_functions/seq.acsl).
-                if (setAtom == null) return "";
                 // "X : seq(D)" -> belongs(X, seq(D)) uniformemente (D já traduzido pelo mesmo
                 // helper usado por POW: seq<A>(Set<A>) : Set<\list<A>>, ver seq.acsl). is_seq_of
                 // deixa de ser emitido diretamente — só existe como implementação interna do
@@ -313,7 +311,6 @@ public final class BxmlPredicateToAcsl {
                 String left = BxmlExpressionToAcsl.translate(leftEl, ctx);
                 Element typeArg = BxmlDomUtils.firstNonAttrElementChild(rightEl);
                 String setAtom = bTypeArgToSeqOfSetName(typeArg, ctx);
-                if (setAtom == null) return "";
                 String base = "belongs(" + left + ", seq(" + setAtom + "))";
                 return switch (uop) {
                     case "seq1" -> base + " && (" + left + " != \\Nil)";
@@ -563,8 +560,8 @@ public final class BxmlPredicateToAcsl {
         }
         if (parts.isEmpty()) return "";
         // Uma parte sem tradução numa disjunção deixaria o "ou" mais forte que o B: a unidade toda
-        // fica de fora (AVISO).
-        if ("or".equals(op) && parts.size() < countPredChildren(np)) return Unsupported.marker("parte de um or");
+        // fica de fora (WARNING).
+        if ("or".equals(op) && parts.size() < countPredChildren(np)) return Unsupported.marker("operand of or");
         // Parênteses externos no "ou": dentro de uma conjunção (A & (B or C)) o join sem eles virava
         // "A && B || C", que o ACSL lê como (A && B) || C (damas: lado = {aa, bb | ... & (bb = aa+1
         // or aa = bb+1)}). Mesmo padrão de "==>"/"<==>" em translateBinaryPred.
@@ -587,7 +584,7 @@ public final class BxmlPredicateToAcsl {
         if (child == null) return "";
         String c = translatePred(child, ctx);
         if ("not".equals(op)) return "!(" + c + ")";
-        return Unsupported.marker("Unary_Pred " + op);
+        return Unsupported.marker(op);
     }
 
     private static String translateBinaryPred(Element bp, BxmlTranslateContext ctx) {
@@ -598,7 +595,7 @@ public final class BxmlPredicateToAcsl {
         String b = translatePred(pair[1], ctx);
         if ("=>".equals(op)) return "(" + a + " ==> " + b + ")";
         if ("<=>".equals(op)) return "(" + a + " <==> " + b + ")";
-        return Unsupported.marker("Binary_Pred " + op);
+        return Unsupported.marker(op);
     }
 
     private static boolean isPrimitiveTypeName(String right) {
@@ -624,10 +621,10 @@ public final class BxmlPredicateToAcsl {
     /**
      * Segundo argumento de {@code is_seq_of}/{@code inclusion} (conjunto ACSL da lib, ex. {@code NAT}).
      *
-     * @return {@code null} quando {@code typeArg} é ele próprio {@code iseq(...)} (sequência
-     *         injetiva de sequências) — sem construtor de valor {@code Set<\list<A>>} para essa
-     *         forma na lib, ver chamador em {@link #translateMembershipComparison}. {@code
-     *         seq(...)} aninhado JÁ é resolvido (ver abaixo).
+     * <p>Qualquer outra expressão de conjunto ({@code POW(S)}, {@code A*B}, {@code {1,2}}, {@code
+     * seq(D)} aninhado) sai pelo tradutor de expressões; o que ele não traduz (ex. {@code iseq(D)}
+     * aninhado, sem {@code Set<\list<A>>} na lib) é marcador {@link Unsupported}. Antes caía em
+     * {@code NAT}, um conjunto diferente do B.
      */
     private static String bTypeArgToSeqOfSetName(Element typeArg, BxmlTranslateContext ctx) {
         // D = seq(...) aninhado (ex.: CC : seq(seq(0..9))) — delega no tradutor de expressões
@@ -638,12 +635,6 @@ public final class BxmlPredicateToAcsl {
         if (typeArg != null && "Unary_Exp".equals(typeArg.getLocalName())
                 && "seq".equals(typeArg.getAttribute("op"))) {
             return BxmlExpressionToAcsl.translate(typeArg, ctx);
-        }
-        // D = iseq(...) aninhado: sem iseq_set na lib (fora de âmbito — nenhum exemplo usa esta
-        // forma ainda); omitir é mais seguro que gerar "iseq(...)" cru (unbound).
-        if (typeArg != null && "Unary_Exp".equals(typeArg.getLocalName())
-                && "iseq".equals(typeArg.getAttribute("op"))) {
-            return null;
         }
         // D como intervalo (ex.: SQ : seq(0..9)) — sem este caso, caía direto no fallback "NAT"
         // abaixo (só reconhecia Id), enfraquecendo silenciosamente is_seq_of(SQ, NAT) em vez de
@@ -664,7 +655,7 @@ public final class BxmlPredicateToAcsl {
             }
             return v;
         }
-        return "NAT";
+        return typeArg == null ? Unsupported.marker("missing expression") : BxmlExpressionToAcsl.translate(typeArg, ctx);
     }
 
     /**
@@ -745,11 +736,11 @@ public final class BxmlPredicateToAcsl {
                         + e.getAttribute("value"));
             }
         }
-        if (varDecls.isEmpty()) return Unsupported.marker("quantificador sem variaveis ou corpo");
+        if (varDecls.isEmpty()) return Unsupported.marker("quantifier without variables or body");
 
-        if (bodyEl == null) return Unsupported.marker("quantificador sem variaveis ou corpo");
+        if (bodyEl == null) return Unsupported.marker("quantifier without variables or body");
         Element bodyPred = BxmlDomUtils.firstPredChild(bodyEl);
-        if (bodyPred == null) return Unsupported.marker("quantificador sem variaveis ou corpo");
+        if (bodyPred == null) return Unsupported.marker("quantifier without variables or body");
         ctx = ctx.withLocalSequenceTypes(bodyPred, varNames);
 
         if ("#".equals(type) && varNames.size() == 1) {

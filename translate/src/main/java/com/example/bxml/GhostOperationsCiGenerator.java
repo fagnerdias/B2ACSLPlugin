@@ -679,7 +679,7 @@ public final class GhostOperationsCiGenerator {
         List<String> initEnsures = collectGhostEnsuresFromInit(abstractMachineEl, abstractSet, ctx);
         if (initEnsures.stream().anyMatch(Unsupported::in)) {
             // INITIALISATION sem tradução: a função ghost fica só com o assigns (como o rules);
-            // o AVISO sai do lado real.
+            // o WARNING sai do lado real.
             initEnsures = List.of();
         }
         Set<String> initAssigned = new LinkedHashSet<>();
@@ -1208,7 +1208,7 @@ public final class GhostOperationsCiGenerator {
                     }
                 } else {
                     // CHOICE: só o 1º ramo seria MAIS forte que o B (um dos ramos acontece)
-                    out.add(Unsupported.marker("Nary_Sub " + op));
+                    out.add(Unsupported.marker(op));
                 }
             }
             case "Bloc_Sub" -> collectGhostEnsuresFromSubstitution(BxmlDomUtils.firstSubChild(sub), abstractSet, ctx, out);

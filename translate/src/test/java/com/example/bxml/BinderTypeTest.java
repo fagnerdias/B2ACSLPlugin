@@ -19,7 +19,7 @@ import org.xml.sax.InputSource;
 /**
  * Tipo de ligador ({@link BinderType}) e tipo de nome do contexto ({@link
  * BxmlTranslateContext.NameKind}), eixo E6c: um só resolvedor para todo ligador, BOOL como {@code
- * boolean}, tipo não escalar pela árvore do tipo, registro como AVISO; um ligador local tipado como
+ * boolean}, tipo não escalar pela árvore do tipo, registro como WARNING; um ligador local tipado como
  * sequência é parâmetro de um helper, nunca um global lógico.
  */
 class BinderTypeTest {
@@ -85,7 +85,7 @@ class BinderTypeTest {
         Element m = machine("<Id value='r' typref='7'/>");
         String t = BinderType.of(first(m), null, BxmlTranslateContext.forMachine(m));
         assertTrue(Unsupported.in(t), t);
-        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("ligador r de tipo registro")));
+        assertTrue(TranslationWarnings.all().stream().anyMatch(w -> w.contains("binder r of record type")));
     }
 
     @Test

@@ -107,9 +107,9 @@ public final class BxmlTypeRegistry {
     /** Tipo B do {@code typref} de {@code node}, resolvido no ficheiro do nó; {@link BType.Unknown} sem typref. */
     public BType typeOf(Element node) {
         int t = typrefOf(node);
-        if (t < 0) return new BType.Unknown("sem typref");
+        if (t < 0) return new BType.Unknown("no typref");
         BType type = ofNode(node).idToType.get(t);
-        return type == null ? new BType.Unknown("typref " + t + " sem TypeInfos") : type;
+        return type == null ? new BType.Unknown("typref " + t + " without TypeInfos") : type;
     }
 
     /** Tipo B cru do {@code typref} de {@code node}, resolvido no ficheiro do nó; {@code "UNKNOWN"} sem typref. */
@@ -122,7 +122,7 @@ public final class BxmlTypeRegistry {
     public String variableLogicTypeOf(Element node) {
         int t = typrefOf(node);
         return t < 0
-                ? AcslTypes.logicType(new BType.Unknown("nó sem typref"))
+                ? AcslTypes.logicType(new BType.Unknown("node without typref"))
                 : ofNode(node).acslVariableLogicTypeFromTypref(t);
     }
 
@@ -203,7 +203,7 @@ public final class BxmlTypeRegistry {
     String acslVariableLogicTypeFromTypref(int typref) {
         if (typref < 0) return "integer";
         BType type = idToType.get(typref);
-        return AcslTypes.logicType(type == null ? new BType.Unknown("typref " + typref + " sem TypeInfos") : type);
+        return AcslTypes.logicType(type == null ? new BType.Unknown("typref " + typref + " without TypeInfos") : type);
     }
 
     /** Tipo lógico ACSL de {@code t} ({@link AcslTypes#logicType}). */

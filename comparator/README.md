@@ -75,7 +75,7 @@ flowchart TB
 2. **Plugin side**, in a child JVM. `B2ACSLPipeline.generate()` translates the project, then `FramaCRunner.orderAcslFilesForImport()` computes the `-acsl-import` order, exactly as `runFramaC` does in a normal run.
 3. **Rules side**, in a child JVM:
    - runs `java -jar rules/dist/b2acsl.jar <bdp> <lang/c>` as a subprocess, which keeps the OSGi/EMF/ATL classes off the plugin's classpath;
-   - collects the `AVISO:` warnings, which mark B constructs the ATL rules do not support yet;
+   - collects the `WARNING:` lines, which mark B constructs the ATL rules do not support yet;
    - copies the B2ACSLLib into `lang/c/import/`;
    - computes the same import order from the same BXML graphs.
 4. **Snapshot.** Each side copies its specification files to `<side>/spec/` before verification, because verification may rename symbols in place.

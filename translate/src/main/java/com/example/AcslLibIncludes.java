@@ -379,7 +379,7 @@ public final class AcslLibIncludes {
     /**
      * O fecho, no grafo de arquivos do manifesto, dos arquivos das declarações da biblioteca usadas em
      * {@code text} ({@link LibUsage}: sobrecarga resolvida por aridade e tipo) e dos arquivos {@code
-     * seedFiles}. Semente que não é arquivo da biblioteca: AVISO.
+     * seedFiles}. Semente que não é arquivo da biblioteca: WARNING.
      */
     private static Set<String> libClosure(String text, java.util.Collection<String> seedFiles) {
         LibManifest m = LibManifest.load();
@@ -392,7 +392,7 @@ public final class AcslLibIncludes {
                 if (seed == null || seed.isBlank()) continue;
                 String rel = seed.replace('\\', '/').trim();
                 if (!m.files().containsKey(rel)) {
-                    System.err.println("[B2ACSL] AVISO: include \"" + rel + "\" não é arquivo da B2ACSLLib; ignorado.");
+                    System.err.println("[B2ACSL] WARNING: include \"" + rel + "\" is not a B2ACSLLib file; ignored");
                     continue;
                 }
                 files.addAll(m.fileClosure(rel));

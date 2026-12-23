@@ -28,7 +28,7 @@ import org.w3c.dom.Node;
  *       lo..hi = S}, {@code S = T}, seguido transitivamente) da cadeia do dono.
  * </ol>
  *
- * Sem valoração alcançável: AVISO e {@link Optional#empty()} — o chamador não inventa tamanho
+ * Sem valoração alcançável: WARNING e {@link Optional#empty()} — o chamador não inventa tamanho
  * (antes, {@code array_to_function_bool(…, 1)} no P05 e {@code (0, card(S)-1)} no rules).
  */
 public final class SetValuationResolver {
@@ -68,15 +68,15 @@ public final class SetValuationResolver {
         return Optional.empty();
     }
 
-    /** Intervalo do conjunto {@code setName} visto de {@code usingMachine}; AVISO se não houver. */
+    /** Intervalo do conjunto {@code setName} visto de {@code usingMachine}; WARNING se não houver. */
     public static Optional<Interval> ofSet(
             String setName, Element usingMachine, BxmlTranslateContext ctx, Path bxmlDirectory) {
         if (setName == null || setName.isBlank() || usingMachine == null) return Optional.empty();
         if (PREDEFINED.contains(setName.trim())) return Optional.empty();
         Optional<Interval> out = resolve(setName.trim(), usingMachine, ctx, bxmlDirectory, new LinkedHashSet<>());
         if (out.isEmpty()) {
-            TranslationWarnings.add("AVISO: " + usingMachine.getAttribute("name") + ": conjunto " + setName
-                    + " sem valoração (VALUES/PROPERTIES) alcançável; tamanho e faixa do array não gerados");
+            TranslationWarnings.add(usingMachine.getAttribute("name") + ": set " + setName
+                    + " has no reachable valuation (VALUES/PROPERTIES); array size and range not generated");
         }
         return out;
     }

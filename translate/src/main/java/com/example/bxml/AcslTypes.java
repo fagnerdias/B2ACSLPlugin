@@ -78,7 +78,7 @@ public final class AcslTypes {
             case BType.Pow p -> "singleton(" + witness(p.element(), renames) + ")";
             case BType.Product p -> "cartesian_product(" + witness(p.left(), renames) + ", "
                     + witness(p.right(), renames) + ")";
-            case BType.Struct s -> unsupported(new BType.Unknown("registro como testemunha de empty"));
+            case BType.Struct s -> unsupported(new BType.Unknown("record as witness of empty"));
             case BType.Unknown u -> unsupported(u);
         };
     }
@@ -87,12 +87,12 @@ public final class AcslTypes {
         return switch (s.kind()) {
             case INTEGER -> "integer";
             case BOOL -> "boolean";
-            default -> unsupported(new BType.Unknown("tipo " + s.kind()));
+            default -> unsupported(new BType.Unknown(s.kind().name()));
         };
     }
 
     private static String unsupported(BType.Unknown u) {
-        TranslationWarnings.add("AVISO: tipo B sem forma ACSL (" + u.reason() + ").");
-        return Unsupported.marker("tipo " + u.reason());
+        TranslationWarnings.add("B type without an ACSL form (" + u.reason() + ")");
+        return Unsupported.marker("type " + u.reason());
     }
 }

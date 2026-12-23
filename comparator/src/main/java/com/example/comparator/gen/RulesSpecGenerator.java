@@ -32,7 +32,8 @@ import java.util.regex.Pattern;
  */
 public final class RulesSpecGenerator implements SpecGenerator {
 
-    private static final Pattern WARNING = Pattern.compile("(?m)^AVISO:[ \\t]*([^\\n]*)");
+    /** {@code AVISO:} is what rules jars built before the English messages print. */
+    private static final Pattern WARNING = Pattern.compile("(?m)^(?:WARNING|AVISO):[ \\t]*([^\\n]*)");
     private static final Pattern ERROR = Pattern.compile("(?m)^ERRO.*$");
     private static final Pattern INCLUDE = Pattern.compile("include\\s+\"([^\"]+)\"");
     private static final String B_POW_ACSL = "b_pow.acsl";

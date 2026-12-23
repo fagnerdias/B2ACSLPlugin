@@ -135,7 +135,7 @@ public final class LambdaFunctionRegistry implements HelperIdentity.Registry {
             List<String> boundVarTypes, String relationType, String rangeType, boolean structuralRange,
             String body, String guard) {
         if (Unsupported.in(relationType) || Unsupported.in(rangeType)) {
-            return Unsupported.marker("tipo de lambda");
+            return Unsupported.propagate(relationType, rangeType);
         }
         return registerEntry(new LambdaEntry(
                 "", freeVarNames, freeVarTypes, boundVarNames, body, rangeType, guard, false, null,
@@ -165,8 +165,10 @@ public final class LambdaFunctionRegistry implements HelperIdentity.Registry {
         if (Unsupported.in(d.body()) || Unsupported.in(d.guard()) || Unsupported.in(d.bodyForLoPlusK())
                 || Unsupported.in(d.returnType()) || d.boundVarTypes().stream().anyMatch(Unsupported::in)) {
             // definição sem tradução: nada é registado; o marcador no lugar do nome derruba a
-            // unidade que chama a lambda (AVISO na montagem dela)
-            return Unsupported.marker("corpo de lambda");
+            // unidade que chama a lambda (WARNING na montagem dela)
+            return Unsupported.propagate(java.util.stream.Stream.concat(
+                    java.util.stream.Stream.of(d.body(), d.guard(), d.bodyForLoPlusK(), d.returnType()),
+                    d.boundVarTypes().stream()).toArray(String[]::new));
         }
         LambdaEntry definition =
                 new LambdaEntry(

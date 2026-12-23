@@ -357,7 +357,7 @@ public final class LibManifest {
         LibManifest first = scan(texts, Set.of());
         Set<String> broken = new LinkedHashSet<>();
         for (String w : first.warnings()) {
-            if (w.contains(": tipo não declarado ")) broken.add(w.substring(0, w.indexOf(": tipo não declarado ")));
+            if (w.contains(": undeclared type ")) broken.add(w.substring(0, w.indexOf(": undeclared type ")));
         }
         return broken.isEmpty() ? first : scan(texts, broken);
     }
@@ -400,7 +400,7 @@ public final class LibManifest {
                                 null, List.of(), true, path, st.axiomatic(), List.of()));
                         bodies.put(id, text.substring(pr.bodyOffset()));
                     } else {
-                        warnings.add(path + ": statement não reconhecido: " + abbreviate(text));
+                        warnings.add(path + ": unrecognized statement: " + abbreviate(text));
                         continue;
                     }
                     n++;
@@ -410,7 +410,7 @@ public final class LibManifest {
             }
             files.put(path, new LibFile(path, includes, LEGACY.contains(path) || broken.contains(path)));
         }
-        for (String b : broken) warnings.add(b + ": fora da API (declara com tipo não declarado)");
+        for (String b : broken) warnings.add(b + ": outside the API (declares with an undeclared type)");
         LibManifest bare = new LibManifest(files, raw, warnings);
         AcslTyping.Symbols symbols = bare.typingSymbols();
         List<Decl> withUses = new ArrayList<>();
@@ -431,13 +431,13 @@ public final class LibManifest {
                 for (Param p : d.params()) env.put(p.name(), AcslType.parse(p.type(), d.generics()));
                 for (AcslTyping.Resolution r : AcslTyping.resolve(e, env, d.generics(), symbols)) {
                     if (r.candidates().isEmpty() && !symbols.overloads(r.call().op).isEmpty()) {
-                        warnings.add(d.file() + ": em " + d.name() + ", nenhuma declaração de " + r.call().op
-                                + " serve para " + abbreviate(r.call().print()));
+                        warnings.add(d.file() + ": in " + d.name() + ", no declaration of " + r.call().op
+                                + " fits " + abbreviate(r.call().print()));
                     }
                     for (AcslTyping.Signature s : r.candidates()) uses.add((String) s.origin());
                 }
             } catch (RuntimeException ex) {
-                warnings.add(d.file() + ": corpo de " + d.name() + " não analisa (" + ex.getMessage() + ")");
+                warnings.add(d.file() + ": body of " + d.name() + " does not parse (" + ex.getMessage() + ")");
             }
         }
         uses.remove(d.id());
@@ -461,7 +461,7 @@ public final class LibManifest {
         try {
             t = AcslType.parse(type, generics);
         } catch (RuntimeException ex) {
-            warnings.add(d.file() + ": tipo '" + type + "' de " + d.name() + " não analisa");
+            warnings.add(d.file() + ": type '" + type + "' of " + d.name() + " does not parse");
             return;
         }
         t.map(x -> {
@@ -469,7 +469,7 @@ public final class LibManifest {
                 List<Decl> ts = m.symbolsByName.getOrDefault(n.name(), List.of()).stream()
                         .filter(k -> k.kind() == Kind.TYPE).toList();
                 if (ts.isEmpty() && !m.files().get(d.file()).legacy()) {
-                    warnings.add(d.file() + ": tipo não declarado '" + n.name() + "' em " + d.name());
+                    warnings.add(d.file() + ": undeclared type '" + n.name() + "' in " + d.name());
                 }
                 for (Decl k : ts) uses.add(k.id());
             }
@@ -599,7 +599,7 @@ public final class LibManifest {
         }
         LibManifest m = scan(Path.of(args[0]));
         Files.writeString(Path.of(args[1]), m.toJson(), StandardCharsets.UTF_8);
-        for (String w : m.warnings()) System.err.println("[lib-manifest] AVISO: " + w);
+        for (String w : m.warnings()) System.err.println("[lib-manifest] WARNING: " + w);
         System.err.println("[lib-manifest] " + m.decls().size() + " declarações em " + m.files().size() + " arquivos");
     }
 }

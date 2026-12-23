@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
  *   <li>escalares, {@code \list<..>} e parâmetros de tipo ficam como estão.</li>
  * </ul>
  * A inversa exata é {@code GhostSpecText.toReal} ({@code DSet}/{@code DTuple}/{@code DRelation} →
- * {@code Set}/{@code Tuple}/{@code Relation}). Um tipo vazio é AVISO e {@link Unsupported}, nunca um
+ * {@code Set}/{@code Tuple}/{@code Relation}). Um tipo vazio é WARNING e {@link Unsupported}, nunca um
  * tipo por omissão.
  */
 final class GhostTypes {
@@ -26,7 +26,7 @@ final class GhostTypes {
     /** O tipo ghost de um tipo real ({@code logic T x}, parâmetro, ligador). */
     static String of(String realType) {
         if (realType == null || realType.isBlank()) {
-            return unsupported("tipo lógico vazio");
+            return unsupported("empty logic type");
         }
         return inText(realType.trim());
     }
@@ -46,7 +46,7 @@ final class GhostTypes {
     }
 
     private static String unsupported(String what) {
-        TranslationWarnings.add("AVISO: " + what + " no universo ghost.");
+        TranslationWarnings.add(what + " in the ghost universe");
         return Unsupported.marker(what);
     }
 }
