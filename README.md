@@ -110,6 +110,13 @@ make lib-manifest
 
 The same target writes B2ACSLRules' copy of the library data: `transformations/LibManifest.atl` (files, symbols and dummy signatures for the ATL rules) and `tools/src/b2acsl/LibGrafo.java` (the file graph used to order the includes), under `RULES_DIR` (default `rules`). Both translators then choose and order the library includes from the same data.
 
+After changing `B2ACSLLib/lemmas.acsl`, prove its `lemma` statements with Frama-C/WP. In a project they are only
+hypotheses, which a per-function WP run does not prove:
+
+```bash
+make check-lemmas
+```
+
 ## Prerequisites
 
 - **JDK 21+** (bundles `jpackage`)
