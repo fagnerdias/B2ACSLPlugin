@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -157,5 +158,47 @@ class ArrayParamTermTest {
                         .withScopeKind(BxmlAnnotationScope.Kind.HELPER_BODY);
         assertEquals("tt", BxmlExpressionToAcsl.translate(use(m, "tt"), helper));
         assertEquals("tt", helper.helperArg("tt"));
+    }
+
+    /** Os vetores de entrada são legíveis e separados do que a operação escreve, e não entre si. */
+    @Test
+    void inputArraysAreReadableAndSeparatedFromWhatTheOperationWrites() throws Exception {
+        Element m = machine();
+        Map<String, BxmlOperationsTranslator.ArrayFunctionParamInfo> arrays =
+                BxmlOperationsTranslator.inferArrayFunctionParamLengths(operation(m), BxmlTranslateContext.forMachine(m));
+        assertEquals(
+                List.of(
+                        "\\valid_read(tt + (0 .. 9))",
+                        "\\valid_read(bb + (0 .. 4))",
+                        "\\valid_read(&gg[0 .. 4][0 .. 2])",
+                        "\\separated(rr, tt + (0 .. 9))",
+                        "\\separated(oo + (0 .. 7), tt + (0 .. 9))",
+                        "\\separated(tt + (0 .. 9), M__arr + (0 .. 3))",
+                        "\\separated(rr, bb + (0 .. 4))",
+                        "\\separated(oo + (0 .. 7), bb + (0 .. 4))",
+                        "\\separated(bb + (0 .. 4), M__arr + (0 .. 3))",
+                        "\\separated(rr, &gg[0 .. 4][0 .. 2])",
+                        "\\separated(oo + (0 .. 7), &gg[0 .. 4][0 .. 2])",
+                        "\\separated(&gg[0 .. 4][0 .. 2], M__arr + (0 .. 3))"),
+                BxmlOperationsTranslator.inputArrayMemoryRequires(
+                        operation(m), arrays, List.of("rr", "oo"), Map.of("oo", "7"),
+                        List.of("*rr", "M__arr[0 .. 3]")));
+    }
+
+    @Test
+    void anOperationWithoutInputArraysGetsNoMemoryClause() throws Exception {
+        assertEquals(
+                List.of(),
+                BxmlOperationsTranslator.inputArrayMemoryRequires(
+                        operation(machine()), Map.of(), List.of("rr"), Map.of(), List.of("M__arr[0 .. 3]")));
+    }
+
+    @Test
+    void writtenGlobalsAreBlocksAndTheRestOfTheFrameIsLeftOut() {
+        assertEquals(
+                List.of("M__arr + (0 .. 3)", "&M__tab[0 .. 3][0 .. n]", "&M__count"),
+                ConcreteAssignTargetResolver.toWrittenGlobalBlocks(List.of(
+                        "*rr", "M__arr[0 .. 3]", "M__tab[0 .. 3][0 .. n]", "M__count", "M__unknown[..]",
+                        "ghost_M__v", "__fc_random_counter")));
     }
 }

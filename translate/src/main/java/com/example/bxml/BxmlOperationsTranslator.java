@@ -392,6 +392,10 @@ public final class BxmlOperationsTranslator {
                             separationArrayTargets);
             Map<String, String> functionTypedOutputBounds = functionTypedHandling.functionTypedOutputBounds();
             loops = functionTypedHandling.loops();
+            requires.addAll(
+                    inputArrayMemoryRequires(
+                            child, opCtx.arrayParams(), outputParams, functionTypedOutputBounds,
+                            connectionConcreteAssigns));
             rewriteEnsuresForFunctionTypedOutputs(
                     ensures, funcTypedOutputs, functionTypedOutputBounds, boolArrayOutputNames(child, opCtx), funcName);
 
@@ -541,6 +545,10 @@ public final class BxmlOperationsTranslator {
             for (String p : outputParams) {
                 requires.add("\\valid(" + p + ")");
             }
+            requires.addAll(
+                    inputArrayMemoryRequires(
+                            declOp, inferArrayFunctionParamLengths(declOp, ctx), outputParams, Map.of(),
+                            connectionConcreteAssigns));
             List<String> fullEnsures = new ArrayList<>(ensures);
             fullEnsures.addAll(invariantPredicateNames);
 
@@ -657,6 +665,40 @@ public final class BxmlOperationsTranslator {
             }
         }
         return new OperationRequiresResult(requires, funcTypedOutputs);
+    }
+
+    /**
+     * Memória dos vetores de entrada: cada um é legível ({@code \valid_read}) e separado do que a
+     * operação escreve, isto é, das saídas e das globais C do {@code assigns} (próprias e das operações
+     * chamadas). Dois vetores apenas lidos podem coincidir: nada se exige entre eles.
+     */
+    static List<String> inputArrayMemoryRequires(
+            Element operation,
+            Map<String, ArrayFunctionParamInfo> arrayParams,
+            List<String> outputParams,
+            Map<String, String> functionTypedOutputBounds,
+            List<String> assignedLocations) {
+        Map<String, String> inputs = new LinkedHashMap<>();
+        for (String p : inputParameterBNames(operation)) {
+            ArrayFunctionParamInfo array = arrayParams.get(p);
+            if (array != null) inputs.put(p, array.memoryBlock(sanitize(p)));
+        }
+        List<String> out = new ArrayList<>();
+        for (String block : inputs.values()) {
+            out.add("\\valid_read(" + block + ")");
+        }
+        List<String> globals = ConcreteAssignTargetResolver.toWrittenGlobalBlocks(assignedLocations);
+        for (String block : inputs.values()) {
+            for (String p : outputParams) {
+                String bound = functionTypedOutputBounds.get(p);
+                String output = bound == null ? p : p + " + (0 .. " + bound + ")";
+                out.add("\\separated(" + output + ", " + block + ")");
+            }
+            for (String global : globals) {
+                out.add("\\separated(" + block + ", " + global + ")");
+            }
+        }
+        return out;
     }
 
     /**
@@ -1521,13 +1563,24 @@ public final class BxmlOperationsTranslator {
      * para reproduzir a mesma reescrita na varredura de símbolos de includes quando o {@code .acsl}
      * real da máquina dependente ainda não foi gerado.
      */
-    record ArrayFunctionParamInfo(List<String> dimensionLengths, boolean boolCodomain) {
+    record ArrayFunctionParamInfo(List<SetValuationResolver.Interval> dimensions, boolean boolCodomain) {
         ArrayFunctionParamInfo {
-            dimensionLengths = List.copyOf(dimensionLengths);
+            dimensions = List.copyOf(dimensions);
+        }
+
+        List<String> dimensionLengths() {
+            return dimensions.stream().map(SetValuationResolver.Interval::cardinality).toList();
         }
 
         boolean twoDimensional() {
-            return dimensionLengths.size() == 2;
+            return dimensions.size() == 2;
+        }
+
+        /** As células do array C {@code cText}: {@code a + (lo .. hi)}, ou {@code &a[lo .. hi][lo .. hi]}. */
+        String memoryBlock(String cText) {
+            return twoDimensional()
+                    ? "&" + cText + "[" + dimensions.get(0).range() + "][" + dimensions.get(1).range() + "]"
+                    : cText + " + (" + dimensions.get(0).range() + ")";
         }
 
         String functionName() {
@@ -1556,7 +1609,7 @@ public final class BxmlOperationsTranslator {
 
         /** O array C {@code cText} como relação lógica: {@code fn((T*)(cText), len1[, len2])}. */
         String wrap(String cText) {
-            return functionName() + "(" + pointerCast(cText) + ", " + String.join(", ", dimensionLengths) + ")";
+            return functionName() + "(" + pointerCast(cText) + ", " + String.join(", ", dimensionLengths()) + ")";
         }
     }
 
@@ -1586,7 +1639,7 @@ public final class BxmlOperationsTranslator {
                         && pair[1] != null
                         && BxmlExpressionToAcsl.isFunctionArrowType(pair[1])) {
                     String p = pair[0].getAttribute("value");
-                    List<String> dims = arrayDimensionLengths(pair[1], ctx, p);
+                    List<SetValuationResolver.Interval> dims = arrayDimensions(pair[1], ctx, p);
                     if (p != null && !p.isBlank() && dims != null) {
                         out.put(p.trim(), new ArrayFunctionParamInfo(dims, arrowCodomainIsBool(pair[1], ctx)));
                     }
@@ -1612,13 +1665,13 @@ public final class BxmlOperationsTranslator {
     }
 
     /**
-     * Comprimento de cada dimensão do domínio de {@code param : D --> R}: {@code [card(D)]}, ou
-     * {@code [card(D1), card(D2)]} para o produto {@code D1 * D2} (como o de uma variável concreta
+     * Intervalo de cada dimensão do domínio de {@code param : D --> R}: {@code [D]}, ou
+     * {@code [D1, D2]} para o produto {@code D1 * D2} (como o de uma variável concreta
      * 2D em {@link BxmlMachineVariables#implementationRhsTotalFunctionFromArray}). Cada dimensão é um
      * intervalo literal ou um conjunto nomeado valorado ({@link SetValuationResolver}); {@code null}
      * se alguma não tem valoração, ou com 3+ dimensões (a biblioteca só lê arrays de 1 e 2, WARNING).
      */
-    private static List<String> arrayDimensionLengths(Element arrowEl, BxmlTranslateContext ctx, String param) {
+    private static List<SetValuationResolver.Interval> arrayDimensions(Element arrowEl, BxmlTranslateContext ctx, String param) {
         Element[] domRng = BxmlExpressionToAcsl.twoDirectExpChildren(arrowEl);
         if (domRng[0] == null) {
             return null;
@@ -1631,17 +1684,16 @@ public final class BxmlOperationsTranslator {
             return null;
         }
         Element machine = BxmlDomUtils.enclosingMachine(arrowEl);
-        List<String> lengths = new ArrayList<>(dims.size());
+        List<SetValuationResolver.Interval> intervals = new ArrayList<>(dims.size());
         for (Element d : dims) {
-            String len = SetValuationResolver.of(d, machine, ctx, null)
-                    .map(SetValuationResolver.Interval::cardinality)
-                    .orElse(null);
-            if (len == null || len.isBlank()) {
+            SetValuationResolver.Interval interval =
+                    SetValuationResolver.of(d, machine, ctx, null).orElse(null);
+            if (interval == null) {
                 return null;
             }
-            lengths.add(len);
+            intervals.add(interval);
         }
-        return lengths;
+        return intervals;
     }
 
     /** Fatores de um produto cartesiano {@code D1 * D2 * ...} (aninhado de qualquer lado), ou o próprio domínio. */
