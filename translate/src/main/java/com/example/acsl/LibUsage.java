@@ -23,6 +23,8 @@ public final class LibUsage {
             "requires", "ensures", "assigns", "assert", "invariant", "decreases", "terminates", "exits",
             "breaks", "continues", "returns", "check", "admit", "variant", "frees", "allocates", "reads");
 
+    private static final Pattern GHOST_CONTRACT_OPEN = Pattern.compile("\\bghost(\\s*)/@");
+
     private LibUsage() {}
 
     /** Ids das declarações da biblioteca usadas em {@code text}. */
@@ -177,7 +179,8 @@ public final class LibUsage {
     /**
      * O texto só com o conteúdo das anotações: comentários comuns ({@code /* *}{@code /}, {@code //}) e
      * literais de texto ({@code include "set_functions/succ.acsl"}) em branco por inteiro, delimitadores de anotação ({@code /*@}, {@code //@}, {@code *}{@code /}, o
-     * {@code @} no início de linha) em branco; as quebras de linha ficam.
+     * {@code @} no início de linha) em branco; as quebras de linha ficam. O {@code ghost /@} que abre o
+     * contrato de uma função ghost também: a primeira cláusula dele (um {@code requires}) é lida como as outras.
      */
     static String annotationView(String text) {
         char[] v = text.toCharArray();
@@ -209,7 +212,7 @@ public final class LibUsage {
                 i++;
             }
         }
-        return new String(v).replaceAll("(?m)^(\\s*)@", "$1 ");
+        return GHOST_CONTRACT_OPEN.matcher(new String(v)).replaceAll("     $1  ").replaceAll("(?m)^(\\s*)@", "$1 ");
     }
 
     private static void blank(char[] v, int from, int to) {

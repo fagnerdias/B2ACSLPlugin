@@ -30,8 +30,9 @@ final class GhostStateClauses {
     /**
      * Tira de {@code ensures} as cláusulas que só falam do estado real: citam (fora de
      * {@code \old}) alguma variável de {@code realStateVariables} e nenhuma de
-     * {@code ghostAssignedVariables}. As demais (inclusive as que só falam de saídas ou
-     * parâmetros) ficam como estão.
+     * {@code ghostAssignedVariables}. As demais ficam como estão; as que falam de saídas são tratadas
+     * depois, só no texto do ghost, por {@link GhostOutputClauses} (uma operação com saída nunca é
+     * chamada no início, ver {@link #callAtEntry}: a decisão não depende delas).
      */
     static List<String> withoutRealStateOnlyClauses(
             List<String> ensures,

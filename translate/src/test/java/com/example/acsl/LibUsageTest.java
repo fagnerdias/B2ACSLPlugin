@@ -41,6 +41,16 @@ class LibUsageTest {
         assertTrue(f.contains("sequence_functions/first.acsl"));
     }
 
+    /** O {@code requires} que abre o contrato de uma função ghost é lido (e tipado) como as outras cláusulas. */
+    @Test
+    void firstClauseOfAGhostContractIsRead() {
+        Set<String> f = files("/*@ axiomatic V { logic Set<integer> ss; } */\n/*@ ghost\n"
+                + "  /@ requires equals(ss, singleton((integer)*rr));\n  @ assigns ghost_ss;\n    @/\n"
+                + "  void ghost_M__op(int *rr);\n*/");
+        assertTrue(f.contains("set_functions/equals.acsl"));
+        assertFalse(f.contains("tuple_functions/equals.acsl"));
+    }
+
     @Test
     void commentsAndStringsAreNotUses() {
         // o comentário de cabeçalho não engole o resto; include "…/succ.acsl" não é uso de succ

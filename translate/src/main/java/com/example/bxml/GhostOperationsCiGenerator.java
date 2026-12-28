@@ -258,6 +258,7 @@ public final class GhostOperationsCiGenerator {
 
         List<String> allGhostEnsureLines = new ArrayList<>();
         for (GhostOp go : ghostOps) {
+            allGhostEnsureLines.addAll(go.ghostRequires());
             allGhostEnsureLines.addAll(go.ghostEnsures());
         }
 
@@ -339,7 +340,7 @@ public final class GhostOperationsCiGenerator {
         for (GhostOp go : ghostOps) {
             Set<String> assigns =
                     new LinkedHashSet<>(RecordVariableFields.expand(abstractMachineEl, go.assignsAbstract()));
-            sb.append(new GhostOp(go.cName(), go.params(), assigns, go.ghostEnsures()).format());
+            sb.append(new GhostOp(go.cName(), go.params(), assigns, go.ghostRequires(), go.ghostEnsures()).format());
         }
         return sb.toString();
     }
@@ -662,7 +663,7 @@ public final class GhostOperationsCiGenerator {
 
     private static boolean mentionsDummyName(Collection<GhostOp> ops, String v) {
         for (GhostOp op : ops) {
-            if (mentionsDummyName(op.ghostEnsures(), v)) return true;
+            if (mentionsDummyName(op.ghostRequires(), v) || mentionsDummyName(op.ghostEnsures(), v)) return true;
         }
         return false;
     }
@@ -758,7 +759,8 @@ public final class GhostOperationsCiGenerator {
                     // Sem variável abstrata atribuída, só a gêmea do marcador (se houver): a função
                     // ghost "op" não teria quem a chamasse (ver computeGhostSlugInfo).
                     if (!assigned.isEmpty()) {
-                        ops.add(new GhostOp(GhostNames.function(opSlug), params, assigned, List.of(existsForm)));
+                        ops.add(stateOnlyGhostOp(
+                                abstractMachineEl, op, opSlug, params, assigned, List.of(existsForm), logicOnlyVars));
                     }
                     if (needsMarker) {
                         ops.add(
@@ -803,15 +805,50 @@ public final class GhostOperationsCiGenerator {
                     ghostEnsures.add(ge);
                 }
 
-                ops.add(
-                        new GhostOp(
-                                GhostNames.function(GhostNames.slug(abstractMachineEl.getAttribute("name"), opName)),
-                                params,
-                                assigned,
-                                ghostEnsures));
+                ops.add(stateOnlyGhostOp(
+                        abstractMachineEl,
+                        op,
+                        GhostNames.slug(abstractMachineEl.getAttribute("name"), opName),
+                        params,
+                        assigned,
+                        ghostEnsures,
+                        logicOnlyVars));
             }
         }
         return ops;
+    }
+
+    /**
+     * Função ghost da operação {@code op}, sem {@code ensures} sobre as saídas: ela só atribui o
+     * estado, e o WP suporia o que ela dissesse de {@code *saida} (ver {@link GhostOutputClauses}).
+     * A função gêmea do marcador ({@code assigns \nothing}) não passa por aqui: só transporta a
+     * cláusula inteira para o contrato real.
+     */
+    private static GhostOp stateOnlyGhostOp(
+            Element machine,
+            Element op,
+            String opSlug,
+            List<Param> params,
+            Set<String> assigned,
+            List<String> ghostEnsures,
+            Set<String> logicOnlyVars) {
+        Element body = BxmlDomUtils.firstChildElement(op, "Body");
+        GhostOutputClauses.Contract c =
+                GhostOutputClauses.separate(
+                        ghostEnsures,
+                        GhostContractPredicates.listOutputParameterNames(op),
+                        dummyNames(RecordVariableFields.expand(machine, assigned)),
+                        dummyNames(WriteSetAnalyzer.written(body, logicOnlyVars)));
+        if (!c.notSeparated().isEmpty()) {
+            TranslationWarnings.add(TranslationWarnings.component(op) + "." + op.getAttribute("name")
+                    + ": output and state not separated in the ghost function: ensures left out (line "
+                    + TranslationWarnings.line(op) + ")");
+        }
+        return new GhostOp(GhostNames.function(opSlug), params, assigned, c.requires(), c.ensures());
+    }
+
+    private static List<String> dummyNames(Collection<String> variables) {
+        return variables.stream().map(v -> "dummy_" + v).toList();
     }
 
     private static final Pattern SET_COMPREHENSION_INDEX =
@@ -1383,13 +1420,30 @@ public final class GhostOperationsCiGenerator {
     record Param(String type, String name) {}
 
     private record GhostOp(
-            String cName, List<Param> params, Set<String> assignsAbstract, List<String> ghostEnsures) {
+            String cName,
+            List<Param> params,
+            Set<String> assignsAbstract,
+            List<String> ghostRequires,
+            List<String> ghostEnsures) {
 
-        /** Formato aceite pelo pré-processamento Frama-C em {@code .ci}: primeira cláusula {@code /@ assigns}. */
+        GhostOp(String cName, List<Param> params, Set<String> assignsAbstract, List<String> ghostEnsures) {
+            this(cName, params, assignsAbstract, List.of(), ghostEnsures);
+        }
+
+        /**
+         * Formato aceite pelo Frama-C no {@code .ci}: a primeira cláusula abre o contrato com {@code
+         * /@}, as outras levam {@code @}, e os {@code requires} vêm antes do {@code assigns} ("wrong
+         * order of clause in contract" se vierem depois).
+         */
         String format() {
             StringBuilder sb = new StringBuilder();
             sb.append("/*@ ghost\n");
-            sb.append("  /@ assigns ");
+            String open = "  /@ ";
+            for (String r : ghostRequires) {
+                sb.append(open).append("requires ").append(r).append(";\n");
+                open = "  @ ";
+            }
+            sb.append(open).append("assigns ");
             if (assignsAbstract.isEmpty()) {
                 sb.append("\\nothing");
             } else {
