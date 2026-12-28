@@ -155,12 +155,12 @@ public final class BxmlOperationsTranslator {
             CalleeFrames calleeFrames) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, calleeFrames, List.of());
+                gluing, useGhostAbstraction, calleeFrames, ExternalInvariants.NONE);
     }
 
     /**
-     * @param requiresOnlyPredicateNames predicados de invariante de máquinas importadas —
-     *        adicionados apenas ao {@code requires}, não ao {@code ensures}.
+     * @param externalInvariants predicados de invariante das outras máquinas: os das importadas
+     *        entram no {@code requires} e no {@code ensures}; os das só vistas, no {@code requires}.
      */
     public static List<OperationAcsl> translateOperations(
             Element machineEl,
@@ -173,10 +173,10 @@ public final class BxmlOperationsTranslator {
             Map<String, String> gluing,
             boolean useGhostAbstraction,
             CalleeFrames calleeFrames,
-            List<String> requiresOnlyPredicateNames) {
+            ExternalInvariants externalInvariants) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, calleeFrames, requiresOnlyPredicateNames,
+                gluing, useGhostAbstraction, calleeFrames, externalInvariants,
                 (Path) null);
     }
 
@@ -197,11 +197,11 @@ public final class BxmlOperationsTranslator {
             Map<String, String> gluing,
             boolean useGhostAbstraction,
             CalleeFrames calleeFrames,
-            List<String> requiresOnlyPredicateNames,
+            ExternalInvariants externalInvariants,
             Path bxmlDirectory) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, calleeFrames, requiresOnlyPredicateNames,
+                gluing, useGhostAbstraction, calleeFrames, externalInvariants,
                 bxmlDirectory, List.of());
     }
 
@@ -225,12 +225,12 @@ public final class BxmlOperationsTranslator {
             Map<String, String> gluing,
             boolean useGhostAbstraction,
             CalleeFrames calleeFrames,
-            List<String> requiresOnlyPredicateNames,
+            ExternalInvariants externalInvariants,
             Path bxmlDirectory,
             List<String> arraySeparationMachineNames) {
         return translateOperations(machineEl, ctx, invariantPredicateNames, abstractVariableNames,
                 libScanGhostOperationBodies, rootAbstractMachineName, mergedRefinementChain,
-                gluing, useGhostAbstraction, calleeFrames, requiresOnlyPredicateNames,
+                gluing, useGhostAbstraction, calleeFrames, externalInvariants,
                 bxmlDirectory, arraySeparationMachineNames, Set.of());
     }
 
@@ -254,7 +254,7 @@ public final class BxmlOperationsTranslator {
             Map<String, String> gluing,
             boolean useGhostAbstraction,
             CalleeFrames calleeFrames,
-            List<String> requiresOnlyPredicateNames,
+            ExternalInvariants externalInvariants,
             Path bxmlDirectory,
             List<String> arraySeparationMachineNames,
             Set<String> collapsedVariableNames) {
@@ -306,7 +306,7 @@ public final class BxmlOperationsTranslator {
 
             OperationRequiresResult requiresResult =
                     buildRequiresForOperation(
-                            child, pre, opCtx, invariantPredicateNames, requiresOnlyPredicateNames,
+                            child, pre, opCtx, invariantPredicateNames, externalInvariants,
                             outputParams, separationArrayTargets);
             List<String> requires = requiresResult.requires();
             Set<String> funcTypedOutputs = requiresResult.funcTypedOutputs();
@@ -314,7 +314,8 @@ public final class BxmlOperationsTranslator {
             Element body = BxmlDomUtils.firstChildElement(child, "Body");
             OperationEnsuresResult ensuresResult =
                     buildEnsuresForOperation(
-                            child, opCtx, body, outputParams, funcTypedOutputs, invariantPredicateNames);
+                            child, opCtx, body, outputParams, funcTypedOutputs,
+                            externalInvariants.ensuresAfter(invariantPredicateNames));
             List<String> ensures = ensuresResult.ensures();
             List<String> bodyEnsuresOnly = ensuresResult.bodyEnsuresOnly();
 
@@ -458,22 +459,22 @@ public final class BxmlOperationsTranslator {
             BxmlTranslateContext ctx,
             List<String> invariantPredicateNames) {
         return translateLocalOperations(
-                implementationMachineEl, rootAbstractMachineName, ctx, invariantPredicateNames, List.of());
+                implementationMachineEl, rootAbstractMachineName, ctx, invariantPredicateNames,
+                ExternalInvariants.NONE);
     }
 
     /**
-     * Como acima; {@code importedInvariantPredicateNames} (invariantes das máquinas importadas e
-     * vistas) entram nos requires, como nas operações da máquina e no rules (cv_struct lclear:
-     * requires cv_base_invariant).
+     * Como acima; {@code externalInvariants} entram como nas operações da máquina e no rules
+     * (cv_struct lclear, que importa cv_base: requires e ensures cv_base_invariant).
      */
     public static List<OperationAcsl> translateLocalOperations(
             Element implementationMachineEl,
             String rootAbstractMachineName,
             BxmlTranslateContext ctx,
             List<String> invariantPredicateNames,
-            List<String> importedInvariantPredicateNames) {
+            ExternalInvariants externalInvariants) {
         return translateLocalOperations(implementationMachineEl, rootAbstractMachineName, ctx,
-                invariantPredicateNames, importedInvariantPredicateNames, CalleeFrames.none());
+                invariantPredicateNames, externalInvariants, CalleeFrames.none());
     }
 
     /**
@@ -486,7 +487,7 @@ public final class BxmlOperationsTranslator {
             String rootAbstractMachineName,
             BxmlTranslateContext ctx,
             List<String> invariantPredicateNames,
-            List<String> importedInvariantPredicateNames,
+            ExternalInvariants externalInvariants,
             CalleeFrames calleeFrames) {
         List<OperationAcsl> out = new ArrayList<>();
         if (implementationMachineEl == null) return out;
@@ -532,12 +533,7 @@ public final class BxmlOperationsTranslator {
             frame.addAll(calleeFrames.ofCallsIn(BxmlDomUtils.firstChildElement(implOp, "Body")));
             List<String> connectionConcreteAssigns = new ArrayList<>(frame);
 
-            List<String> requires = new ArrayList<>(invariantPredicateNames);
-            if (importedInvariantPredicateNames != null) {
-                for (String inv : importedInvariantPredicateNames) {
-                    if (!requires.contains(inv)) requires.add(inv);
-                }
-            }
+            List<String> requires = new ArrayList<>(externalInvariants.requiresAfter(invariantPredicateNames));
             Element pre = BxmlDomUtils.firstChildElement(declOp, "Precondition");
             if (pre != null) {
                 requires.addAll(BxmlPredicateToAcsl.translatePredicateBlock(pre, ctx));
@@ -550,7 +546,7 @@ public final class BxmlOperationsTranslator {
                             declOp, inferArrayFunctionParamLengths(declOp, ctx), outputParams, Map.of(),
                             connectionConcreteAssigns));
             List<String> fullEnsures = new ArrayList<>(ensures);
-            fullEnsures.addAll(invariantPredicateNames);
+            fullEnsures.addAll(externalInvariants.ensuresAfter(invariantPredicateNames));
 
             out.add(
                     new OperationAcsl(
@@ -613,16 +609,10 @@ public final class BxmlOperationsTranslator {
             Element pre,
             BxmlTranslateContext opCtx,
             List<String> invariantPredicateNames,
-            List<String> requiresOnlyPredicateNames,
+            ExternalInvariants externalInvariants,
             List<String> outputParams,
             List<String> separationArrayTargets) {
-        List<String> requires = new ArrayList<>();
-        for (String inv : invariantPredicateNames) {
-            requires.add(inv);
-        }
-        if (requiresOnlyPredicateNames != null) {
-            requires.addAll(requiresOnlyPredicateNames);
-        }
+        List<String> requires = new ArrayList<>(externalInvariants.requiresAfter(invariantPredicateNames));
         if (pre != null) {
             requires.addAll(BxmlPredicateToAcsl.translatePredicateBlock(pre, opCtx));
             rewriteRequiresForOutputParameters(requires, outputParams);

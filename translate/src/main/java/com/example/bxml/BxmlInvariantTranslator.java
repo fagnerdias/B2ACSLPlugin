@@ -90,17 +90,17 @@ public final class BxmlInvariantTranslator {
     }
 
     /**
-     * Coleta os nomes dos predicados de invariante de todas as máquinas importadas
-     * (abstrata + implementação), para adicionar como {@code requires} nas operações
-     * da máquina que as importa.
+     * Nomes dos predicados de invariante das máquinas dadas (abstração, refinamentos e
+     * implementação de cada uma), sem repetição. Quem importa ou vê essas máquinas os leva ao
+     * contrato (ver {@link ExternalInvariants}).
      */
-    public static List<String> listImportedMachineInvariantPredicateNames(
-            List<String> importedMachineNames, Path bxmlDirectory) {
-        if (importedMachineNames == null || importedMachineNames.isEmpty() || bxmlDirectory == null) {
+    public static List<String> listMachineInvariantPredicateNames(
+            List<String> machineNames, Path bxmlDirectory) {
+        if (machineNames == null || machineNames.isEmpty() || bxmlDirectory == null) {
             return List.of();
         }
         Set<String> result = new LinkedHashSet<>();
-        for (String machineName : importedMachineNames) {
+        for (String machineName : machineNames) {
             result.addAll(loadInvariantPredicateNamesForMachine(machineName, bxmlDirectory));
         }
         return List.copyOf(result);
