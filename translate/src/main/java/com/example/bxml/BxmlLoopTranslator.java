@@ -93,7 +93,8 @@ public final class BxmlLoopTranslator {
 
     /**
      * @param calleeFrames frames das chamadas da cadeia ({@link CalleeFrames}); inclui no {@code
-     *     loop assigns} o que escrevem as operações chamadas dentro do corpo do laço.
+     *     loop assigns} o que escrevem as operações chamadas dentro do corpo do laço, e no {@code
+     *     loop invariant} os invariantes das máquinas importadas que elas alteram.
      */
     public static List<LoopContract> translateLoopsFromImplementationOperation(
             Element implementationOperation, BxmlTranslateContext ctx, Element abstractMachineEl,
@@ -257,6 +258,13 @@ public final class BxmlLoopTranslator {
         collectLoopAssigns(
                 body, ctx, abstractMachineEl, implementationMachineEl, assigns, calleeFrames, Set.of(),
                 bxmlDirectory);
+
+        if (calleeFrames != null) {
+            // depois dos do usuário: o invariante das máquinas importadas que o corpo altera
+            List<String> kept = new ArrayList<>(invariant);
+            kept.addAll(calleeFrames.invariantsKeptBy(body));
+            invariant = kept;
+        }
 
         return new LoopContract(index, invariant, variant, List.copyOf(assigns));
     }
