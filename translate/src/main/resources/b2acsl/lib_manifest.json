@@ -3627,6 +3627,14 @@
     "axiomatic" : "set_equals_axioms",
     "uses" : [ "types.acsl#0", "set_functions/inclusion.acsl#0", "set_functions/equals.acsl#0" ]
   }, {
+    "id" : "set_axioms/equals_axioms.acsl#8",
+    "kind" : "axiom",
+    "name" : "set_extensionality",
+    "generics" : [ "A" ],
+    "defined" : true,
+    "axiomatic" : "set_equals_axioms",
+    "uses" : [ "types.acsl#0", "set_functions/equals.acsl#0" ]
+  }, {
     "id" : "set_axioms/finite_axioms.acsl#0",
     "kind" : "axiom",
     "name" : "is_finite_empty",

@@ -164,6 +164,24 @@ class LemmaLibraryFilterTest {
         assertTrue(out.contains("lemma ran_array_charac{L}:"), out);
     }
 
+    /** O frame com {@code ==} de um array entra só para a função de leitura que o programa usa. */
+    @Test
+    void frameEqualityLemmaEntersOnlyForTheArrayFunctionInUse() throws Exception {
+        String library = LemmaLibraryFilter.readAcslLibLemmasText().orElseThrow();
+        java.util.Map<String, String> lemmaOf = java.util.Map.of(
+                "array_to_function_int", "array_to_function_frame_eq",
+                "array_to_function_bool", "array_to_function_frame_eq_bool",
+                "array2d_to_relation_int", "array2d_to_relation_frame_eq_int",
+                "array2d_to_relation_bool", "array2d_to_relation_frame_eq_bool");
+        for (String used : lemmaOf.keySet()) {
+            String out = LemmaLibraryFilter.filterLemmas(library, lemmaOf.keySet(), Set.of(used));
+            for (String fn : lemmaOf.keySet()) {
+                assertEquals(fn.equals(used), out.contains(" lemma " + lemmaOf.get(fn) + "{L1, L2}:"), used + "\n" + out);
+            }
+            assertFalse(out.contains("admit lemma " + lemmaOf.get(used) + "{"), out);
+        }
+    }
+
     /**
      * Um lema com um nome que a biblioteca não declara nunca entra, sem aviso (foi o caso de {@code
      * ran_array_charac}, com o antigo {@code ran}). {@code lambda_func01} é a função que o gerador cria
