@@ -1346,7 +1346,7 @@
     "generics" : [ "A", "B" ],
     "defined" : true,
     "axiomatic" : "domain_restriction_lemmas",
-    "uses" : [ "types.acsl#3", "types.acsl#0", "set_functions/belongs.acsl#1", "tuple_functions/tuple_couple.acsl#0", "set_functions/belongs.acsl#0", "set_functions/singleton.acsl#0", "set_functions/union.acsl#0", "relation_functions/domain_restriction.acsl#0", "set_functions/equals.acsl#0" ]
+    "uses" : [ "types.acsl#3", "types.acsl#0", "function_functions/is_function.acsl#0", "set_functions/belongs.acsl#1", "tuple_functions/tuple_couple.acsl#0", "set_functions/belongs.acsl#0", "set_functions/singleton.acsl#0", "set_functions/union.acsl#0", "relation_functions/domain_restriction.acsl#0", "set_functions/equals.acsl#0" ]
   }, {
     "id" : "lemmas.acsl#35",
     "kind" : "admit lemma",
@@ -2845,7 +2845,6 @@
     "id" : "sequence_axioms/restrict_front_axioms.acsl#2",
     "kind" : "axiom",
     "name" : "restrict_front_nil",
-    "generics" : [ "A" ],
     "defined" : true,
     "axiomatic" : "restrict_front_axioms",
     "uses" : [ "sequence_functions/restrict_front.acsl#0" ]
@@ -2885,7 +2884,6 @@
     "id" : "sequence_axioms/restrict_tail_axioms.acsl#2",
     "kind" : "axiom",
     "name" : "restrict_tail_nil",
-    "generics" : [ "A" ],
     "defined" : true,
     "axiomatic" : "restrict_tail_axioms",
     "uses" : [ "sequence_functions/restrict_tail.acsl#0" ]
