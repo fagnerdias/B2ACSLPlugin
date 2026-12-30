@@ -197,4 +197,14 @@ class SubstitutionFramesTest {
         assertEquals(List.of("((yy > 0) ==> (xx == 0)) && (!(yy > 0) ==> (xx == \\old(xx))) || (xx == 1)"),
                 ensures(nary("CHOICE", ifThen(cmp(YY, ">", ZERO), assign(XX, ZERO)), assign(XX, ONE))));
     }
+
+    // ---- succ, pred
+
+    @Test
+    void appliedSuccessorIsTheLibraryFunction() throws Exception {
+        assertEquals(List.of("xx == succ(\\old(xx))", "yy == pred(\\old(yy))"),
+                ensures(nary("||",
+                        assign(XX, "<Unary_Exp op='succ' typref='1'>" + XX + "</Unary_Exp>"),
+                        assign(YY, "<Unary_Exp op='pred' typref='1'>" + YY + "</Unary_Exp>"))));
+    }
 }
