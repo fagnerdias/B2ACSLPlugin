@@ -1,4 +1,4 @@
-.PHONY: build-jar build-native build-installer clean run build-rules lib-manifest compare gui
+.PHONY: build-jar build-native build-installer clean run build-rules lib-manifest check-lemmas compare gui
 
 APP_NAME ?= B2ACSLExec
 MAIN_CLASS ?= com.example.Main
@@ -103,6 +103,15 @@ lib-manifest:
 	$(MVN) -q -DskipTests -pl cli -am package
 	java -cp "$(UBER_JAR)" com.example.acsl.LibManifest "$(LIB_DIR)" translate/src/main/resources/b2acsl/lib_manifest.json
 	java -cp "$(UBER_JAR)" com.example.bxml.LibManifestRules "$(LIB_DIR)" "$(RULES_DIR)"
+
+# Prova com o WP os `lemma` de B2ACSLLib/lemmas.acsl (com.example.LemmaLibraryCheck): nos projetos eles
+# sao hipoteses, e o -wp-fct nao os prova. Os `admit lemma` nao entram nem como hipotese. Falha se algum
+# lema ficar sem prova. Rodar depois de mudar a biblioteca.
+LEMMAS_WP_ARGS ?= -wp-prover CVC5,Alt-Ergo -wp-timeout 10 -wp-par 4 -wp-cache none
+LEMMAS_DIR ?= frama-c/target/check-lemmas
+check-lemmas:
+	$(MVN) -q -DskipTests -pl frama-c -am package
+	java -cp "$(FRAMAC_JAR)" com.example.LemmaLibraryCheck "$(LEMMAS_DIR)" $(LEMMAS_WP_ARGS)
 
 # B2ACSLPlugin x B2ACSLRules comparison (comparator/README.md), e.g.:
 #   make compare COMPARE_ARGS="--example AddRunner"

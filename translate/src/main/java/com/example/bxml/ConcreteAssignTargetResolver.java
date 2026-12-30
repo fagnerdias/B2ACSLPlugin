@@ -594,6 +594,26 @@ public final class ConcreteAssignTargetResolver {
         return List.copyOf(out);
     }
 
+    private static final java.util.regex.Pattern GLOBAL_LOCATION =
+            java.util.regex.Pattern.compile("(?!__|ghost_|dummy_)\\w+__\\w+(\\.\\w+)*((?:\\[[^\\[\\]]+\\])*)");
+
+    /**
+     * As globais C {@code Raiz__v} de um {@code assigns}, como blocos para {@code \separated}: {@code
+     * Nome + (lo .. hi)} para um array, {@code &Nome[..][..]} para o de duas dimensões e {@code &Nome}
+     * para um escalar. Ficam de fora as saídas ({@code *p}), o estado ghost, {@code
+     * __fc_random_counter} e um array sem faixa conhecida ({@code Nome[..]}).
+     */
+    static List<String> toWrittenGlobalBlocks(List<String> assignTargets) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (String target : assignTargets) {
+            var m = GLOBAL_LOCATION.matcher(target.trim());
+            if (!m.matches() || target.contains("[..]")) continue;
+            List<String> oneDimension = toSeparatedPointerRanges(List.of(target));
+            out.add(oneDimension.isEmpty() ? "&" + target.trim() : oneDimension.get(0));
+        }
+        return List.copyOf(out);
+    }
+
     /**
      * Alvos array ({@code "Nome + (low .. high)"}) para {@code requires \separated(saída, alvo);}
      * de parâmetros de saída (ponteiros C): variáveis array-backed da PRÓPRIA máquina mais as de

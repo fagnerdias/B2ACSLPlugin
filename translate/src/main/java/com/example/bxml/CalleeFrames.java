@@ -41,6 +41,7 @@ public final class CalleeFrames {
     private final Map<OperationRef, List<String>> memo = new HashMap<>();
     private final Map<String, Set<String>> randomOps = new HashMap<>();
     private Set<String> stateNames;
+    private BxmlImportsGraph importsGraph;
 
     private CalleeFrames(String root, Path bxmlDirectory, BxmlComponentGraph graph) {
         this.root = root;
@@ -87,6 +88,57 @@ public final class CalleeFrames {
         OperationRef ref = resolve(call);
         if (ref == null || !ref.local()) return Set.of();
         return WriteSetAnalyzer.written(localBody(ref), chainStateNames());
+    }
+
+    /**
+     * Invariantes que valem a cada volta de um laço de corpo {@code sub}: os das máquinas importadas
+     * cujo estado as chamadas do corpo escrevem, e os das que elas importam, na ordem dos {@code
+     * requires}. O estado de uma máquina importada só muda pelas operações dela, e cada uma preserva
+     * esses invariantes (são {@code ensures} dela, ver {@link ExternalInvariants}); sem eles no {@code
+     * loop invariant}, o {@code loop assigns} apaga o que se sabia desse estado. Ficam de fora os
+     * invariantes da própria máquina, que o corpo do laço pode quebrar entre duas chamadas, e os das
+     * máquinas só consultadas, que o laço não altera.
+     */
+    public List<String> invariantsKeptBy(Element sub) {
+        if (graph == null) return List.of();
+        Set<String> written = new HashSet<>();
+        forEachCall(sub, call -> addWrittenMachines(resolve(call), written, new HashSet<>()));
+        if (written.isEmpty()) return List.of();
+        return BxmlInvariantTranslator.listMachineInvariantPredicateNames(
+                importedMachines().stream().filter(written::contains).toList(), bxmlDirectory);
+    }
+
+    /** Se {@code ref} escreve estado: a máquina dela e as que ela importa; operação local, as do corpo dela. */
+    private void addWrittenMachines(OperationRef ref, Set<String> out, Set<OperationRef> visiting) {
+        if (ref == null || !visiting.add(ref)) return;
+        if (ref.local()) {
+            forEachCall(localBody(ref), call -> addWrittenMachines(resolve(call), out, visiting));
+        } else if (frame(ref, new HashSet<>()).stream().anyMatch(target -> !RANDOM_COUNTER.equals(target))) {
+            addWithImports(ref.machine(), out);
+        }
+    }
+
+    private void addWithImports(String machine, Set<String> out) {
+        if (!out.add(machine)) return;
+        for (String imported : importsGraph().importedBy(machine)) {
+            addWithImports(imported, out);
+        }
+    }
+
+    /** As máquinas que a cadeia da raiz importa (fecho transitivo), na ordem dos {@code requires}. */
+    private List<String> importedMachines() {
+        List<Element> chain;
+        try {
+            chain = graph.chainElements(root);
+        } catch (IllegalStateException noLeaf) {
+            chain = List.of();
+        }
+        return BxmlSetsTranslator.listImportedMachineNamesTransitive(graph.machine(root), chain, importsGraph());
+    }
+
+    private BxmlImportsGraph importsGraph() {
+        if (importsGraph == null) importsGraph = graph.importsGraph();
+        return importsGraph;
     }
 
     private OperationRef resolve(Element call) {

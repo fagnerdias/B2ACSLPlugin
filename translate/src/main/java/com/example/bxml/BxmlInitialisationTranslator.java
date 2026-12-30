@@ -208,7 +208,7 @@ public final class BxmlInitialisationTranslator {
             }
             case "Becomes_Such_That" -> {
                 if (leafVariableNamesMatch(sub, keepNames)) {
-                    parseBecomesSuchThatSub(sub, ensures, ctx);
+                    parseBecomesSuchThatSub(sub, ensures, ctx, oldNames);
                 }
             }
             case "Nary_Sub" -> {
@@ -284,7 +284,7 @@ public final class BxmlInitialisationTranslator {
             }
             case "LET_Sub" -> ensures.add(translateLetSubAsExists(sub, ctx, oldNames));
             case "Becomes_In" -> parseBecomesInSub(sub, ensures, ctx, oldNames);
-            case "Becomes_Such_That" -> parseBecomesSuchThatSub(sub, ensures, ctx);
+            case "Becomes_Such_That" -> parseBecomesSuchThatSub(sub, ensures, ctx, oldNames);
             case "Select" -> parseSelectAsConditionalEnsures(sub, ensures, ctx, oldNames);
             case "If_Sub" -> parseIfSubAsConditionalEnsures(sub, ensures, ctx, oldNames);
             case "Case_Sub" -> parseCaseSubAsConditionalEnsures(sub, ensures, ctx, oldNames);
@@ -1037,7 +1037,7 @@ public final class BxmlInitialisationTranslator {
             } else if ("Becomes_In".equals(ch.getLocalName())) {
                 parseBecomesInSub(ch, ensures, ctx, allLhsNames);
             } else if ("Becomes_Such_That".equals(ch.getLocalName())) {
-                parseBecomesSuchThatSub(ch, ensures, ctx);
+                parseBecomesSuchThatSub(ch, ensures, ctx, allLhsNames);
             } else if ("If_Sub".equals(ch.getLocalName())) {
                 parseIfSubAsConditionalEnsures(ch, ensures, ctx, allLhsNames);
             } else if ("Select".equals(ch.getLocalName())) {
@@ -1094,30 +1094,65 @@ public final class BxmlInitialisationTranslator {
      * (afirmariam TODOS os ramos simultaneamente — falso, só um corre), por isso aqui é sempre
      * UMA única cláusula: a DISJUNÇÃO do que cada ramo estabelece (cada ramo traduzido
      * recursivamente via {@link #walkSubstitution}, as suas próprias cláusulas juntas em "&&" —
-     * tudo o que esse ramo por si só garante — e os ramos juntos em "||").
+     * tudo o que esse ramo por si só garante — e os ramos juntos em "||"). Cada ramo diz também que
+     * fica igual a variável de estado que só outro ramo altera ({@link #branchFrames}); um ramo
+     * {@code skip} é só isso.
      */
     private static void parseChoiceAsDisjunctiveEnsures(
             Element narySub, List<String> ensures, BxmlTranslateContext ctx, Set<String> oldNames) {
-        NodeList children = narySub.getChildNodes();
+        List<Element> branches = subChildren(narySub);
+        List<List<String>> frames = branchFrames(narySub, branches, ctx);
+        // cada ramo lê o pré-estado, também do que só outro ramo altera
+        Set<String> branchOldNames = new LinkedHashSet<>(oldNames);
+        for (Element b : branches) collectAssignedLhsNames(b, branchOldNames);
         List<String> branchClauses = new ArrayList<>();
-        for (int i = 0; i < children.getLength(); i++) {
-            Node n = children.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element ch = (Element) n;
-            if ("Attr".equals(ch.getLocalName())) continue;
-            List<String> branchEnsures = new ArrayList<>();
-            walkSubstitution(ch, branchEnsures, ctx, oldNames);
-            if (branchEnsures.isEmpty()) continue;
+        for (int i = 0; i < branches.size(); i++) {
+            List<String> parts = new ArrayList<>();
+            walkSubstitution(branches.get(i), parts, ctx, branchOldNames);
+            parts.addAll(frames.get(i));
+            List<String> clauses = parenthesizeLooseClauses(parts);
             branchClauses.add(
-                    branchEnsures.size() == 1
-                            ? branchEnsures.get(0)
-                            : "(" + String.join(" && ", branchEnsures) + ")");
+                    clauses.isEmpty() ? "\\true"
+                            : clauses.size() == 1 ? clauses.get(0) : "(" + String.join(" && ", clauses) + ")");
         }
         if (branchClauses.isEmpty()) return;
         ensures.add(
                 branchClauses.size() == 1
                         ? branchClauses.get(0)
                         : "(" + String.join(" || ", branchClauses) + ")");
+    }
+
+    /** Entre parênteses as cláusulas que {@code &&} e {@code ||} partiriam: implicação, disjunção, quantificador. */
+    private static List<String> parenthesizeLooseClauses(List<String> parts) {
+        return parts.stream().map(p -> LOOSE_CLAUSE.matcher(p).find() ? "(" + p + ")" : p).toList();
+    }
+
+    private static final Pattern LOOSE_CLAUSE =
+            Pattern.compile("==>|\\|\\||\\\\(?:exists|forall|let)\\b");
+
+    /**
+     * Para cada ramo de {@code sub} (CHOICE, SELECT), as igualdades {@code v == \old(v)} das variáveis
+     * de estado que outro ramo altera e este não. Sem elas, o contrato aceita uma implementação que
+     * muda {@code v} nesse ramo. Saída não tem valor anterior: não entra.
+     */
+    private static List<List<String>> branchFrames(Element sub, List<Element> branches, BxmlTranslateContext ctx) {
+        Set<String> all = new LinkedHashSet<>();
+        for (Element b : branches) collectAssignedLhsNames(b, all);
+        all.removeAll(enclosingOutputs(sub));
+        List<List<String>> out = new ArrayList<>();
+        for (Element b : branches) {
+            Set<String> mine = new LinkedHashSet<>();
+            collectAssignedLhsNames(b, mine);
+            out.add(all.stream().filter(v -> !mine.contains(v)).map(v -> frameEquality(v, ctx)).toList());
+        }
+        return out;
+    }
+
+    private static List<String> enclosingOutputs(Element sub) {
+        for (Node n = sub; n instanceof Element e; n = n.getParentNode()) {
+            if ("Operation".equals(e.getLocalName())) return GhostContractPredicates.listOutputParameterNames(e);
+        }
+        return List.of();
     }
 
     /**
@@ -1441,6 +1476,9 @@ public final class BxmlInitialisationTranslator {
     /**
      * {@code SELECT cond1 THEN body1 WHEN cond2 THEN body2 … [ELSE body] END} → cláusulas
      * {@code ensures} sequenciais: o i-ésimo {@code WHEN} só dispara se os anteriores falharam.
+     * Depois dos efeitos, cada ramo diz o que não altera ({@link #branchFrames}), também o {@code
+     * ELSE skip}. Sem {@code ELSE}, nada é dito para quando nenhuma guarda vale (em B a operação não
+     * pode então ser chamada).
      *
      * @param oldNames variáveis atribuídas simultaneamente noutro ramo da {@code ||} que engloba
      *        este {@code Select} (vazio fora de {@code ||}).
@@ -1479,8 +1517,13 @@ public final class BxmlInitialisationTranslator {
         }
         collectAssignedLhsNames(elseSub, condOldNames);
 
+        List<Element> branches = new ArrayList<>(thenSubs);
+        if (elseEl != null) branches.add(elseSub);
+        List<List<String>> frames = branchFrames(select, branches, ctx);
+
         List<String> whenConds = new ArrayList<>();
         List<List<String>> whenEffects = new ArrayList<>();
+        List<List<String>> whenFrames = new ArrayList<>();
         for (int i = 0; i < condEls.size(); i++) {
             String cond = BxmlPredicateToAcsl.translateBodyPredicate(condEls.get(i), ctx);
             if (cond == null || cond.isBlank()) {
@@ -1492,28 +1535,37 @@ public final class BxmlInitialisationTranslator {
             }
 
             List<String> branchEnsures = new ArrayList<>();
-            walkSubstitution(thenSubs.get(i), branchEnsures, ctx, oldNames);
+            walkSubstitution(thenSubs.get(i), branchEnsures, ctx, condOldNames);
             whenConds.add(cond);
             whenEffects.add(branchEnsures);
+            whenFrames.add(frames.get(i));
         }
 
+        List<String> frameEnsures = new ArrayList<>();
         List<String> priorConds = new ArrayList<>();
         for (int i = 0; i < whenConds.size(); i++) {
             String effectiveCond = selectWhenCondition(whenConds.get(i), priorConds);
             for (String e : whenEffects.get(i)) {
                 ensures.add("(" + effectiveCond + ") ==> (" + e + ")");
             }
+            for (String e : whenFrames.get(i)) {
+                frameEnsures.add("(" + effectiveCond + ") ==> (" + e + ")");
+            }
             priorConds.add(whenConds.get(i));
         }
 
         if (elseEl != null) {
             List<String> elseEnsures = new ArrayList<>();
-            walkSubstitution(elseSub, elseEnsures, ctx, oldNames);
+            walkSubstitution(elseSub, elseEnsures, ctx, condOldNames);
             String elseCond = selectElseCondition(whenConds);
             for (String e : elseEnsures) {
                 ensures.add("(" + elseCond + ") ==> (" + e + ")");
             }
+            for (String e : frames.get(thenSubs.size())) {
+                frameEnsures.add("(" + elseCond + ") ==> (" + e + ")");
+            }
         }
+        ensures.addAll(frameEnsures);
     }
 
     /** {@code Ci && !(C1) && … && !(C(i-1))}. */
@@ -1548,18 +1600,26 @@ public final class BxmlInitialisationTranslator {
     }
 
     /**
-     * {@code Becomes_Such_That} (B: {@code v1,…,vn : (P)}) → {@code ensures P} com {@code P} no pós-estado.
+     * {@code Becomes_Such_That} (B: {@code v1,…,vn : (P)}) → {@code ensures P}. Em {@code P}, só
+     * {@code v1,…,vn} têm o valor final ({@code vi$0} já sai {@code \old(vi)}); as outras variáveis
+     * alteradas em paralelo ({@code oldNames}) são lidas no pré-estado e ficam com {@code \old}, como
+     * no lado direito de uma atribuição ({@code vv :(vv > xx) || xx := 0} → {@code vv > \old(xx)}).
      */
     private static void parseBecomesSuchThatSub(
-            Element becomesSuch, List<String> ensures, BxmlTranslateContext ctx) {
+            Element becomesSuch, List<String> ensures, BxmlTranslateContext ctx, Set<String> oldNames) {
         Element predEl = BxmlDomUtils.firstChildElement(becomesSuch, "Pred");
         if (predEl == null) {
             return;
         }
         String p = BxmlPredicateToAcsl.translateInvariantContent(predEl, ctx);
-        if (p != null && !p.isBlank()) {
-            ensures.add(p.trim());
+        if (p == null || p.isBlank()) {
+            return;
         }
+        Set<String> preStateNames = new LinkedHashSet<>(oldNames);
+        Set<String> own = new LinkedHashSet<>();
+        collectAssignedLhsNames(becomesSuch, own);
+        preStateNames.removeAll(own);
+        ensures.add(applyOldWrappingWithRecordFields(p.trim(), acslNames(preStateNames, ctx)));
     }
 
     /**

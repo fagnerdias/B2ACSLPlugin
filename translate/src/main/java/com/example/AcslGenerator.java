@@ -482,9 +482,9 @@ public final class AcslGenerator {
 
         List<String> allInvariantPredicateNames =
                 listAllInvariantPredicateNames(machineEl, ctx, mergedMachineElements, gluing);
-        List<String> importedInvariantPredicateNames =
-                BxmlInvariantTranslator.listImportedMachineInvariantPredicateNames(
-                        new ArrayList<>(invariantSourceMachineNames), bxmlDirectory);
+        com.example.bxml.ExternalInvariants externalInvariants =
+                com.example.bxml.ExternalInvariants.of(
+                        transitiveImportedMachineNames, state.transitiveSeenMachineNames, bxmlDirectory);
         List<String> implementationAssignTargets = new java.util.ArrayList<>(
                 com.example.bxml.ConcreteAssignTargetResolver.listInitialisationAssignTargets(
                         baseName, machineEl, mergedMachineElements, ctx, bxmlDirectory));
@@ -558,7 +558,8 @@ public final class AcslGenerator {
                         true);
         InitialisationAcsl init =
                 isAbstraction
-                        ? withInvariantEnsures(initMarked, allInvariantPredicateNames)
+                        ? withInvariantEnsures(
+                                initMarked, externalInvariants.ensuresAfter(allInvariantPredicateNames))
                         : null;
         state.init = init;
         StringBuilder libScanRemovedBodies = new StringBuilder();
@@ -590,7 +591,7 @@ public final class AcslGenerator {
                                         gluing,
                                         useGhostAbstraction,
                                         calleeFrames,
-                                        importedInvariantPredicateNames,
+                                        externalInvariants,
                                         bxmlDirectory,
                                         new ArrayList<>(invariantSourceMachineNames),
                                         collapsedVariableNames))
@@ -608,7 +609,7 @@ public final class AcslGenerator {
                     operations.addAll(
                             BxmlOperationsTranslator.translateLocalOperations(
                                     mel, baseName, ctx, allInvariantPredicateNames,
-                                    importedInvariantPredicateNames, calleeFrames));
+                                    externalInvariants, calleeFrames));
                 }
             }
         }

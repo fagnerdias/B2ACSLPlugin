@@ -109,6 +109,13 @@ O `LibManifestTest` falha quando o manifesto gravado não bate mais com a biblio
 
 O mesmo alvo grava a cópia dos dados da biblioteca no B2ACSLRules: `transformations/LibManifest.atl` (arquivos, símbolos e assinaturas dummy para as regras ATL) e `tools/src/b2acsl/LibGrafo.java` (o grafo de arquivos que ordena os includes), em `RULES_DIR` (padrão `rules`). Assim, os dois tradutores escolhem e ordenam os includes da biblioteca pelos mesmos dados.
 
+Depois de mudar `B2ACSLLib/lemmas.acsl`, prove os seus `lemma` com o Frama-C/WP. Num projeto eles são só
+hipóteses, que o WP por função não prova:
+
+```bash
+make check-lemmas
+```
+
 ## Pré-requisitos
 
 - **JDK 21+** (inclui `jpackage`)

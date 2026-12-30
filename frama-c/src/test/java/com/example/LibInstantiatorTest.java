@@ -76,6 +76,38 @@ class LibInstantiatorTest {
         assertFalse(out.contains("type Relation<A, B>"), out);
     }
 
+    /** {@code set_extensionality} da biblioteca: uma instância por {@code Set<...>} usado, depois de {@code equals}. */
+    @Test
+    void setExtensionalityIsInstantiatedForEachSetTypeAfterEquals() throws Exception {
+        String axioms = new String(LibInstantiatorTest.class
+                .getResourceAsStream(B2AcslLibraryPaths.classpathResource("set_axioms/equals_axioms.acsl"))
+                .readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        Matcher m = Pattern.compile("axiom set_extensionality<A>:[^;]*;[^;]*;").matcher(axioms);
+        assertTrue(m.find(), axioms);
+        String text = TYPES + """
+                /*@
+                axiomatic set_equals {
+                  predicate equals<A>(Set<A> ss, Set<A> tt) = \\forall A x; belongs(x,ss) <==> belongs(x,tt);
+                }
+                 */
+                """ + "/*@\naxiomatic set_equals_axioms {\n  " + m.group() + "\n}\n */\n" + """
+                /*@
+                axiomatic M_constants {
+                  logic Set<integer> s;
+                  logic Relation<integer, boolean> f;
+                }
+                 */
+                /*@ predicate M_inv = equals(s, s) && equals(f, f);
+                 */
+                """;
+        LibInstantiator.Result r = LibInstantiator.instantiate(text);
+        assertEquals(java.util.List.of(), r.warnings());
+        String out = r.text();
+        assertEquals(2, count(out, "axiom set_extensionality\\w*:"), out);
+        assertEquals(2, count(out, "equals\\(s, t\\) ==> s == t;"), out);
+        assertTrue(out.indexOf("axiom set_extensionality") > out.lastIndexOf("predicate equals("), out);
+    }
+
     @Test
     void nestedProductKeepsTheTreeOfTheType() {
         String text = TYPES + """
