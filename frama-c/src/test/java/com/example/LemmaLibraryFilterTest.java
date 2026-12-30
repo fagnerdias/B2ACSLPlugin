@@ -35,9 +35,14 @@ class LemmaLibraryFilterTest {
              */
             """;
 
+    /** Um programa sem definições: só alcança os nomes que usa. */
+    private static String filterLemmas(String lemmas, Set<String> allowed, Set<String> used) {
+        return LemmaLibraryFilter.filterLemmas(lemmas, allowed, used, used);
+    }
+
     @Test
     void keepsLemmasOfBareAndWrappedBlocksWhoseLibrarySymbolsAreAllowed() {
-        String out = LemmaLibraryFilter.filterLemmas(
+        String out = filterLemmas(
                 LEMMAS, Set.of("inclusion", "set_union", "belongs", "singleton"), Set.of());
         assertTrue(out.contains("axiomatic bare_lemmas"), out);
         assertTrue(out.contains("inclusion_union_l"), out);
@@ -47,7 +52,7 @@ class LemmaLibraryFilterTest {
 
     @Test
     void dropsLemmaWithACallOrBareConstantThatIsNotAllowed() {
-        String out = LemmaLibraryFilter.filterLemmas(
+        String out = filterLemmas(
                 LEMMAS, Set.of("inclusion", "set_union", "belongs", "singleton"), Set.of());
         assertFalse(out.contains("inclusion_in_BOOL"), out);
         assertFalse(out.contains("card_of_union"), out);
@@ -61,7 +66,7 @@ class LemmaLibraryFilterTest {
                         \\forall Set<integer> first; inclusion(first, first);
                 }
                 """;
-        String out = LemmaLibraryFilter.filterLemmas(lemmas, Set.of("inclusion"), Set.of("inclusion"));
+        String out = filterLemmas(lemmas, Set.of("inclusion"), Set.of("inclusion"));
         assertTrue(out.contains("first_is_bound"), out);
     }
 
@@ -80,7 +85,7 @@ class LemmaLibraryFilterTest {
                           0 <= k < n ==> function_apply(array_to_function_int(a, n), k) == \\at(*(a+k), L);
                 }
                 """;
-        String out = LemmaLibraryFilter.filterLemmas(
+        String out = filterLemmas(
                 lemmas, Set.of("belongs", "relation_ran", "array_to_function_int", "function_apply"), Set.of());
         assertFalse(out.contains("ran_array_charac"), out);
         assertTrue(out.contains("apply_at"), out);
@@ -96,7 +101,7 @@ class LemmaLibraryFilterTest {
                     lemma other_symbol: \\forall Set<integer> s; card(s) >= 0;
                 }
                 """;
-        String out = LemmaLibraryFilter.filterLemmas(lemmas, Set.of("inclusion"), Set.of("inclusion"));
+        String out = filterLemmas(lemmas, Set.of("inclusion"), Set.of("inclusion"));
         assertTrue(out.contains("    lemma proved:"), out);
         assertTrue(out.contains("admit lemma admitted:"), out);
         assertFalse(out.contains("only_checked"), out);
@@ -109,7 +114,7 @@ class LemmaLibraryFilterTest {
                 axiomatic l_proof_steps { lemma step: \\forall Set<integer> s; inclusion(s, s); }
                 axiomatic l { lemma result: \\forall Set<integer> s; inclusion(s, s); }
                 """;
-        String out = LemmaLibraryFilter.filterLemmas(lemmas, Set.of("inclusion"), Set.of("inclusion"));
+        String out = filterLemmas(lemmas, Set.of("inclusion"), Set.of("inclusion"));
         assertTrue(out.contains("lemma result:"), out);
         assertFalse(out.contains("step:"), out);
         assertTrue(LemmaLibraryCheck.provableLemmas(lemmas).stream().anyMatch(l -> l.name().equals("step")));
@@ -125,10 +130,10 @@ class LemmaLibraryFilterTest {
                 }
                 """;
         Set<String> declared = Set.of("belongs", "equals", "empty", "set_max");
-        String used = LemmaLibraryFilter.filterLemmas(lemmas, declared, Set.of("belongs", "set_max"));
+        String used = filterLemmas(lemmas, declared, Set.of("belongs", "set_max"));
         assertTrue(used.contains("lemma nonempty:"), used);
         assertTrue(used.contains("lemma unique:"), used);
-        String unused = LemmaLibraryFilter.filterLemmas(lemmas, declared, Set.of("belongs", "equals"));
+        String unused = filterLemmas(lemmas, declared, Set.of("belongs", "equals"));
         assertFalse(unused.contains("lemma nonempty:"), unused);
         assertFalse(unused.contains("lemma unique:"), unused);
         assertTrue(unused.contains("admit lemma admitted:"), unused);
@@ -152,10 +157,61 @@ class LemmaLibraryFilterTest {
         }
     }
 
+    /** O merged code de uma máquina cujo invariante esconde o array na definição de {@code vet}. */
+    private static final String HIDDEN_ARRAY = """
+            /*@ axiomatic lib { logic integer lib_fn(integer x) = in_library(x); } */
+            /*@
+            axiomatic Buffer_i_variables {
+              logic Function_integer_integer  vet{L}=
+                \\at(array_to_function_int(&(Buffer__vet[0]), (CAP - 0) + 1),L); // in_comment
+              logic integer tam{L}= Buffer__tam;
+              logic integer loop_a(integer x) = loop_b(x);
+              logic integer loop_b(integer y) = loop_a(y);
+              logic integer not_used = array_to_function_bool(p, 1);
+            }
+             */
+            /*@ predicate Buffer_i_invariant_1{L}=
+                  \\at(is_total_function(vet, interval_set(0, lib_fn(loop_a(CAP))), NAT),L);
+             */
+            /*@ ensures Buffer_i_invariant_1; */
+            void f(void) {}
+            """;
+    private static final Set<String> HIDDEN_ARRAY_LIBRARY = Set.of(
+            "lib_fn", "in_library", "is_total_function", "interval_set", "equals", "empty", "NAT",
+            "array_to_function_int", "array_to_function_bool");
+
+    private static Set<String> reachedInHiddenArray() {
+        return LemmaLibraryFilter.namesReachedByDefinitions(
+                HIDDEN_ARRAY, LemmaLibraryFilter.programAnnotationNames(HIDDEN_ARRAY), HIDDEN_ARRAY_LIBRARY);
+    }
+
+    @Test
+    void reachedNamesFollowTheProgramDefinitionsOnly() {
+        Set<String> reached = reachedInHiddenArray();
+        assertTrue(reached.containsAll(Set.of("vet", "array_to_function_int", "Buffer__vet", "loop_b")), reached.toString());
+        for (String n : Set.of("in_library", "array_to_function_bool", "Buffer__tam", "in_comment", "x", "y")) {
+            assertFalse(reached.contains(n), n + " " + reached);
+        }
+    }
+
+    /** O frame do array entra pela definição de {@code vet}; os outros lemas não seguem as definições. */
+    @Test
+    void onlyLemmasOverTwoStatesFollowTheProgramDefinitions() throws Exception {
+        String library = LemmaLibraryFilter.readAcslLibLemmasText().orElseThrow() + """
+                axiomatic one_state { lemma one_state{L}: \\forall int *a, integer n;
+                    is_total_function(array_to_function_int(a, n), interval_set(0, n), NAT); }
+                """;
+        String out = LemmaLibraryFilter.filterLemmas(
+                library, HIDDEN_ARRAY_LIBRARY, LemmaLibraryFilter.programAnnotationNames(HIDDEN_ARRAY), reachedInHiddenArray());
+        assertTrue(out.contains(" lemma array_to_function_frame_eq{L1, L2}:"), out);
+        assertFalse(out.contains("array_to_function_frame_eq_bool"), out);
+        assertFalse(out.contains("one_state"), out);
+    }
+
     /** Os lemas da biblioteca de que {@code max_array} precisa. */
     @Test
     void libraryLemmasOfMaximumAndArrayRangeReachTheMergedCode() throws Exception {
-        String out = LemmaLibraryFilter.filterLemmas(
+        String out = filterLemmas(
                 LemmaLibraryFilter.readAcslLibLemmasText().orElseThrow(),
                 Set.of("belongs", "equals", "empty", "set_max", "relation_ran", "array_to_function_int"),
                 Set.of("belongs", "set_max", "relation_ran", "array_to_function_int"));
@@ -174,7 +230,7 @@ class LemmaLibraryFilterTest {
                 "array2d_to_relation_int", "array2d_to_relation_frame_eq_int",
                 "array2d_to_relation_bool", "array2d_to_relation_frame_eq_bool");
         for (String used : lemmaOf.keySet()) {
-            String out = LemmaLibraryFilter.filterLemmas(library, lemmaOf.keySet(), Set.of(used));
+            String out = filterLemmas(library, lemmaOf.keySet(), Set.of(used));
             for (String fn : lemmaOf.keySet()) {
                 assertEquals(fn.equals(used), out.contains(" lemma " + lemmaOf.get(fn) + "{L1, L2}:"), used + "\n" + out);
             }
