@@ -132,4 +132,33 @@ class SubstitutionFramesTest {
         assertEquals(List.of("(\\old(xx) > 0) ==> (yy > \\old(xx))", "!(\\old(xx) > 0) ==> (yy == \\old(yy))", "xx == 0"),
                 ensures(nary("||", ifThen(cmp(XX, ">", ZERO), such(YY, cmp(YY, ">", XX))), assign(XX, ZERO))));
     }
+
+    // ---- CHOICE
+
+    @Test
+    void eachChoiceKeepsWhatItDoesNotChange() throws Exception {
+        assertEquals(List.of("(yy == 0) && (xx == \\old(xx)) || (xx == 0) && (yy == \\old(yy))"),
+                ensures(nary("CHOICE", assign(YY, ZERO), assign(XX, ZERO))));
+    }
+
+    /** Sem o ramo {@code skip}, o contrato exigiria {@code xx == 0}. */
+    @Test
+    void skipIsAChoiceThatKeepsTheState() throws Exception {
+        assertEquals(List.of("(xx == 0) || (xx == \\old(xx))"),
+                ensures(nary("CHOICE", assign(XX, ZERO), "<Skip/>")));
+        assertEquals(List.of("(oo == 0) || \\true"), ensures(nary("CHOICE", assign(OO, ZERO), "<Skip/>")));
+    }
+
+    @Test
+    void choiceWithTheSameVariablesHasNoFrame() throws Exception {
+        assertEquals(List.of("(xx == 0) || (xx == 1)"),
+                ensures(nary("CHOICE", assign(XX, ZERO), assign(XX, ONE))));
+    }
+
+    /** A implicação do IF fica entre parênteses: {@code &&} e {@code ||} ligam mais que {@code ==>}. */
+    @Test
+    void conditionalInsideAChoiceIsParenthesized() throws Exception {
+        assertEquals(List.of("((yy > 0) ==> (xx == 0)) && (!(yy > 0) ==> (xx == \\old(xx))) || (xx == 1)"),
+                ensures(nary("CHOICE", ifThen(cmp(YY, ">", ZERO), assign(XX, ZERO)), assign(XX, ONE))));
+    }
 }

@@ -1094,30 +1094,65 @@ public final class BxmlInitialisationTranslator {
      * (afirmariam TODOS os ramos simultaneamente — falso, só um corre), por isso aqui é sempre
      * UMA única cláusula: a DISJUNÇÃO do que cada ramo estabelece (cada ramo traduzido
      * recursivamente via {@link #walkSubstitution}, as suas próprias cláusulas juntas em "&&" —
-     * tudo o que esse ramo por si só garante — e os ramos juntos em "||").
+     * tudo o que esse ramo por si só garante — e os ramos juntos em "||"). Cada ramo diz também que
+     * fica igual a variável de estado que só outro ramo altera ({@link #branchFrames}); um ramo
+     * {@code skip} é só isso.
      */
     private static void parseChoiceAsDisjunctiveEnsures(
             Element narySub, List<String> ensures, BxmlTranslateContext ctx, Set<String> oldNames) {
-        NodeList children = narySub.getChildNodes();
+        List<Element> branches = subChildren(narySub);
+        List<List<String>> frames = branchFrames(narySub, branches, ctx);
+        // cada ramo lê o pré-estado, também do que só outro ramo altera
+        Set<String> branchOldNames = new LinkedHashSet<>(oldNames);
+        for (Element b : branches) collectAssignedLhsNames(b, branchOldNames);
         List<String> branchClauses = new ArrayList<>();
-        for (int i = 0; i < children.getLength(); i++) {
-            Node n = children.item(i);
-            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element ch = (Element) n;
-            if ("Attr".equals(ch.getLocalName())) continue;
-            List<String> branchEnsures = new ArrayList<>();
-            walkSubstitution(ch, branchEnsures, ctx, oldNames);
-            if (branchEnsures.isEmpty()) continue;
+        for (int i = 0; i < branches.size(); i++) {
+            List<String> parts = new ArrayList<>();
+            walkSubstitution(branches.get(i), parts, ctx, branchOldNames);
+            parts.addAll(frames.get(i));
+            List<String> clauses = parenthesizeLooseClauses(parts);
             branchClauses.add(
-                    branchEnsures.size() == 1
-                            ? branchEnsures.get(0)
-                            : "(" + String.join(" && ", branchEnsures) + ")");
+                    clauses.isEmpty() ? "\\true"
+                            : clauses.size() == 1 ? clauses.get(0) : "(" + String.join(" && ", clauses) + ")");
         }
         if (branchClauses.isEmpty()) return;
         ensures.add(
                 branchClauses.size() == 1
                         ? branchClauses.get(0)
                         : "(" + String.join(" || ", branchClauses) + ")");
+    }
+
+    /** Entre parênteses as cláusulas que {@code &&} e {@code ||} partiriam: implicação, disjunção, quantificador. */
+    private static List<String> parenthesizeLooseClauses(List<String> parts) {
+        return parts.stream().map(p -> LOOSE_CLAUSE.matcher(p).find() ? "(" + p + ")" : p).toList();
+    }
+
+    private static final Pattern LOOSE_CLAUSE =
+            Pattern.compile("==>|\\|\\||\\\\(?:exists|forall|let)\\b");
+
+    /**
+     * Para cada ramo de {@code sub} (CHOICE, SELECT), as igualdades {@code v == \old(v)} das variáveis
+     * de estado que outro ramo altera e este não. Sem elas, o contrato aceita uma implementação que
+     * muda {@code v} nesse ramo. Saída não tem valor anterior: não entra.
+     */
+    private static List<List<String>> branchFrames(Element sub, List<Element> branches, BxmlTranslateContext ctx) {
+        Set<String> all = new LinkedHashSet<>();
+        for (Element b : branches) collectAssignedLhsNames(b, all);
+        all.removeAll(enclosingOutputs(sub));
+        List<List<String>> out = new ArrayList<>();
+        for (Element b : branches) {
+            Set<String> mine = new LinkedHashSet<>();
+            collectAssignedLhsNames(b, mine);
+            out.add(all.stream().filter(v -> !mine.contains(v)).map(v -> frameEquality(v, ctx)).toList());
+        }
+        return out;
+    }
+
+    private static List<String> enclosingOutputs(Element sub) {
+        for (Node n = sub; n instanceof Element e; n = n.getParentNode()) {
+            if ("Operation".equals(e.getLocalName())) return GhostContractPredicates.listOutputParameterNames(e);
+        }
+        return List.of();
     }
 
     /**
