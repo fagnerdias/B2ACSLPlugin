@@ -1476,6 +1476,9 @@ public final class BxmlInitialisationTranslator {
     /**
      * {@code SELECT cond1 THEN body1 WHEN cond2 THEN body2 … [ELSE body] END} → cláusulas
      * {@code ensures} sequenciais: o i-ésimo {@code WHEN} só dispara se os anteriores falharam.
+     * Depois dos efeitos, cada ramo diz o que não altera ({@link #branchFrames}), também o {@code
+     * ELSE skip}. Sem {@code ELSE}, nada é dito para quando nenhuma guarda vale (em B a operação não
+     * pode então ser chamada).
      *
      * @param oldNames variáveis atribuídas simultaneamente noutro ramo da {@code ||} que engloba
      *        este {@code Select} (vazio fora de {@code ||}).
@@ -1514,8 +1517,13 @@ public final class BxmlInitialisationTranslator {
         }
         collectAssignedLhsNames(elseSub, condOldNames);
 
+        List<Element> branches = new ArrayList<>(thenSubs);
+        if (elseEl != null) branches.add(elseSub);
+        List<List<String>> frames = branchFrames(select, branches, ctx);
+
         List<String> whenConds = new ArrayList<>();
         List<List<String>> whenEffects = new ArrayList<>();
+        List<List<String>> whenFrames = new ArrayList<>();
         for (int i = 0; i < condEls.size(); i++) {
             String cond = BxmlPredicateToAcsl.translateBodyPredicate(condEls.get(i), ctx);
             if (cond == null || cond.isBlank()) {
@@ -1527,28 +1535,37 @@ public final class BxmlInitialisationTranslator {
             }
 
             List<String> branchEnsures = new ArrayList<>();
-            walkSubstitution(thenSubs.get(i), branchEnsures, ctx, oldNames);
+            walkSubstitution(thenSubs.get(i), branchEnsures, ctx, condOldNames);
             whenConds.add(cond);
             whenEffects.add(branchEnsures);
+            whenFrames.add(frames.get(i));
         }
 
+        List<String> frameEnsures = new ArrayList<>();
         List<String> priorConds = new ArrayList<>();
         for (int i = 0; i < whenConds.size(); i++) {
             String effectiveCond = selectWhenCondition(whenConds.get(i), priorConds);
             for (String e : whenEffects.get(i)) {
                 ensures.add("(" + effectiveCond + ") ==> (" + e + ")");
             }
+            for (String e : whenFrames.get(i)) {
+                frameEnsures.add("(" + effectiveCond + ") ==> (" + e + ")");
+            }
             priorConds.add(whenConds.get(i));
         }
 
         if (elseEl != null) {
             List<String> elseEnsures = new ArrayList<>();
-            walkSubstitution(elseSub, elseEnsures, ctx, oldNames);
+            walkSubstitution(elseSub, elseEnsures, ctx, condOldNames);
             String elseCond = selectElseCondition(whenConds);
             for (String e : elseEnsures) {
                 ensures.add("(" + elseCond + ") ==> (" + e + ")");
             }
+            for (String e : frames.get(thenSubs.size())) {
+                frameEnsures.add("(" + elseCond + ") ==> (" + e + ")");
+            }
         }
+        ensures.addAll(frameEnsures);
     }
 
     /** {@code Ci && !(C1) && … && !(C(i-1))}. */

@@ -133,6 +133,42 @@ class SubstitutionFramesTest {
                 ensures(nary("||", ifThen(cmp(XX, ">", ZERO), such(YY, cmp(YY, ">", XX))), assign(XX, ZERO))));
     }
 
+    // ---- SELECT
+
+    @Test
+    void elseSkipKeepsTheState() throws Exception {
+        assertEquals(List.of("(\\old(xx) > 0) ==> (xx == 0)", "!(\\old(xx) > 0) ==> (xx == \\old(xx))"),
+                ensures(select(when(cmp(XX, ">", ZERO), assign(XX, ZERO)), "<Skip/>")));
+    }
+
+    @Test
+    void eachBranchKeepsWhatOnlyAnotherOneChanges() throws Exception {
+        assertEquals(List.of(
+                        "(oo > 0) ==> (xx == 0)",
+                        "(oo > 1) && !(oo > 0) ==> equals(ss, empty(INT))",
+                        "(oo > 0) ==> equals(ss, \\old(ss))",
+                        "(oo > 1) && !(oo > 0) ==> (xx == \\old(xx))"),
+                ensures(select(when(cmp(OO, ">", ZERO), assign(XX, ZERO)) + when(cmp(OO, ">", ONE), EMPTY_SS), null)));
+    }
+
+    /** Uma saída não tem valor anterior; com as mesmas variáveis em todos os ramos, nenhum frame. */
+    @Test
+    void outputsAndSymmetricBranchesHaveNoFrame() throws Exception {
+        assertEquals(List.of("(xx > 0) ==> (oo == 1)"),
+                ensures(select(when(cmp(XX, ">", ZERO), assign(OO, ONE)), "<Skip/>")));
+        assertEquals(List.of("(yy > 0) ==> (xx == 0)", "!(yy > 0) ==> (xx == 1)"),
+                ensures(select(when(cmp(YY, ">", ZERO), assign(XX, ZERO)), assign(XX, ONE))));
+    }
+
+    @Test
+    void aBranchReadsTheInitialValueOfWhatAnotherOneChanges() throws Exception {
+        assertEquals(List.of("(\\old(xx) > 0) ==> (yy == \\old(xx))", "!(\\old(xx) > 0) ==> (xx == 0)",
+                        "(\\old(xx) > 0) ==> (xx == \\old(xx))", "!(\\old(xx) > 0) ==> (yy == \\old(yy))"),
+                ensures(select(when(cmp(XX, ">", ZERO), assign(YY, XX)), assign(XX, ZERO))));
+        assertEquals(List.of("(yy == \\old(xx)) && (xx == \\old(xx)) || (xx == 0) && (yy == \\old(yy))"),
+                ensures(nary("CHOICE", assign(YY, XX), assign(XX, ZERO))));
+    }
+
     // ---- CHOICE
 
     @Test
