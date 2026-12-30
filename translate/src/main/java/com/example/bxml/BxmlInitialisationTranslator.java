@@ -208,7 +208,7 @@ public final class BxmlInitialisationTranslator {
             }
             case "Becomes_Such_That" -> {
                 if (leafVariableNamesMatch(sub, keepNames)) {
-                    parseBecomesSuchThatSub(sub, ensures, ctx);
+                    parseBecomesSuchThatSub(sub, ensures, ctx, oldNames);
                 }
             }
             case "Nary_Sub" -> {
@@ -284,7 +284,7 @@ public final class BxmlInitialisationTranslator {
             }
             case "LET_Sub" -> ensures.add(translateLetSubAsExists(sub, ctx, oldNames));
             case "Becomes_In" -> parseBecomesInSub(sub, ensures, ctx, oldNames);
-            case "Becomes_Such_That" -> parseBecomesSuchThatSub(sub, ensures, ctx);
+            case "Becomes_Such_That" -> parseBecomesSuchThatSub(sub, ensures, ctx, oldNames);
             case "Select" -> parseSelectAsConditionalEnsures(sub, ensures, ctx, oldNames);
             case "If_Sub" -> parseIfSubAsConditionalEnsures(sub, ensures, ctx, oldNames);
             case "Case_Sub" -> parseCaseSubAsConditionalEnsures(sub, ensures, ctx, oldNames);
@@ -1037,7 +1037,7 @@ public final class BxmlInitialisationTranslator {
             } else if ("Becomes_In".equals(ch.getLocalName())) {
                 parseBecomesInSub(ch, ensures, ctx, allLhsNames);
             } else if ("Becomes_Such_That".equals(ch.getLocalName())) {
-                parseBecomesSuchThatSub(ch, ensures, ctx);
+                parseBecomesSuchThatSub(ch, ensures, ctx, allLhsNames);
             } else if ("If_Sub".equals(ch.getLocalName())) {
                 parseIfSubAsConditionalEnsures(ch, ensures, ctx, allLhsNames);
             } else if ("Select".equals(ch.getLocalName())) {
@@ -1548,18 +1548,26 @@ public final class BxmlInitialisationTranslator {
     }
 
     /**
-     * {@code Becomes_Such_That} (B: {@code v1,…,vn : (P)}) → {@code ensures P} com {@code P} no pós-estado.
+     * {@code Becomes_Such_That} (B: {@code v1,…,vn : (P)}) → {@code ensures P}. Em {@code P}, só
+     * {@code v1,…,vn} têm o valor final ({@code vi$0} já sai {@code \old(vi)}); as outras variáveis
+     * alteradas em paralelo ({@code oldNames}) são lidas no pré-estado e ficam com {@code \old}, como
+     * no lado direito de uma atribuição ({@code vv :(vv > xx) || xx := 0} → {@code vv > \old(xx)}).
      */
     private static void parseBecomesSuchThatSub(
-            Element becomesSuch, List<String> ensures, BxmlTranslateContext ctx) {
+            Element becomesSuch, List<String> ensures, BxmlTranslateContext ctx, Set<String> oldNames) {
         Element predEl = BxmlDomUtils.firstChildElement(becomesSuch, "Pred");
         if (predEl == null) {
             return;
         }
         String p = BxmlPredicateToAcsl.translateInvariantContent(predEl, ctx);
-        if (p != null && !p.isBlank()) {
-            ensures.add(p.trim());
+        if (p == null || p.isBlank()) {
+            return;
         }
+        Set<String> preStateNames = new LinkedHashSet<>(oldNames);
+        Set<String> own = new LinkedHashSet<>();
+        collectAssignedLhsNames(becomesSuch, own);
+        preStateNames.removeAll(own);
+        ensures.add(applyOldWrappingWithRecordFields(p.trim(), acslNames(preStateNames, ctx)));
     }
 
     /**
