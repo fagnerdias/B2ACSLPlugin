@@ -7,9 +7,13 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -18,7 +22,8 @@ import java.util.Set;
  * {@code lemmas.acsl} cujos símbolos (pelo manifesto) estão todos declarados nos arquivos incluídos.
  * Os {@code lemma} só entram se o programa usa o assunto do bloco ({@link #filterLemmas}): cada
  * hipótese a mais gasta tempo dos provadores, e os lemas sem uso fizeram metas perto do limite
- * passarem do tempo.
+ * passarem do tempo. Um lema sobre dois estados da memória (o frame de um array) entra também quando
+ * o programa só chega ao array pelas suas definições ({@link #namesReachedByDefinitions}).
  * O WP usa um {@code lemma} como hipótese sem o provar quando corre com {@code -wp-fct}: quem prova
  * os da biblioteca é o {@link LemmaLibraryCheck} ({@code make check-lemmas}).
  */
@@ -46,7 +51,9 @@ final class LemmaLibraryFilter {
             return;
         }
         String existing = Files.readString(mergedC, StandardCharsets.UTF_8);
-        String filtered = filterLemmas(lemmas.get(), allowedLibSymbols, programAnnotationNames(existing));
+        Set<String> used = programAnnotationNames(existing);
+        String filtered = filterLemmas(
+                lemmas.get(), allowedLibSymbols, used, namesReachedByDefinitions(existing, used, allowedLibSymbols));
         if (filtered.isBlank()) {
             return;
         }
@@ -65,10 +72,16 @@ final class LemmaLibraryFilter {
      * usedByProgram}: {@code max_unique} (contrato com {@code set_max}) traz {@code
      * nonempty_of_member}, de que precisa. Os {@code admit lemma} não têm essa condição.
      *
+     * <p>Para um lema sobre dois estados ({@code {L1, L2}}) valem os nomes de {@code
+     * reachedByProgram}: um contrato com {@code Buffer_i_invariant_1} depende do array que está na
+     * definição de {@code vet}, e quem altera outra variável precisa do frame desse array. Os outros
+     * lemas não seguem as definições, porque só gastariam tempo dos provadores.
+     *
      * <p>Cada bloco que fica sai num {@code /*@ axiomatic X { ... } *&#47;}
      * próprio.
      */
-    static String filterLemmas(String lemmasFile, Set<String> allowed, Set<String> usedByProgram) {
+    static String filterLemmas(
+            String lemmasFile, Set<String> allowed, Set<String> usedByProgram, Set<String> reachedByProgram) {
         String lemmasFileText = unwrapAnnotations(lemmasFile);
         StringBuilder result = new StringBuilder();
         List<String> kept = new ArrayList<>();
@@ -106,12 +119,13 @@ final class LemmaLibraryFilter {
             public void statement(int from, int to, boolean inAxiomatic) {
                 String t = lemmasFileText.substring(from, to).strip();
                 if (!inAxiomatic || block[0].endsWith(PROOF_STEPS_SUFFIX) || !isLemma(t)) return;
-                Optional<Set<String>> names = namesUsed(t);
-                if (names.isEmpty() || !allowed.containsAll(names.get())) return;
+                Optional<LemmaNames> lemma = namesUsed(t);
+                if (lemma.isEmpty() || !allowed.containsAll(lemma.get().names())) return;
                 kept.add(t);
                 if (!t.startsWith("admit")) {
                     keptPlain.add(t);
-                    blockUsed[0] |= usedByProgram.containsAll(names.get());
+                    Set<String> program = lemma.get().relatesTwoStates() ? reachedByProgram : usedByProgram;
+                    blockUsed[0] |= program.containsAll(lemma.get().names());
                 }
             }
         });
@@ -177,6 +191,54 @@ final class LemmaLibraryFilter {
         return names;
     }
 
+    /**
+     * {@code used} e os nomes a que se chega dele pelas definições do programa: {@code
+     * Buffer_i_invariant_1} usa {@code vet}, definido com {@code array_to_function_int(&(Buffer__vet[0]), n)}.
+     * As definições da biblioteca (os nomes de {@code librarySymbols}) não se seguem.
+     */
+    static Set<String> namesReachedByDefinitions(String mergedC, Set<String> used, Set<String> librarySymbols) {
+        Map<String, Set<String>> definitions = programDefinitions(mergedC, librarySymbols);
+        Set<String> reached = new HashSet<>(used);
+        Deque<String> pending = new ArrayDeque<>(used);
+        while (!pending.isEmpty()) {
+            for (String name : definitions.getOrDefault(pending.pop(), Set.of())) {
+                if (reached.add(name)) pending.push(name);
+            }
+        }
+        return reached;
+    }
+
+    /** Cada {@code logic}/{@code predicate} com corpo que não é da biblioteca, com os nomes do corpo. */
+    private static Map<String, Set<String>> programDefinitions(String mergedC, Set<String> librarySymbols) {
+        Map<String, Set<String>> definitions = new HashMap<>();
+        var annotations = ANNOTATION.matcher(mergedC);
+        while (annotations.find()) {
+            String text = annotations.group(1) != null ? annotations.group(1) : annotations.group(2);
+            for (AcslStatements.Statement st : AcslStatements.statements(text)) {
+                String t = withoutComments(st.text());
+                if (!DEFINITION.matcher(t).find()) continue;
+                try {
+                    AcslParser.Header h = AcslParser.header(t);
+                    if (h.bodyOffset() < 0 || librarySymbols.contains(h.name())) continue;
+                    Set<String> names = AcslParser.parse(t.substring(h.bodyOffset())).freeTermNames();
+                    for (var param : h.params()) names.remove(param.name());
+                    definitions.computeIfAbsent(h.name(), k -> new HashSet<>()).addAll(names);
+                } catch (RuntimeException ex) {
+                    System.err.println("[B2ACSL] WARNING: definition does not parse, its names do not select "
+                            + "library lemmas (" + ex.getMessage() + "): " + t.lines().findFirst().orElse(t));
+                }
+            }
+        }
+        return definitions;
+    }
+
+    private static final java.util.regex.Pattern DEFINITION =
+            java.util.regex.Pattern.compile("^(?:logic|predicate)\\b");
+
+    private static String withoutComments(String text) {
+        return text.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("//[^\n]*", " ").strip();
+    }
+
     private static String withoutAxiomatics(String annotation) {
         StringBuilder out = new StringBuilder();
         int from = 0;
@@ -195,16 +257,19 @@ final class LemmaLibraryFilter {
         return out.append(annotation, from, annotation.length()).toString();
     }
 
-    /** Os nomes que o lema usa como termo; vazio (com aviso) se o lema não se deixa ler. */
-    private static Optional<Set<String>> namesUsed(String lemma) {
-        String text = lemma.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("//[^\n]*", " ").strip();
+    /** Os nomes que o lema usa como termo, e se ele relaciona dois estados da memória. */
+    private record LemmaNames(Set<String> names, boolean relatesTwoStates) {}
+
+    /** Os nomes do lema; vazio (com aviso) se o lema não se deixa ler. */
+    private static Optional<LemmaNames> namesUsed(String lemma) {
+        String text = withoutComments(lemma);
         if (text.endsWith(";")) text = text.substring(0, text.length() - 1);
         try {
             AcslParser.Proposition p = AcslParser.proposition(text);
             Set<String> used = AcslParser.parse(text.substring(p.bodyOffset())).freeTermNames();
             used.removeAll(p.labels());
             used.removeAll(BUILTIN_LABELS);
-            return Optional.of(used);
+            return Optional.of(new LemmaNames(used, p.labels().size() > 1));
         } catch (RuntimeException ex) {
             System.err.println("[B2ACSL] WARNING: library lemma does not parse, left out ("
                     + ex.getMessage() + "): " + text.lines().findFirst().orElse(text));
